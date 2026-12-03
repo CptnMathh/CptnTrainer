@@ -1,151 +1,129 @@
 <div align="center">
 
-# 🎮 CptnTrainer
+# CptnTrainer
 
-**A standalone game trainer: inject, press F5, play.** 🚀
+**A standalone in-game trainer for Windows.**
+Inject, press F5, and control the game from a full in-game menu.
 
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Status](https://img.shields.io/badge/status-WIP-orange?style=for-the-badge)
-![Stars](https://img.shields.io/github/stars/CptnMathh/CptnTrainer?style=for-the-badge&color=yellow)
-![Issues](https://img.shields.io/github/issues/CptnMathh/CptnTrainer?style=for-the-badge)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
+![Status](https://img.shields.io/badge/status-WIP-orange?style=flat-square)
+![Stars](https://img.shields.io/github/stars/CptnMathh/CptnTrainer?style=flat-square)
+![Issues](https://img.shields.io/github/issues/CptnMathh/CptnTrainer?style=flat-square)
 
-⭐ **If this project helps you, please leave a star on GitHub: it keeps the work going!** ⭐
+If this project helps you, please consider leaving a star. It keeps the work going.
 
 </div>
 
 ---
 
-## 📑 Table of Contents
+## Table of Contents
 
-- [👋 Overview](#-overview)
-- [⚙️ How It Works](#️-how-it-works)
-- [✨ Features](#-features)
-- [🚧 Status](#-status)
-- [💬 Feedback](#-feedback)
-
----
-
-## 👋 Overview
-
-**CptnTrainer** is a small injector that loads a trainer DLL into any running `.exe` and opens a **full menu directly inside the game**.
-
-| | |
-|---|---|
-| ✅ | No files to modify |
-| ✅ | No game folder touched |
-| ✅ | Nothing to install |
+- [Overview](#overview)
+- [Usage](#usage)
+- [Features](#features)
+- [Status](#status)
+- [Feedback](#feedback)
 
 ---
 
-## ⚙️ How It Works
+## Overview
 
-1. ▶️ Run `trainer.exe`
-2. 🖥️ Pick the running application
-   *(visible windows only: system and background processes are never listed)*
-3. 💉 The trainer injects `victory_trainer.dll` into it
-4. 🎛️ Open the menu:
+CptnTrainer is a small injector that loads a trainer DLL into any running `.exe` and opens a full menu directly inside the game.
 
-| Device | Input |
-|---|---|
-| ⌨️ Keyboard | **F5** |
-| 🎮 Gamepad | Hold **D-pad LEFT** for 2 seconds |
+- No files to modify
+- No game folder touched
+- Nothing to install
+
+---
+
+## Usage
+
+1. Run `trainer.exe`.
+2. Select the running application. Only visible windows are listed; system and background processes are never shown.
+3. The trainer injects `victory_trainer.dll` into the selected process.
+4. Open the menu:
+
+| Device   | Input                             |
+|----------|-----------------------------------|
+| Keyboard | `F5`                              |
+| Gamepad  | Hold `D-pad LEFT` for 2 seconds   |
 
 > [!NOTE]
-> 📁 Everything the trainer writes (settings, saved positions, logs) stays in:
-> `%LOCALAPPDATA%\victory\CptnTrainer\`
+> All files written by the trainer (settings, saved positions, logs) are stored in `%LOCALAPPDATA%\victory\CptnTrainer\`.
 
 ---
 
-## ✨ Features
+## Features
 
-### 📋 Menu
+### Menu
 
-- 🧭 Full in-game trainer menu: player, vehicle, weapons, world, time, weather, teleport, misc and settings pages
-- ⌨️ Keyboard navigation: arrows, Enter, Backspace, Delete
-- 🎮 Gamepad navigation: D-pad + A/B
-- 🔓 While the menu is open, only those inputs are taken by the trainer: **the game keeps everything else live**
+- Full in-game menu with pages for player, vehicle, weapons, world, time, weather, teleport, misc and settings.
+- Keyboard navigation: arrow keys, Enter, Backspace, Delete.
+- Gamepad navigation: D-pad and A/B buttons.
+- While the menu is open, only these inputs are captured by the trainer. All other inputs remain available to the game.
 
-### 🌍 Teleport
+### Teleport
 
-- 🏙️ Cities
-- 🃏 Collection cards
-- 📡 WAiNK scan spots
-- 🚗 Unique vehicles
-- 🛍️ Vice City shops
-- 🥚 Easter eggs
+- Bundled coordinate lists, one entry per location:
+  - Cities
+  - Collection cards
+  - WAiNK scan spots
+  - Unique vehicles
+  - Vice City shops
+  - Easter eggs
+- Save and reload your own position.
+- Teleport to the map waypoint.
+- Hop forward.
 
-*Bundled coordinate lists, one entry per spot.*
-
-- 💾 Save and reload your own position
-- 📍 Teleport to the map waypoint
-- ⏩ Hop forward
-
-### 🧍 Player & World
-
-<details>
-<summary><b>🛡️ Player</b></summary>
+### Player
 
 - God mode, heal, armour
-- Invisible, no ragdoll, unlimited stamina
+- Invisibility, no ragdoll, unlimited stamina
 - Wanted-level control
-- 💰 Money (cash / bank / add / drop)
-- 🔫 Weapons and ammo
+- Money: cash, bank, add, drop
+- Weapons and ammo
 
-</details>
+### Vehicles
 
-<details>
-<summary><b>🚘 Vehicles</b></summary>
-
-- Vehicle spawns: cars, bikes, boats, air, trucks, emergency, army
-- God mode, boost, fuel / nitro
+- Spawn: cars, bikes, boats, aircraft, trucks, emergency, army
+- God mode, boost, fuel and nitro
 - Repair, clean, flip
 
-</details>
+### World
 
-<details>
-<summary><b>🌦️ World</b></summary>
+- Time of day
+- Weather
+- Disable traffic and pedestrians
+- Moon gravity
+- Additional options
 
-- 🕐 Time of day
-- 🌦️ Weather
-- 🚫 No traffic / peds
-- 🌙 Moon gravity
-- … and more!
+### Display Panels
 
-</details>
-
-### 📊 Panels (Display page)
-
-| Panel | Description |
-|---|---|
-| 🖼️ **FPS** | The real in-game frame rate, plus the frame-gen rate while generation is active |
-| 🔍 **CptnTrainer Details** | CPU / GPU / RAM with GPU 3D % and VRAM, console and build info, upscaler / frame-gen / ray-tracing state, window resolution and the panel's own cost. Sized to its content, always under the menu |
-| 📝 **Logs** | Writes `CptnTrainer-logs.txt` while on |
-| 📸 **Save screenshot** | Captures the next frame as a PNG, without the menu |
+| Panel                  | Description |
+|------------------------|-------------|
+| **FPS**                | Real in-game frame rate, plus the frame-generation rate while generation is active. |
+| **CptnTrainer Details**| CPU, GPU and RAM usage with GPU 3D load and VRAM; console and build info; upscaler, frame-gen and ray-tracing state; window resolution; the panel's own cost. Sized to its content and always drawn under the menu. |
+| **Logs**               | Writes `CptnTrainer-logs.txt` while enabled. |
+| **Save screenshot**    | Captures the next frame as a PNG, without the menu. |
 
 ---
 
-## 🚧 Status
+## Status
 
 > [!WARNING]
-> **This is a work in progress [WIP].** Some features are experimental.
+> This project is a work in progress. Some features are experimental.
 
-- 🧪 Items marked **[WIP]** are guesses against the game's internals. They may do nothing or, in rare cases, **crash the game** 💥. Anything known to crash is greyed out, but new issues are still possible.
-- ➖ Some panels show `-` when the game doesn't expose the data to an injected trainer (scene/output resolution, live GPU counters).
-
----
-
-## 💬 Feedback
-
-If something crashes, misbehaves or looks off, **[open an issue](../../issues)** 🐛 with what you did and what you saw.
-
-> [!TIP]
-> 📄 Attach your logs, they help a lot:
-> `%LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer-logs.txt`
+- Items marked **[WIP]** are based on assumptions about the game's internals. They may have no effect or, in rare cases, crash the game. Features known to crash are greyed out, but new issues are still possible.
+- Some panels display `-` when the game does not expose the data to an injected trainer (scene/output resolution, live GPU counters).
 
 ---
 
-<div align="center">
+## Feedback
 
-Made with ❤️ — have fun! 🕹️
+If something crashes, misbehaves or looks wrong, please [open an issue](../../issues) describing what you did and what you observed.
 
-</div>
+Including your log file helps considerably:
+
+```
+%LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer-logs.txt
+```
