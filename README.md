@@ -6,8 +6,8 @@
 
 ![Platform](https://img.shields.io/badge/plateforme-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![Status](https://img.shields.io/badge/statut-WIP-orange?style=for-the-badge)
-![Stars](https://img.shields.io/github/stars/VOTRE-PSEUDO/CptnTrainer?style=for-the-badge&color=yellow)
-![Issues](https://img.shields.io/github/issues/VOTRE-PSEUDO/CptnTrainer?style=for-the-badge)
+![Stars](https://img.shields.io/github/stars/CptnMathh/CptnTrainer?style=for-the-badge&color=yellow)
+![Issues](https://img.shields.io/github/issues/CptnMathh/CptnTrainer?style=for-the-badge)
 
 ⭐ **Si ce projet vous aide, laissez une étoile — ça motive à continuer !** ⭐
 
