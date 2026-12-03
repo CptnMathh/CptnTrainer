@@ -484,7 +484,7 @@ fn shot(hwnd: Option<HWND>, rect: (i32, i32, u32, u32)) {
     }
 }
 
-/// A line for `CptnTrainer-logs.txt` in the trainer's folder, where the
+/// A line for `CptnTrainer.log` in the trainer's folder, where the
 /// menu's own messages go (the DLL has no console of its own) — only
 /// while the menu's Logs toggle is on.
 pub(crate) fn log(line: &str) {

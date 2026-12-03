@@ -5,7 +5,7 @@
 //! this package) is what puts it there.
 //!
 //! Inside the title's process the menu's game driver finds the
-//! `victory-image-*.dll` the loader mapped and hooks its cheat update, so
+//! `*-image-*.dll` the loader mapped and hooks its cheat update, so
 //! every cheat runs on the title's own thread exactly as the integrated
 //! build does. Wrong process: the driver simply never finds the module and
 //! nothing happens.
