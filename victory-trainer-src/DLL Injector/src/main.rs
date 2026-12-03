@@ -2,7 +2,7 @@
 //!
 //! The DLL is embedded in this exe — trainer.exe alone is enough, whatever
 //! the game's exe is called. With no argument it looks for the process that
-//! has the title's image mapped (`victory-image-*.dll`, the module the
+//! has the title's image mapped (`*-image-*.dll`, the module the
 //! loader gives the game's own executable — independent of the exe's file
 //! name) and offers an interactive pick; with a process id or an
 //! executable's path it goes straight to it. The DLL does the rest — the
@@ -99,7 +99,7 @@ fn stage_dll() -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// `CptnTrainer-logs.txt` in the trainer's folder
+/// `CptnTrainer.log` in the trainer's folder
 /// (`%LOCALAPPDATA%\victory\CptnTrainer\`) — where the DLL reports, and
 /// where the DLL itself is staged for LoadLibraryW. Same path the DLL's
 /// `victory_menu::settings::log_file()` writes to.
@@ -109,12 +109,12 @@ fn log_path() -> PathBuf {
             PathBuf::from(dir)
                 .join("victory")
                 .join("CptnTrainer")
-                .join("CptnTrainer-logs.txt")
+                .join("CptnTrainer.log")
         })
         .unwrap_or_else(|| {
             std::env::temp_dir()
                 .join("victory-actions")
-                .join("CptnTrainer-logs.txt")
+                .join("CptnTrainer.log")
         })
 }
 
@@ -227,7 +227,11 @@ fn choose(shown: &[&Proc]) -> Result<u32, String> {
 /// image module is not (yet) mapped or is named differently.
 fn is_game_exe(exe: &str) -> bool {
     let exe = exe.to_lowercase();
-    exe == "victory.exe" || exe.contains("scarlett") || exe.contains("gta6")
+    exe == "victory.exe"
+        || exe.contains("scarlett")
+        || exe.contains("gta6")
+        || exe.contains("darner")
+        || exe.contains("foxhound")
 }
 
 struct Proc {
@@ -268,7 +272,7 @@ fn processes() -> Vec<Proc> {
     }
 }
 
-/// Whether `pid`'s module list has a `victory-image-*.dll` (the game's
+/// Whether `pid`'s module list has a `*-image-*.dll` (the game's
 /// executable, mapped by the loader under that name).
 fn has_title_image(pid: u32) -> bool {
     unsafe {
@@ -293,8 +297,11 @@ fn has_title_image(pid: u32) -> bool {
                             .iter()
                             .position(|&c| c == 0)
                             .unwrap_or(entry.szModule.len())],
-                    );
-                    if name.starts_with("victory-image-") {
+                    )
+                    .to_lowercase();
+                    // Any port's image: `*-image-*.dll`,
+                    // `darner-image-*.dll`, `foxhound-image-*.dll`…
+                    if name.contains("-image-") && name.ends_with(".dll") {
                         found = true;
                         break;
                     }
