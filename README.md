@@ -4,7 +4,7 @@
 
 **A standalone in-game trainer for Windows.**
 
-Inject, press F5, and control the game from a full in-game menu.
+Inject, press `F5`, or `RB + A` on a controller and control the game from a full in-game menu.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
 ![Status](https://img.shields.io/badge/Fonctionality-80%25-orange)
@@ -48,9 +48,10 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 
 ## Usage
 
-1. Run `trainer.exe`.
+0. `CptnTrainer-Injector.exe` and `CptnTrainer.dll` on same folder
+1. Run `CptnTrainer-Injector.exe`.
 2. Select the running game process using the arrow keys.
-3. Press `Enter` to inject `victory_trainer.dll`.
+3. Press `Enter` to inject `CptnTrainer.dll`.
 4. Open the in-game menu:
 
 | Device | Input |
