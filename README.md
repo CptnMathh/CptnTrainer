@@ -123,7 +123,7 @@ CptnTrainer is a small injector that loads a trainer DLL into any running `.exe`
 If something crashes, misbehaves or looks wrong, please [open an issue](../../issues) describing what you did and what you observed.
 
 Including your log file helps considerably:
-
+(you have to active it in MainMenu>Settings>Other>logs)
 ```
 %LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer-logs.txt
 ```
