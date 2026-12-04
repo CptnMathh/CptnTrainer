@@ -1,6 +1,6 @@
  <div align="center">
 
-# CptnTrainer
+# CptnTrainer v0.1 Stable
 
 **A standalone in-game trainer for Windows.**
 
@@ -57,9 +57,6 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 |---|---|
 | Keyboard | `F5` |
 | Gamepad | `RB + A` |
-
-> [!NOTE]
-> The gamepad shortcut opens the menu instantly. No button hold required.
 
 > [!NOTE]
 > All files written by the trainer (settings, saved positions, logs) are stored in:
