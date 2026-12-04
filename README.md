@@ -1,8 +1,9 @@
-<div align="center">
+ <div align="center">
 
 # CptnTrainer
 
 **A standalone in-game trainer for Windows.**
+
 Inject, press F5, and control the game from a full in-game menu.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
@@ -21,6 +22,14 @@ If this project helps you, please consider leaving a star. It keeps the work goi
 - [Overview](#overview)
 - [Usage](#usage)
 - [Features](#features)
+  - [Menu](#menu)
+  - [Player](#player)
+  - [Weapon](#weapon)
+  - [Vehicle](#vehicle)
+  - [Teleport](#teleport)
+  - [World](#world)
+  - [Display Panels](#display-panels)
+  - [Injector](#injector)
 - [Status](#status)
 - [Feedback](#feedback)
 
@@ -28,28 +37,34 @@ If this project helps you, please consider leaving a star. It keeps the work goi
 
 ## Overview
 
-CptnTrainer is a small injector that loads a trainer DLL into any running `.exe` and opens a full menu directly inside the game.
+CptnTrainer is a standalone injector that loads a trainer DLL into a running `.exe` and opens a full menu directly inside the game.
 
-- No files to modify
-- No game folder touched
-- Nothing to install
+- No game files to modify.
+- No game folder touched.
+- No traditional installation required.
+- Settings, saved positions and logs stored separately.
 
 ---
 
 ## Usage
 
 1. Run `trainer.exe`.
-2. Select the running application. Only visible windows are listed; system and background processes are never shown.
-3. The trainer injects `victory_trainer.dll` into the selected process.
-4. Open the menu:
+2. Select the running game process using the arrow keys.
+3. Press `Enter` to inject `victory_trainer.dll`.
+4. Open the in-game menu:
 
-| Device   | Input                             |
-|----------|-----------------------------------|
-| Keyboard | `F5`                              |
-| Gamepad  | Hold `D-pad LEFT` for 2 seconds   |
+| Device | Input |
+|---|---|
+| Keyboard | `F5` |
+| Gamepad | `RB + A` |
 
 > [!NOTE]
-> All files written by the trainer (settings, saved positions, logs) are stored in `%LOCALAPPDATA%\victory\CptnTrainer\`.
+> The gamepad shortcut opens the menu instantly. No button hold required.
+
+> [!NOTE]
+> All files written by the trainer (settings, saved positions, logs) are stored in:
+>
+> `%LOCALAPPDATA%\victory\CptnTrainer\`
 
 ---
 
@@ -57,73 +72,189 @@ CptnTrainer is a small injector that loads a trainer DLL into any running `.exe`
 
 ### Menu
 
-- Full in-game menu with pages for player, vehicle, weapons, world, time, weather, teleport, misc and settings.
-- Keyboard navigation: arrow keys, Enter, Backspace, Delete.
+A reorganized menu designed around frequently used features:
+
+**Player → Weapon → Vehicle → Teleport → World → Weather & Time → Misc → Settings**
+
+- Keyboard navigation: arrow keys, Enter, Backspace and Delete.
 - Gamepad navigation: D-pad and A/B buttons.
-- While the menu is open, only these inputs are captured by the trainer. All other inputs remain available to the game.
-
-### Teleport
-
-- Bundled coordinate lists, one entry per location:
-  - Cities
-  - Collection cards
-  - WAiNK scan spots
-  - Unique vehicles
-  - Vice City shops
-  - Easter eggs
-- Save and reload your own position.
-- Teleport to the map waypoint.
-- Hop forward.
+- Dedicated submenus for complex features.
+- Experimental features marked with `[WIP]`.
+- While the menu is open, only supported navigation inputs are captured by the trainer. Other inputs remain available to the game.
 
 ### Player
 
-- God mode, heal, armour
-- Invisibility, no ragdoll, unlimited stamina
-- Wanted-level control
-- Money: cash, bank, add, drop
-- Weapons and ammo
+- **God Mode** — prevent player damage.
+- **Heal & Armour** — restore health and armour.
+- **Invisible** — hide the player model and prevent NPC reactions.
+- **Noiseless** — make NPCs completely ignore the player.
+- **No Ragdoll** — prevent ragdoll effects.
+- **Unlimited Stamina**.
+- **Wanted Level** — control the wanted level.
+- **Character Attributes** — edit Lucia and Jason's attributes:
+  - Max Health
+  - Max Stamina
+  - Max Focus
+  - Values from 0 to 100, in steps of 10.
+- **Noclip** — freely move around the world.
+  - Keyboard controls.
+  - Gamepad support: left stick for movement, right stick and triggers for vertical movement.
 
-### Vehicles
+#### Money Management
 
-- Spawn: cars, bikes, boats, aircraft, trucks, emergency, army
-- God mode, boost, fuel and nitro
-- Repair, clean, flip
+- **Current Cash** — add cash using the game's native reward system.
+- **Bank Balance** — directly modify the game's bank balance.
+- Memory scanning only runs when confirming the operation, never while the menu is open.
+- Optimized memory search for faster execution.
+
+### Weapon
+
+A complete weapon management system with all **106 weapons** from the game's catalog.
+
+#### Give Weapon
+
+Weapons are organized into 14 categories:
+
+| Category | Category |
+|---|---|
+| Pistols | Revolvers |
+| SMGs | Shotguns |
+| Assault Rifles | Tactical Rifles |
+| Snipers | Machine Guns |
+| Launchers | Explosives |
+| Special | Melee |
+| Sports | Equipment |
+
+- Actual in-game weapon names.
+- Dedicated weapon selection submenu.
+- Weapon slots are cleared before granting a new weapon to prevent conflicts when replacing an existing weapon.
+- Ammunition options.
+- Weapon damage options.
+
+### Vehicle
+
+#### Vehicle Spawning
+
+- Cars
+- Bikes
+- Motorcycles
+- Boats
+- Aircraft
+- Trucks
+- Emergency vehicles
+- Military vehicles
+
+Vehicles spawn approximately 4 meters in front of the player, on the ground, for supported cars, bikes and motorcycles.
+
+Other vehicle types retain their native spawning behaviour.
+
+#### Vehicle Options
+
+- Vehicle God Mode.
+- Boost.
+- Fuel.
+- Nitro.
+- Repair.
+- Clean.
+- Flip.
+
+### Teleport
+
+Bundled coordinate lists, organized by category:
+
+- Cities
+- Collection Cards
+- WAiNK Scan Spots
+- Unique Vehicles
+- Vice City Shops
+- Easter Eggs
+
+Additional options:
+
+- Save and reload your own position.
+- Teleport to the map waypoint.
+- Hop forward.
+- Collection progress tracking, saved between sessions in `CptnTrainer-Spots.txt`.
 
 ### World
 
-- Time of day
-- Weather
-- Disable traffic and pedestrians
-- Moon gravity
-- Additional options
+- Time of day.
+- Weather control.
+- Disable traffic and pedestrians.
+- Moon gravity.
+- Reveal map.
+- Additional world options.
 
 ### Display Panels
 
-| Panel                  | Description |
-|------------------------|-------------|
-| **FPS**                | Real in-game frame rate, plus the frame-generation rate while generation is active. |
-| **CptnTrainer Details**| CPU, GPU and RAM usage with GPU 3D load and VRAM; console and build info; upscaler, frame-gen and ray-tracing state; window resolution; the panel's own cost. Sized to its content and always drawn under the menu. |
-| **Logs**               | Writes `CptnTrainer-logs.txt` while enabled. |
-| **Save screenshot**    | Captures the next frame as a PNG, without the menu. |
+| Panel | Description |
+|---|---|
+| **FPS** | Real in-game frame rate, plus frame-generation rate while generation is active. |
+| **CptnTrainer Details** | CPU, GPU and RAM usage, GPU 3D load and VRAM, console and build information, upscaler, frame-generation and ray-tracing state, window resolution and panel performance cost. |
+| **Logs** | Writes `CptnTrainer-logs.txt` while enabled. |
+| **Save Screenshot** | Captures the next frame as a PNG, without the trainer menu. |
+
+The Details panel automatically adjusts to its content and is always rendered underneath the main menu.
+
+The trainer menu and display panels are excluded from supported screen-capture methods.
+
+### Injector
+
+- Select the running game process using `↑ / ↓`.
+- Press `Enter` to confirm and inject.
+- Only visible application windows are listed.
+- System and background processes are excluded.
+- No manual PID entry required.
+- Double-injection protection.
+- Supports different game ports and loaders, including FoxHound and Darner.
+- Uninject and reinject support without restarting the game.
 
 ---
 
 ## Status
 
 > [!WARNING]
-> This project is a work in progress. Some features are experimental.
+> This project is a work in progress. Some features are experimental and may change between game builds.
 
-- Items marked **[WIP]** are based on assumptions about the game's internals. They may have no effect or, in rare cases, crash the game. Features known to crash are greyed out, but new issues are still possible.
-- Some panels display `-` when the game does not expose the data to an injected trainer (scene/output resolution, live GPU counters).
+- Features marked **[WIP]** rely on assumptions about the game's internals. They may have no effect or, in rare cases, cause the game to crash.
+- Features known to cause crashes are greyed out, but unexpected issues may still occur.
+- Some panels may display `-` when the game does not expose the required information to an injected trainer (for example, scene/output resolution or live GPU counters).
+- Game updates may break existing features or require compatibility fixes.
 
 ---
 
 ## Feedback
 
-If something crashes, misbehaves or looks wrong, please [open an issue](../../issues) describing what you did and what you observed.
+If something crashes, misbehaves or looks wrong, please [open an issue](../../issues) describing:
 
-Including your log file helps considerably:
-(you have to active it in MainMenu>Settings>Other>logs)
-```
+- What you were doing.
+- Which feature you were using.
+- What you expected to happen.
+- What actually happened.
+
+### Logs
+
+Including your log file helps considerably.
+
+First, enable logging in:
+
+`Main Menu → Settings → Other → Logs`
+
+Then attach the following file to your issue:
+
+```text
 %LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer-logs.txt
 ```
+
+### Testing Appreciated
+
+The following features are particularly useful to test:
+
+- Giving weapons and switching between occupied weapon slots.
+- Spawning cars, bikes and motorcycles.
+- Using Noclip with a gamepad.
+- Editing the Bank Balance.
+- Selecting and injecting the game process.
+- Uninjecting and reinjecting the trainer.
+
+Feedback and bug reports help improve CptnTrainer and its compatibility with future game builds.
