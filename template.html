@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CptnTrainer — Menu Preview</title>
+<style>
+  :root { --scale: 1; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    color: #eee;
+    background: #05060c;
+  }
+  /* vivid animated backdrop — the trainer pops on it */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1;
+    background:
+      radial-gradient(1000px 650px at 72% 16%, rgba(255,60,160,.55), transparent 62%),
+      radial-gradient(880px 640px at 16% 84%, rgba(34,211,238,.50), transparent 60%),
+      radial-gradient(760px 560px at 42% 42%, rgba(139,92,246,.50), transparent 66%),
+      radial-gradient(600px 420px at 88% 78%, rgba(255,150,60,.38), transparent 60%),
+      linear-gradient(155deg,#3d0f63 0%, #141b45 38%, #062a44 72%, #080818 100%);
+    animation: bgdrift 24s ease-in-out infinite alternate;
+  }
+  @keyframes bgdrift {
+    from { background-position: 0% 0%, 0% 0%, 0% 0%, 0% 0%, 0 0; }
+    to   { background-position: 7% 5%, -6% -4%, 5% -6%, -5% 4%, 0 0; }
+  }
+  #stage { transform: scale(var(--scale)); transform-origin: center center; }
+
+  /* ---------- menu shell ---------- */
+  #menu {
+    position: relative;
+    width: 480px;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 18px 60px rgba(0,0,0,.65), 0 0 90px rgba(139,92,246,.28), 0 0 0 1px rgba(255,255,255,.06);
+    user-select: none;
+  }
+  #menu.layout-base { width: 460px; }
+
+  /* ---------- header / banner ---------- */
+  #banner {
+    position: relative; height: 72px; overflow: hidden;
+  }
+  #banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+  #banner .scrim {
+    position: absolute; inset: auto 0 0 0; height: 34px;
+    background: linear-gradient(to bottom, transparent, rgba(0,0,0,.62));
+  }
+  #banner .ttl {
+    position: absolute; left: 18px; bottom: 10px;
+    font-size: 30px; font-weight: 800; font-style: italic; letter-spacing: .5px;
+  }
+  #banner .ver {
+    position: absolute; right: 18px; bottom: 14px;
+    font-size: 12px; opacity: .65;
+  }
+  #hair { height: 2px; }
+
+  /* ---------- caption ---------- */
+  #caption {
+    display: flex; justify-content: space-between; align-items: center;
+    height: 34px; padding: 0 18px;
+    font-size: 13px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
+    border-bottom: 1px solid rgba(0,0,0,.35);
+  }
+  #caption .count { font-weight: 600; letter-spacing: .5px; opacity: .8; }
+
+  /* ---------- rail ---------- */
+  #rail {
+    position: absolute; left: 0; top: 82px; bottom: 0; width: 62px;
+    display: none; flex-direction: column; align-items: center; gap: 8px;
+    padding: 10px 5px 0 5px;
+  }
+  #menu.in-cat #rail { display: flex; }
+  #menu.in-cat #content { margin-left: 62px; }
+  .rail-btn {
+    width: 52px; height: 32px; border-radius: 6px; border: none; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; font-weight: 800;
+  }
+  .rail-btn.cat { background: rgba(30,32,40,.85); color: var(--dim); }
+  .rail-btn.cat.active { background: rgba(255,255,255,.10); color: var(--accent); }
+  .rail-btn:hover { filter: brightness(1.25); }
+
+  /* ---------- rows ---------- */
+  #rows { position: relative; }
+  .row {
+    position: relative;
+    display: flex; align-items: center; gap: 8px;
+    margin: 2px 4px; padding: 0 14px 0 10px;
+    border-radius: 5px; cursor: pointer;
+    font-size: 14px;
+  }
+  .layout-base .row { margin: 1px 8px; border-radius: 3px; }
+  .row .lbl { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 10px; }
+  .row .lbl svg { flex: none; }
+  .row .val { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .row .val.dim { opacity: .55; font-weight: 400; }
+  .row.sel .val { color: var(--accent); }
+  .row.sel .lbl { color: var(--text); }
+  .row.dis { opacity: .45; }
+
+  /* hover: the gradient outline alone, the row keeps its fill —
+     defined before .sel so the selected row keeps its stronger style */
+  .row:hover {
+    border: 2px solid transparent; border-radius: 7px;
+    background:
+      var(--row) padding-box,
+      var(--selgrad) border-box;
+  }
+  .layout-base .row:hover { border-radius: 5px; }
+
+  /* selected outline: gradient ring — border-box gradient so it follows
+     the rounded shape, tint fill via padding-box */
+  .row.sel {
+    border: 2px solid transparent; border-radius: 7px;
+    background:
+      linear-gradient(color-mix(in srgb, var(--accent) 16%, var(--row)),
+                      color-mix(in srgb, var(--accent) 16%, var(--row))) padding-box,
+      var(--selgrad) border-box;
+  }
+  .layout-base .row.sel { border-radius: 5px; }
+  #menu.gta6 .row.sel {
+    background:
+      linear-gradient(color-mix(in srgb, var(--accent) 16%, var(--row)),
+                      color-mix(in srgb, var(--accent) 16%, var(--row))) padding-box,
+      linear-gradient(100deg,#ff50aa,#8b5cf6,#22d3ee,#ff50aa) border-box;
+    background-size: auto, 300% 100%;
+    animation: rgbshift 3.5s linear infinite;
+  }
+  @keyframes rgbshift {
+    from { background-position: 0% 0%, 0% 0%; }
+    to   { background-position: 0% 0%, 100% 0%; }
+  }
+
+  /* toggle word / checkbox */
+  .tw-on { color: var(--on); } .tw-off { color: var(--offw); }
+  .cb { width: 15px; height: 15px; border: 1.5px solid var(--dim); border-radius: 3px; position: relative; flex: none; }
+  .cb.on::after { content:""; position:absolute; left:3px; top:0px; width:5px; height:9px;
+    border: solid var(--on); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+
+  /* chevron for submenu */
+  .chev { opacity: .6; font-weight: 700; }
+
+  /* warn icon (reveal map) */
+  .warn { flex: none; }
+
+  /* ---------- scroll arrows ---------- */
+  #arrows {
+    display: flex; justify-content: center; gap: 18px; height: 20px; align-items: center;
+    font-size: 11px; letter-spacing: 2px; opacity: .5;
+  }
+
+  /* ---------- help footer ---------- */
+  #help {
+    min-height: 40px; padding: 8px 18px 10px;
+    font-size: 12px; line-height: 1.35; opacity: .92;
+    border-top: 1px solid rgba(0,0,0,.3);
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: line-clamp;
+    overflow: hidden;
+  }
+  #help.warn { color: var(--warn); }
+
+  /* ---------- toast (weapon notices etc.) ---------- */
+  #toast {
+    position: fixed; top: 120px; left: 50%; transform: translateX(-50%);
+    font-size: 44px; font-weight: 800; color: #ffc878;
+    text-shadow: 0 2px 12px rgba(0,0,0,.8); opacity: 0; transition: opacity .25s;
+    pointer-events: none; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; }
+
+  /* ---------- FPS mock panel ---------- */
+  #fps {
+    position: fixed; top: 24px; left: 24px;
+    background: rgba(12,10,18,.75); border-radius: 6px; padding: 8px 14px;
+    font-size: 13px; color: #ffbe6e; font-weight: 700;
+  }
+  #fps small { display:block; color:#8cdcff; font-weight:600; font-size:11px; }
+
+  /* ---------- closed state ---------- */
+  #closed {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 14px; color: #889;
+  }
+  #closed .box {
+    border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 26px 40px;
+    background: rgba(10,10,16,.6); font-size: 15px;
+  }
+  #closed b { color: #fff; }
+  body.closed #menu, body.closed #fps { display: none; }
+  body.closed #closed { display: flex; }
+
+  /* palette vars are set by JS on #menu */
+  #menu { background: var(--bg); color: var(--text); }
+  #caption { color: var(--accent); background: var(--bar); }
+  #caption .count { color: var(--dim); }
+  .row { background: var(--row); color: var(--text); }
+  .row.dis, .row .val.dim { color: var(--off); }
+  #help { background: var(--helpbg); color: var(--text); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="menu">
+    <div id="banner"><img id="bannerImg" alt=""><div class="scrim"></div>
+      <div class="ttl" id="ttlColor">CptnTrainer</div><div class="ver" id="verColor">v0.1.0</div>
+    </div>
+    <div id="hair"></div>
+    <div id="rail"></div>
+    <div id="content">
+      <div id="caption"><span id="capTitle"></span><span class="count" id="capCount"></span></div>
+      <div id="rows"></div>
+      <div id="arrows"><span id="moreAbove">▲</span><span></span><span id="moreBelow">▼</span></div>
+      <div id="help"></div>
+    </div>
+  </div>
+</div>
+<div id="fps">60 FPS<small>FG —</small></div>
+<div id="closed"><div class="box"><b>CptnTrainer</b> menu is closed<br><span style="font-size:13px">Press <b>F5</b>, <b>Insert</b> or click below to open</span></div>
+  <div class="box" style="cursor:pointer" onclick="openMenu()">Open the menu</div></div>
+<div id="toast"></div>
+
+<script>
+/*__PAGES__*/
+/*__BANNER1__*/
+/*__BANNER2__*/
+
+"use strict";
+const BANNERS = ["data:image/png;base64,__B1__", "data:image/png;base64,__B2__"];
+
+/* ---------- state ---------- */
+const S = {
+  stack: [0],            // page indices
+  sel: [0],              // selected row per depth
+  scroll: [0],
+  values: {},            // id -> value (bool | number | choice index)
+  drafts: {},            // id -> pending number/choice value (confirm items)
+  open: true,
+};
+const LS = "cptntrainer-readme";
+try { Object.assign(S.values, JSON.parse(localStorage.getItem(LS) || "{}")); } catch(e) {}
+function save(){ try { localStorage.setItem(LS, JSON.stringify(S.values)); } catch(e){} }
+
+const page = () => PAGES[S.stack[S.stack.length-1]];
+const item = () => page().items[S.sel[S.sel.length-1]];
+const depth = () => S.stack.length - 1;
+
+/* confirm items: arrows only move a pick, Enter applies (as in the trainer) */
+function isConfirm(id){
+  return id.startsWith("gm.attr_") || id.startsWith("gm.record_") ||
+         id==="gm.cash_add" || id==="gm.relationship" || id==="player.bank";
+}
+/* items the real build disables */
+const DISABLED = {
+  "weapons.explosive": "Disabled: it crashes the game on this build.",
+};
+
+/* sensible defaults for the settings (else kind default) */
+const DEFAULTS = {"menu.opacity":100,"menu.scale":1.0,"menu.visual":1,"menu.toggle_style":0,
+  "menu.colors":2,"menu.banner":1,"menu.density":0,"time.hour":12,"player.wanted":0,
+  "world.speed":1.0,"misc.fps_cap":0,"player.bank":0,"gm.cash_add":0};
+function defaultValue(it){
+  const k = it.kind, id = it.id;
+  if (id in DEFAULTS) return DEFAULTS[id];
+  if (k.t==="toggle") return false;
+  if (k.t==="choice") return 0;
+  if (k.t==="num") return k.min;
+  return null;
+}
+function valueOf(it){
+  if (it.kind.t==="toggle") return S.values[it.id] ?? false;
+  if (it.kind.t==="num")    return S.values[it.id] ?? defaultValue(it);
+  if (it.kind.t==="choice") return S.values[it.id] ?? defaultValue(it);
+  return null;
+}
+function draftOf(it){ return S.drafts[it.id]; }
+
+/* ---------- settings (read live, like knobs::ui_look) ---------- */
+function setting(id){ return valueOf({id, kind:{t:"choice"}}) ?? 0; }
+function look(){
+  const v = (id,d)=>{ const x=S.values[id]; return x===undefined?d:x; };
+  return {
+    layout:   v("menu.visual",1),        // 0 Base, 1 New
+    toggle:   v("menu.toggle_style",0),  // 0 ON/OFF, 1 CheckBox
+    palette:  v("menu.colors",2),        // 0 Discord, 1 Base, 2 GTA6New
+    banner:   v("menu.banner",1),        // 0 Old, 1 New
+    density:  v("menu.density",0),       // 0 Compact, 1 Comfortable
+    opacity:  v("menu.opacity",100),
+  };
+}
+
+/* ---------- palettes (paint.rs colours) ---------- */
+const PALS = [
+  { name:"Discord", bg:"rgba(13,14,18,.92)", row:"rgba(34,36,44,.88)", text:"#f0f2f8",
+    dim:"#9498a3", off:"#606470", bar:"rgba(7,8,11,.94)", help:"rgba(15,16,21,.85)",
+    warn:"#fb923c", on:"#34d399", offw:"#f87171", accent:"#5865f2",
+    grad:"linear-gradient(90deg,#5865f2,#7289da,#57ddf6)",
+    sel:"linear-gradient(90deg,#5865f2,#7289da,#57ddf6)", script:"#5865f2" },
+  { name:"Base", bg:"rgba(10,11,15,.92)", row:"rgba(14,17,24,.80)", text:"#ffffff",
+    dim:"#80848c", off:"#80848c", bar:"rgba(0,0,0,.94)", help:"rgba(0,0,0,.80)",
+    warn:"#ffc054", on:"#6ee696", offw:"#f06e6e", accent:"#f0a03c",
+    grad:"linear-gradient(90deg,#681ca8,#c646a0,#ffa640)",
+    sel:"linear-gradient(90deg,#681ca8,#c646a0,#ffa640)", script:"#f0a03c" },
+  { name:"GTA 6 New", bg:"rgba(8,13,22,.92)", row:"rgba(26,40,58,.88)", text:"#d6eaff",
+    dim:"#7a98b9", off:"#4e6987", bar:"rgba(5,8,14,.94)", help:"rgba(11,18,30,.85)",
+    warn:"#38bdf8", on:"#2dd4bf", offw:"#fb7185", accent:"#22d3ee",
+    grad:"linear-gradient(90deg,#22d3ee,#3b82f6,#8b5cf6)",
+    sel:"linear-gradient(100deg,#ff50aa,#8b5cf6,#22d3ee,#ff50aa)",
+    selAnim:true, script:"#22d3ee" },
+];
+
+/* ---------- category icons (paint.rs icon()) ---------- */
+function iconKind(label){
+  const l = label.toLowerCase();
+  if (l.includes("player")) return 0;
+  if (l.includes("weapon")) return 1;
+  if (l.includes("vehicle")) return 2;
+  if (l.includes("teleport")) return 3;
+  if (l.includes("world")) return 4;
+  if (l.includes("weather")||l.includes("time")) return 5;
+  if (l.includes("misc")) return 6;
+  if (l.includes("settings")) return 7;
+  if (l.includes("main")||l.includes("home")) return 8;
+  if (l.includes("mod")) return 9;
+  return 10;
+}
+function iconSVG(label, size, color){
+  const k = iconKind(label), u = size/24, C = color;
+  const P = (x,y)=>[x*u,y*u];
+  const seg=(a,b,w)=>{const[A,B]=[P(...a),P(...b)];return `<line x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" stroke="${C}" stroke-width="${w*u}" stroke-linecap="round"/>`;};
+  const dot=(x,y,r)=>{const[A]=[P(x,y)];return `<circle cx="${A[0]}" cy="${A[1]}" r="${r*u}" fill="${C}"/>`;};
+  const ring=(x,y,r,w)=>{const[A]=[P(x,y)];return `<circle cx="${A[0]}" cy="${A[1]}" r="${r*u}" fill="none" stroke="${C}" stroke-width="${w*u}"/>`;};
+  let s = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block">`;
+  const t = 2.4;
+  if (k===0){ // person
+    s+=dot(12,6.2,3.4)+seg([12,10.5],[12,19.2],t)+seg([7.7,13.4],[16.3,13.4],t)+seg([12,19.2],[8.2,23],t)+seg([12,19.2],[15.8,23],t);
+  } else if (k===1){ // pistol
+    s+=seg([6.2,10.6],[16.8,10.6],t*1.2)+seg([16.8,10.6],[20.2,10.6],t*.8)+seg([9.6,11],[11.3,19.2],t*1.1)+seg([11.3,19.2],[14.9,19.2],t*.9);
+  } else if (k===2){ // car
+    s+=seg([9.1,10.1],[14.9,10.1],t)+seg([9.1,10.1],[6.7,16.3],t*.9)+seg([14.9,10.1],[17.3,16.3],t*.9)+seg([4.8,16.3],[19.2,16.3],t*1.1)+ring(7.9,17.8,1.8,t*.7)+ring(16.1,17.8,1.8,t*.7);
+  } else if (k===3){ // pin
+    s+=ring(12,9.6,4.3,t*.9)+seg([12,13.2],[12,21.6],t*1.1)+dot(12,22.3,1.1);
+  } else if (k===4){ // globe
+    s+=ring(12,12,7.2,t*.8)+seg([12,4.8],[12,19.2],t*.6)+seg([4.8,12],[19.2,12],t*.6);
+  } else if (k===5){ // sun
+    s+=dot(12,12,3.6);
+    for(let i=0;i<8;i++){const a=i*Math.PI/4;s+=seg([12+Math.cos(a)*5.5,12+Math.sin(a)*5.5],[12+Math.cos(a)*8.9,12+Math.sin(a)*8.9],t*.8);}
+  } else if (k===6){ // blocks
+    for(const [x,y] of [[5.8,5.8],[12.5,5.8],[5.8,12.5],[12.5,12.5]]) s+=`<rect x="${(x-2.4)*u}" y="${(y-2.4)*u}" width="${4.8*u}" height="${4.8*u}" fill="${C}"/>`;
+  } else if (k===7){ // sliders
+    [7.2,12,16.8].forEach((y,i)=>{const u2=[10.1,14.4,8.6][i];s+=seg([5.3,y],[18.7,y],t*.7)+dot(u2,y,2);});
+  } else if (k===8){ // house
+    s+=seg([4.3,12.5],[12,6.2],t)+seg([12,6.2],[19.7,12.5],t)+seg([6.7,12.5],[6.7,19.7],t)+seg([17.3,12.5],[17.3,19.7],t)+seg([6.7,19.7],[17.3,19.7],t)+seg([10.6,19.7],[10.6,14.9],t*.8)+seg([13.4,19.7],[13.4,14.9],t*.8)+seg([10.6,14.9],[13.4,14.9],t*.8);
+  } else if (k===9){ // bolt
+    s+=seg([13.2,3.6],[8.4,13.2],t)+seg([8.4,13.2],[12.5,13.2],t)+seg([12.5,13.2],[10.8,20.4],t)+seg([10.8,20.4],[16.3,10.8],t)+seg([16.3,10.8],[12.5,10.8],t)+seg([12.5,10.8],[13.2,3.6],t);
+  } else { // diamond
+    s+=seg([12,3.4],[20.6,12],t)+seg([20.6,12],[12,20.6],t)+seg([12,20.6],[3.4,12],t)+seg([3.4,12],[12,3.4],t);
+  }
+  return s+"</svg>";
+}
+const WARN_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" style="display:block"><path d="M12 3 L22 20 L2 20 Z" fill="none" stroke="#ff7a28" stroke-width="2.4" stroke-linejoin="round"/><circle cx="12" cy="14.5" r="1.6" fill="#ff7a28"/><rect x="10.9" y="8" width="2.2" height="5" rx="1" fill="#ff7a28"/></svg>`;
+
+/* ---------- rail ---------- */
+function railEntries(){
+  // top-level categories = first page's submenu items
+  const cats = PAGES[0].items.filter(i=>i.kind.t==="sub").map(i=>({label:i.label,to:i.kind.to}));
+  if (depth()===0) return cats.map(c=>({...c,active:false}));
+  const cur = S.stack[1];
+  const open = cats.filter(c=>c.to===cur);
+  return open.length? open.map(c=>({...c,active:true}))
+    : [{label:page().title,active:true,to:null}];
+}
+
+/* ---------- render ---------- */
+const menuEl = document.getElementById("menu"), rowsEl = document.getElementById("rows"),
+      railEl = document.getElementById("rail"), helpEl = document.getElementById("help"),
+      capEl = document.getElementById("capTitle"), cntEl = document.getElementById("capCount"),
+      hairEl = document.getElementById("hair"), bannerImg = document.getElementById("bannerImg");
+
+function fmtNum(v,k){
+  const d = k.dec||0;
+  let s = d? v.toFixed(d) : String(Math.round(v*100)/100);
+  if (k.suf) s += k.suf;
+  return s;
+}
+function rightHTML(it){
+  const k = it.kind, v = valueOf(it), d = draftOf(it);
+  if (k.t==="sub"){
+    const cat = railEntries().find(c=>c.label===it.label);
+    const ic = cat!==undefined && depth()===0 ? iconSVG(it.label,18,PALS[look().palette].text) : "";
+    return {html:`<span class="chev">›</span>`, icon:ic};
+  }
+  if (k.t==="toggle"){
+    const on = v===true, hasDraft=false;
+    if (look().toggle===1) return {html:`<span class="cb ${on?"on":""}"></span>`};
+    return {html:`<span class="tw-${on?"on":"off"}">${on?"ON":"OFF"}</span>`};
+  }
+  if (k.t==="num"){
+    const val = (d!==undefined?d:v);
+    const pending = d!==undefined && isConfirm(it.id);
+    return {html:`<span class="val ${pending?"":"dim"}" style="${pending?"color:var(--accent)":""}">${fmtNum(val,k)}</span>`};
+  }
+  if (k.t==="choice"){
+    const val = (d!==undefined?d:v);
+    const pending = d!==undefined && isConfirm(it.id);
+    return {html:`<span class="val ${pending?"":"dim"}" style="${pending?"color:var(--accent)":""}">${k.opts[val]||""}</span>`};
+  }
+  return {html:""};
+}
+
+function render(){
+  const L = look(), pal = PALS[L.palette], p = page(), items = p.items;
+  const isNew = L.layout===1;
+  menuEl.className = (isNew?"":"layout-base") + (depth()>0?" in-cat":"");
+  menuEl.style.setProperty("--bg",pal.bg); menuEl.style.setProperty("--row",pal.row);
+  menuEl.style.setProperty("--text",pal.text); menuEl.style.setProperty("--dim",pal.dim);
+  menuEl.style.setProperty("--off",pal.off); menuEl.style.setProperty("--bar",pal.bar);
+  menuEl.style.setProperty("--helpbg",pal.help); menuEl.style.setProperty("--warn",pal.warn);
+  menuEl.style.setProperty("--on",pal.on); menuEl.style.setProperty("--offw",pal.offw);
+  menuEl.style.setProperty("--accent",pal.accent);
+  menuEl.style.setProperty("--selgrad",pal.sel);
+  menuEl.style.opacity = (L.opacity/100).toFixed(2);
+  menuEl.classList.toggle("gta6", pal.selAnim===true);
+  bannerImg.src = BANNERS[L.banner];
+  document.getElementById("ttlColor").style.color = pal.script;
+  document.getElementById("verColor").style.color = pal.dim;
+  hairEl.style.background = pal.grad;
+
+  // caption
+  capEl.textContent = (p.title||"").toUpperCase();
+  capEl.style.color = pal.accent;
+  cntEl.textContent = `${Math.min(S.sel[S.sel.length-1]+1, items.length)} / ${items.length}`;
+
+  // density -> row height (Compact 34px, Comfortable 44px like the trainer)
+  const rowH = L.density===1 ? 44 : 34;
+  const VISIBLE = L.density===1 ? 11 : 14;
+  const visible = Math.min(VISIBLE, items.length);
+
+  // clamp selection & scroll
+  let sel = S.sel[S.sel.length-1];
+  sel = Math.max(0, Math.min(sel, items.length-1));
+  S.sel[S.sel.length-1] = sel;
+  let sc = S.scroll[S.sel.length-1]||0;
+  if (sel < sc) sc = sel;
+  if (sel >= sc + visible) sc = sel - visible + 1;
+  sc = Math.max(0, Math.min(sc, Math.max(0, items.length-visible)));
+  S.scroll[S.sel.length-1] = sc;
+
+  // rail
+  railEl.innerHTML = "";
+  if (isNew && depth()>0){
+    const back = document.createElement("button");
+    back.className="rail-btn"; back.textContent="<"; back.style.color=pal.accent;
+    back.onclick = ()=>backOnce();
+    railEl.appendChild(back);
+    for (const e of railEntries()){
+      const b = document.createElement("button");
+      b.className = "rail-btn cat" + (e.active?" active":"");
+      b.innerHTML = iconSVG(e.label,20,e.active?pal.accent:pal.dim);
+      if (e.to!==null && e.to!==undefined) b.onclick = ()=>jumpTo(e.to);
+      railEl.appendChild(b);
+    }
+  }
+
+  // rows
+  rowsEl.innerHTML = "";
+  const cats = railEntries();
+  for (let i=sc;i<Math.min(sc+visible,items.length);i++){
+    const it = items[i], k = it.kind;
+    const dis = DISABLED[it.id]!==undefined;
+    const r = document.createElement("div");
+    r.className = "row" + (i===sel?" sel":"") + (dis?" dis":"");
+    r.style.height = rowH+"px";
+    const ic = (k.t==="sub" && cats.some(c=>c.label===it.label))
+      ? iconSVG(it.label,18,pal.text) : "";
+    const warn = it.label.toLowerCase()==="reveal map" ? `<span class="warn" style="margin-right:2px">${WARN_SVG}</span>` : "";
+    const right = rightHTML(it);
+    const ic2 = k.t==="sub" ? right.icon : "";
+    r.innerHTML = `<span class="lbl">${ic||ic2}${warn}<span>${it.label}</span></span><span class="val">${right.html}</span>`;
+    r.onclick = ()=>{ if(S.sel[S.sel.length-1]===i) activate(); else { S.sel[S.sel.length-1]=i; render(); } };
+    rowsEl.appendChild(r);
+  }
+
+  // scroll arrows
+  document.getElementById("moreAbove").style.visibility = sc>0?"visible":"hidden";
+  document.getElementById("moreBelow").style.visibility = (sc+visible)<items.length?"visible":"hidden";
+
+  // help
+  const it = item();
+  helpEl.textContent = dis(it) ? DISABLED[it.id] : ((it&&it.help)||"");
+  helpEl.classList.toggle("warn", dis(it));
+}
+function dis(it){ return it && DISABLED[it.id]!==undefined; }
+
+/* ---------- actions ---------- */
+function toast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove("show"), 2600);
+}
+function activate(){
+  const it = item(); if(!it||dis(it)) return;
+  const k = it.kind;
+  if (k.t==="sub"){ S.stack.push(k.to); S.sel.push(0); S.scroll.push(0); render(); return; }
+  if (k.t==="toggle"){ S.values[it.id]=!valueOf(it); save(); render(); return; }
+  if (k.t==="action"){ toast("Done."); render(); return; }
+  if ((k.t==="num"||k.t==="choice") && isConfirm(it.id)){
+    if (S.drafts[it.id]!==undefined){ S.values[it.id]=S.drafts[it.id]; delete S.drafts[it.id]; save(); toast("Done."); }
+    render(); return;
+  }
+  render();
+}
+function backOnce(){
+  if (S.stack.length>1){ S.stack.pop(); S.sel.pop(); S.scroll.pop(); render(); }
+  else closeMenu();
+}
+function jumpTo(pageIdx){
+  // rail click: go to that top-level category
+  S.stack=[0,pageIdx]; S.sel=[0,0]; S.scroll=[0,0]; render();
+}
+function openMenu(){ document.body.classList.remove("closed"); }
+function closeMenu(){ document.body.classList.add("closed"); }
+
+/* ---------- value edits ---------- */
+function stepItem(dir){ // dir +1/-1
+  const it = item(); if(!it||dis(it)) return;
+  const k = it.kind;
+  if (k.t==="toggle"){ if(!isConfirm(it.id)){ S.values[it.id]=(dir>0); save(); } render(); return; }
+  if (k.t==="num"){
+    const confirm = isConfirm(it.id);
+    const cur = confirm ? (draftOf(it) ?? valueOf(it)) : valueOf(it);
+    let v = cur + dir*k.step;
+    v = Math.max(k.min, Math.min(k.max, v));
+    const d = k.dec||0, f = Math.pow(10,d);
+    v = Math.round(v*f)/f;
+    if (confirm) S.drafts[it.id]=v; else { S.values[it.id]=v; save(); }
+    render(); return;
+  }
+  if (k.t==="choice"){
+    const confirm = isConfirm(it.id);
+    const cur = confirm ? (draftOf(it) ?? valueOf(it)) : valueOf(it);
+    let v = (cur + dir + k.opts.length) % k.opts.length;
+    if (confirm) S.drafts[it.id]=v; else { S.values[it.id]=v; save(); }
+    render(); return;
+  }
+}
+
+/* ---------- input ---------- */
+window.addEventListener("keydown", e=>{
+  const tag = (e.target.tagName||"").toLowerCase();
+  if (tag==="input"||tag==="textarea") return;
+  if (e.key==="F5"||e.key==="Insert"){ e.preventDefault(); document.body.classList.toggle("closed"); return; }
+  if (document.body.classList.contains("closed")){
+    if (e.key==="Enter"||e.key===" ") openMenu();
+    return;
+  }
+  const k = e.key;
+  if (k==="ArrowDown"||k==="ArrowUp"){
+    e.preventDefault();
+    const n = page().items.length, d = k==="ArrowDown"?1:-1;
+    S.sel[S.sel.length-1] = (S.sel[S.sel.length-1]+d+n)%n;
+    render(); return;
+  }
+  if (k==="ArrowRight"||k==="ArrowLeft"){
+    e.preventDefault();
+    const it = item(); if(!it) return;
+    const dir = k==="ArrowRight"?1:-1;
+    if (k==="ArrowRight"){
+      if (it.kind.t==="sub") activate();
+      else stepItem(1);
+    } else {
+      if (it.kind.t==="toggle"||it.kind.t==="num"||it.kind.t==="choice") stepItem(-1);
+      else backOnce();
+    }
+    return;
+  }
+  if (k==="Enter"||k===" "){ e.preventDefault(); activate(); return; }
+  if (k==="Escape"||k.toLowerCase()==="b"){ e.preventDefault(); backOnce(); return; }
+});
+
+/* ---------- fit ---------- */
+function fit(){
+  const m = document.getElementById("menu");
+  const r = m.getBoundingClientRect();
+  const s = Math.min(1,(innerWidth-30)/Math.max(r.width,1),(innerHeight-30)/Math.max(r.height,1));
+  document.documentElement.style.setProperty("--scale",s.toFixed(3));
+}
+window.addEventListener("resize",fit);
+
+render(); fit();
+setTimeout(fit,50);
+</script>
+</body>
+</html>
