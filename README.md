@@ -1,4 +1,4 @@
- <div align="center">
+<div align="center">
 
 # CptnTrainer v0.1 Stable
 
@@ -13,7 +13,15 @@ Inject, press `F5`, or `RB + A` on a controller and control the game from a full
 
 If this project helps you, please consider leaving a star. It keeps the work going.
 
+# DEMO
+
+**[▶ Voir le menu en démo interactive](https://cptnmathh.github.io/CptnTrainer/)**
+
+Le trainer — preview visuelle complète du menu...
+
 </div>
+
+
 
 --- 
 🔒 Source Code Policy
