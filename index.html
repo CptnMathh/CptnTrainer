@@ -94,7 +94,7 @@
     position: relative;
     display: flex; align-items: center; gap: 8px;
     margin: 2px 4px; padding: 0 14px 0 10px;
-    border-radius: 5px; cursor: pointer;
+    border: 2px solid transparent; border-radius: 5px; cursor: pointer;
     font-size: 14px;
   }
   .layout-base .row { margin: 1px 8px; border-radius: 3px; }
@@ -109,12 +109,20 @@
   /* hover: the gradient outline alone, the row keeps its fill —
      defined before .sel so the selected row keeps its stronger style */
   .row:hover {
-    border: 2px solid transparent; border-radius: 7px;
+    border-radius: 7px;
     background:
-      var(--row) padding-box,
+      linear-gradient(var(--row), var(--row)) padding-box,
       var(--selgrad) border-box;
   }
   .layout-base .row:hover { border-radius: 5px; }
+  /* GTA6New: the hover outline runs the same animated RGB as the selection */
+  #menu.gta6 .row:hover:not(.sel) {
+    background:
+      linear-gradient(var(--row), var(--row)) padding-box,
+      linear-gradient(100deg,#ff50aa,#8b5cf6,#22d3ee,#ff50aa) border-box;
+    background-size: auto, 300% 100%;
+    animation: rgbshift 3.5s linear infinite;
+  }
 
   /* selected outline: gradient ring — border-box gradient so it follows
      the rounded shape, tint fill via padding-box */
