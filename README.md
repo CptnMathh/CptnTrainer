@@ -15,6 +15,59 @@ If this project helps you, please consider leaving a star. It keeps the work goi
 
 </div>
 
+🔒 Source Code Policy
+
+<details>
+<summary>🇬🇧 English</summary>
+
+CptnTrainer is currently not open source. This is a deliberate decision to protect the time, effort, and work invested in the project.
+
+I understand that source code availability is important to some users, particularly for security verification and ensuring that the software does not contain malicious code. These concerns are legitimate, and compiled applications can also be inspected and analyzed through other methods.
+
+DLL injectors are also commonly flagged by Windows Defender and other antivirus software, even when they are legitimate applications. This is an unfortunate limitation of this type of software.
+
+CptnTrainer is still a relatively small project, with approximately 14–15 GitHub stars. At this stage, publishing the source code would expose it to potential misuse, unauthorized redistribution, commercial exploitation, or even someone claiming ownership of work they didn’t create.
+
+Someone could take the entire codebase, release or sell their own trainer, build a larger GitHub presence around it, and potentially receive more recognition than the original project.
+
+This policy may change in the future. If CptnTrainer grows, gains recognition, and establishes a solid community, I may reconsider making the project open source.
+
+Until then:
+
+* Compiled releases will remain publicly available.
+* Community testing and bug reports are welcome.
+* The source code will remain private.
+* The private development branch will stay several versions ahead of public releases.
+
+This isn’t about hiding anything malicious. It’s about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
+
+</details>
+<details>
+<summary>🇫🇷 Français</summary>
+
+CptnTrainer n’est actuellement pas open source. Il s’agit d’une décision volontaire visant à protéger le temps, les efforts et le travail investis dans ce projet.
+
+Je comprends que l’accès au code source soit important pour certains utilisateurs, notamment pour vérifier la sécurité du logiciel et s’assurer qu’il ne contient aucun code malveillant. Ces préoccupations sont légitimes, mais il existe également d’autres méthodes pour inspecter et analyser une application compilée.
+
+Les injecteurs de DLL sont également fréquemment signalés par Windows Defender et d’autres antivirus, même lorsqu’il s’agit de logiciels parfaitement légitimes. C’est une contrainte malheureusement courante pour ce type de programme.
+
+CptnTrainer reste un projet relativement modeste, avec environ 14 à 15 étoiles sur GitHub. À ce stade, publier le code source l’exposerait à des risques de réutilisation abusive, de redistribution non autorisée, d’exploitation commerciale ou même d’appropriation du travail par quelqu’un d’autre.
+
+N’importe qui pourrait récupérer l’intégralité du code, publier ou vendre son propre trainer, développer une présence GitHub plus importante et potentiellement obtenir davantage de reconnaissance que le projet original.
+
+Cette politique pourra évoluer à l’avenir. Si CptnTrainer se développe, gagne en visibilité et construit une communauté solide, je pourrai envisager de rendre le projet open source.
+
+En attendant :
+
+* Les releases compilées resteront accessibles publiquement.
+* Les tests communautaires et les rapports de bugs sont les bienvenus.
+* Le code source restera privé.
+* La branche de développement privée conservera plusieurs versions d’avance sur les releases publiques.
+
+Il ne s’agit pas de cacher quoi que ce soit de malveillant, mais simplement de protéger le travail d’un développeur indépendant et de garantir que le travail réalisé autour de CptnTrainer soit correctement reconnu.
+
+</details>
+
 ---
 
 ## Table of Contents
