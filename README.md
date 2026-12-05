@@ -15,6 +15,7 @@ If this project helps you, please consider leaving a star. It keeps the work goi
 
 </div>
 
+--- 
 🔒 Source Code Policy
 
 <details>
