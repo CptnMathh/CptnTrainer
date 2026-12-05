@@ -38,7 +38,7 @@ Until then:
 * Compiled releases will remain publicly available.
 * Community testing and bug reports are welcome.
 * The source code will remain private.
-* The private development branch will stay several versions ahead of public releases.
+* The open-source development branch will remain several versions behind the public releases.
 
 This isn’t about hiding anything malicious. It’s about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
 
@@ -63,7 +63,7 @@ En attendant :
 * Les releases compilées resteront accessibles publiquement.
 * Les tests communautaires et les rapports de bugs sont les bienvenus.
 * Le code source restera privé.
-* La branche de développement privée conservera plusieurs versions d’avance sur les releases publiques.
+* La branche de développement open source restera plusieurs versions en retard par rapport aux versions Release publiques.
 
 Il ne s’agit pas de cacher quoi que ce soit de malveillant, mais simplement de protéger le travail d’un développeur indépendant et de garantir que le travail réalisé autour de CptnTrainer soit correctement reconnu.
 
