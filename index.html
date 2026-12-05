@@ -192,20 +192,7 @@
   }
   #fps small { display:block; color:#8cdcff; font-weight:600; font-size:11px; }
 
-  /* ---------- closed state ---------- */
-  #closed {
-    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
-    flex-direction: column; gap: 14px; color: #889;
-  }
-  #closed .box {
-    border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 26px 40px;
-    background: rgba(10,10,16,.6); font-size: 15px;
-  }
-  #closed b { color: #fff; }
-  body.closed #menu, body.closed #fps { display: none; }
-  body.closed #closed { display: flex; }
-
-  /* palette vars are set by JS on #menu */
+  /* ---------- palette vars are set by JS on #menu ---------- */
   #menu { background: var(--bg); color: var(--text); }
   #caption { color: var(--accent); background: var(--bar); }
   #caption .count { color: var(--dim); }
@@ -240,11 +227,20 @@
     color: #ffc878; text-transform: uppercase;
   }
   #bugsCard .sub { font-size: 12px; opacity: .6; margin-bottom: 14px; }
+  #bugsCard .sec {
+    font-size: 11px; font-weight: 800; letter-spacing: 1.5px;
+    text-transform: uppercase; margin: 14px 0 2px;
+  }
+  #bugsCard .sec.ok { color: #7ee787; }
+  #bugsCard .sec.warn { color: #ffc878; }
   .bug { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.07); }
   .bug:first-of-type { border-top: none; }
   .bug .ico { flex: none; color: #ffc878; font-weight: 800; }
+  .bug.ok .ico { color: #7ee787; }
   .bug b { color: #fff; font-size: 13px; }
   .bug p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; opacity: .85; }
+  .bug ul { margin: 4px 0 0; padding-left: 16px; font-size: 12.5px; line-height: 1.5; opacity: .85; }
+  .bug ul li { margin: 1px 0; }
   #bugsCard .foot { margin-top: 14px; font-size: 11.5px; opacity: .55; border-top: 1px solid rgba(255,255,255,.07); padding-top: 10px; }
   #bugsClose {
     position: absolute; top: 14px; right: 16px; cursor: pointer;
@@ -270,18 +266,35 @@
   </div>
 </div>
 <div id="fps">60 FPS<small>FG —</small></div>
-<div id="closed"><div class="box"><b>CptnTrainer</b> menu is closed<br><span style="font-size:13px">Press <b>F5</b>, <b>Insert</b> or click below to open</span></div>
-  <div class="box" style="cursor:pointer" onclick="openMenu()">Open the menu</div></div>
 <div id="toast"></div>
-<button id="bugsBtn">&#9888; Known Issues</button>
+<button id="bugsBtn">&#9888; Status &amp; Issues</button>
 <div id="bugsPanel">
   <div id="bugsCard">
     <button id="bugsClose" title="Close">&times;</button>
-    <h2>Current Bugs &amp; Known Issues</h2>
+    <h2>Status &amp; Known Issues</h2>
     <div class="sub">v0.1.3 — honest list, last updated with this build</div>
+    <div class="sec ok">Working</div>
+    <div class="bug ok"><span class="ico">&#10003;</span><div>
+      <ul>
+        <li><b>Cash cheat</b> — pocket money works; bank deposit needs an ATM</li>
+        <li><b>Give Weapon</b> + ammo options (infinite ammo, max ammo, no reload)</li>
+        <li><b>Vehicle spawning</b> — all classes; rapid requests are spaced ~2 s apart</li>
+        <li><b>Reveal Full Map</b> — works, via the teleport sweep (see limits below)</li>
+        <li><b>Time &amp; weather</b>, god mode, wanted control, teleport to waypoint/spots/cards</li>
+        <li><b>Vehicle ops</b> — repair, clean, engine repair, flip, launch, boost, fuel, nitro, seatbelt</li>
+        <li><b>Player</b> — heal, invisible, stamina, no ragdoll, noiseless, long breath, drunk</li>
+        <li><b>Stats</b> — Lucia and Jason pages</li>
+        <li><b>Settings</b> — layouts, palettes, banner, density, all persisted</li>
+      </ul>
+    </div></div>
+    <div class="sec warn">Bugs &amp; Limits</div>
     <div class="bug"><span class="ico">&#9888;</span><div>
       <b>Weapon Management</b>
       <p>A notification should appear when a weapon cannot be granted because the previous one cannot be removed to make room — it sometimes fails to appear. Dropping a weapon manually and retrying works.</p>
+    </div></div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>Weapon removal</b>
+      <p>Clearing weapon slots before a grant can fail — the old weapon stays and the new request is refused. Re-ask after dropping weapons by hand.</p>
     </div></div>
     <div class="bug"><span class="ico">&#9888;</span><div>
       <b>Reveal Full Map</b>
@@ -294,6 +307,10 @@
     <div class="bug"><span class="ico">&#9888;</span><div>
       <b>Money / Bank</b>
       <p>The cash cheat fills your pocket money but does <b>not</b> deposit into your bank account — go to an ATM to bank it.</p>
+    </div></div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>Not available on this build</b>
+      <p>Explosive ammo (disabled — crashes the game), Panic mode, Fast regen, Tyres never burst, Explosive melee and Blackout are shown but do nothing yet.</p>
     </div></div>
     <div class="bug"><span class="ico">&#9888;</span><div>
       <b>General Stability</b>
@@ -1930,16 +1947,13 @@ function activate(){
   render();
 }
 function backOnce(){
+  // The preview menu never closes: at the root, Back does nothing.
   if (S.stack.length>1){ S.stack.pop(); S.sel.pop(); S.scroll.pop(); render(); }
-  else closeMenu();
 }
 function jumpTo(pageIdx){
   // rail click: go to that top-level category
   S.stack=[0,pageIdx]; S.sel=[0,0]; S.scroll=[0,0]; render();
 }
-function openMenu(){ document.body.classList.remove("closed"); }
-function closeMenu(){ document.body.classList.add("closed"); }
-
 /* ---------- value edits ---------- */
 function stepItem(dir){ // dir +1/-1
   const it = item(); if(!it||dis(it)) return;
@@ -1968,11 +1982,6 @@ function stepItem(dir){ // dir +1/-1
 window.addEventListener("keydown", e=>{
   const tag = (e.target.tagName||"").toLowerCase();
   if (tag==="input"||tag==="textarea") return;
-  if (e.key==="F5"||e.key==="Insert"){ e.preventDefault(); document.body.classList.toggle("closed"); return; }
-  if (document.body.classList.contains("closed")){
-    if (e.key==="Enter"||e.key===" ") openMenu();
-    return;
-  }
   const k = e.key;
   if (k==="ArrowDown"||k==="ArrowUp"){
     e.preventDefault();
