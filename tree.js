@@ -4,31 +4,24 @@ const PAGES = [
     {"id":"go.weapons","label":"Weapon","help":"Weapons by category, then ammunition.","kind":{"t":"sub","to":4}},
     {"id":"go.vehicle","label":"Vehicle","help":"Spawn, repair and tune vehicles.","kind":{"t":"sub","to":2}},
     {"id":"go.teleport","label":"Teleport","help":"Waypoints, cities and places.","kind":{"t":"sub","to":7}},
-    {"id":"go.world","label":"World","help":"The game's speed, gravity and traffic.","kind":{"t":"sub","to":5}},
+    {"id":"go.world","label":"World","help":"Slow motion, gravity, pedestrians, police, the map and clearing.","kind":{"t":"sub","to":5}},
     {"id":"go.wx_time","label":"Weather & Time","help":"The weather, then the time of day.","kind":{"t":"sub","to":6}},
-    {"id":"go.misc","label":"Misc","help":"Screenshots, frame recording and the frame-rate cap.","kind":{"t":"sub","to":8}},
+    {"id":"go.misc","label":"Misc","help":"Screenshots, keypad and safe codes, and the rest.","kind":{"t":"sub","to":8}},
     {"id":"go.settings","label":"Settings","help":"Display settings and the menu itself.","kind":{"t":"sub","to":9}}
   ]},
   {"title":"Player","items":[
     {"id":"player.god","label":"God mode","help":"The player takes no damage.","kind":{"t":"toggle"}},
-    {"id":"gm.cash_add","label":"Current Cash","help":"Adds cash through the inventory reward path.","kind":{"t":"num","min":0,"max":10000000,"step":1000,"dec":0,"suf":"$"}},
-    {"id":"player.bank","label":"Bank balance","help":"The bank balance, written directly (the title's own money structure; the memory scan runs on this press only).","kind":{"t":"num","min":0,"max":4294967295,"step":1000,"dec":0,"suf":"$"}},
-    {"id":"player.wanted","label":"Wanted level","help":"Set the wanted level.","kind":{"t":"num","min":0,"max":5,"step":1,"dec":0,"suf":""}},
+    {"id":"player.cash","label":"Cash balance","help":"The cash on hand, read from the title's stat engine; Enter tops the wallet up to this total through the reward path.","kind":{"t":"num","min":0,"max":10000000,"step":1000,"dec":0,"suf":"$"}},
+    {"id":"player.bank","label":"Bank balance","help":"The bank balance, read from the title's stat engine; Enter asks the title to set it (the write path is being mapped).","kind":{"t":"num","min":0,"max":4294967295,"step":1000,"dec":0,"suf":"$"}},
     {"id":"player.never_wanted","label":"Never wanted","help":"The police never come after the player.","kind":{"t":"toggle"}},
-    {"id":"player.focus","label":"Unlimited focus","help":"The concentration meter stays active.","kind":{"t":"toggle"}},
-    {"id":"player.stamina","label":"Unlimited stamina","help":"Run and swim without tiring.","kind":{"t":"toggle"}},
-    {"id":"player.no_ragdoll","label":"No ragdoll","help":"The player does not fall over (tested on foot; vehicles not tested).","kind":{"t":"toggle"}},
-    {"id":"player.noiseless","label":"Noiseless","help":"Everyone ignores the player: nobody flees, stares or reacts (the wanted level still works — Invisible covers that).","kind":{"t":"toggle"}},
-    {"id":"go.lucia_stats","label":"Lucia stats","help":"Lucia's attributes and criminal record.","kind":{"t":"sub","to":52}},
-    {"id":"go.jason_stats","label":"Jason stats","help":"Jason's attributes and criminal record.","kind":{"t":"sub","to":53}},
+    {"id":"go.player_abilities","label":"Abilities","help":"Stamina, invisibility, regenerations and the rest.","kind":{"t":"sub","to":58}},
+    {"id":"go.lucia_stats","label":"Lucia stats","help":"Lucia's attributes.","kind":{"t":"sub","to":52}},
+    {"id":"go.jason_stats","label":"Jason stats","help":"Jason's attributes.","kind":{"t":"sub","to":53}},
     {"id":"gm.relationship","label":"Relationship Jason-Lucia","help":"Relationship points 0-100 for the current character.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
-    {"id":"player.invisible","label":"Invisible","help":"Ghost mode: others cannot see you, everyone ignores you and the wanted level is frozen and cleared.","kind":{"t":"toggle"}},
-    {"id":"player.long_breath","label":"Extended breathing","help":"Underwater breath multiplier.","kind":{"t":"toggle"}},
+    {"id":"gm.crim_status","label":"Criminal status","help":"Applies to BOTH Jason and Lucia — the protagonists' criminal status (the CE table's): Natural, Psycho, Violent, Hardened or Professional.","kind":{"t":"choice","opts":["Natural","Psycho (1/4)","Violent (2/4)","Hardened (3/4)","Professional (4/4)"]}},
     {"id":"gm.noclip","label":"Noclip","help":"WASD or left stick to move, Space/Ctrl or triggers up/down, Shift triple speed. Right stick stays on the camera. Follows the camera; moves the vehicle when occupied.","kind":{"t":"toggle"}},
     {"id":"player.heal","label":"Heal and armour","help":"Full health and armour.","kind":{"t":"action"}},
-    {"id":"player.drunk","label":"Get drunk","help":"The player gets drunk.","kind":{"t":"action"}},
-    {"id":"player.wip_panic","label":"Panic mode","help":"Every pedestrian around you runs away, every frame.","kind":{"t":"toggle"}},
-    {"id":"player.wip_regen","label":"Fast regen","help":"Health recharge multiplier x10.","kind":{"t":"toggle"}}
+    {"id":"player.drunk","label":"Get drunk","help":"The player gets drunk.","kind":{"t":"action"}}
   ]},
   {"title":"Vehicle","items":[
     {"id":"go.spawn","label":"Spawn vehicle","help":"Pick a kind of vehicle to spawn.","kind":{"t":"sub","to":3}},
@@ -38,20 +31,15 @@ const PAGES = [
     {"id":"vehicle.god","label":"Indestructible","help":"The current vehicle takes no damage.","kind":{"t":"toggle"}},
     {"id":"vehicle.flip","label":"Flip upright","help":"Put the current vehicle back on its wheels.","kind":{"t":"action"}},
     {"id":"vehicle.launch","label":"Launch forward","help":"Pushes the vehicle to 30 m/s at once.","kind":{"t":"action"}},
-    {"id":"vehicle.boost","label":"Speed boost","help":"Faster acceleration.","kind":{"t":"toggle"}},
-    {"id":"vehicle.fuel","label":"Infinite fuel","help":"Fuel and nitro never run out.","kind":{"t":"toggle"}},
-    {"id":"vehicle.nitro","label":"Nitro","help":"Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.","kind":{"t":"toggle"}},
-    {"id":"vehicle.seatbelt","label":"Seatbelt","help":"Never thrown through the windscreen.","kind":{"t":"toggle"}},
-    {"id":"vehicle.wip_tyres","label":"Tyres never burst","help":"The vehicle's tyres cannot burst.","kind":{"t":"toggle"}},
-    {"id":"vehicle.top_speed","label":"Top speed x1.5","help":"Raises the vehicle's top speed modifier.","kind":{"t":"toggle"}}
+    {"id":"go.vehicle_mods","label":"Vehicle mods","help":"Boost, fuel, nitro, seatbelt and the rest.","kind":{"t":"sub","to":59}}
   ]},
   {"title":"Spawn vehicle","items":[
     {"id":"go.spawn_cars","label":"Cars","help":"Cars and compacts.","kind":{"t":"sub","to":15}},
-    {"id":"go.spawn_bikes","label":"Motorcycles","help":"Motorcycles and bicycles.","kind":{"t":"sub","to":16}},
+    {"id":"go.spawn_bikes","label":"Motorcycles & Bicycles","help":"Motorcycles and bicycles.","kind":{"t":"sub","to":16}},
     {"id":"go.spawn_boats","label":"Boats","help":"Boats and jet skis.","kind":{"t":"sub","to":17}},
     {"id":"go.spawn_air","label":"Aircraft","help":"Planes and helicopters.","kind":{"t":"sub","to":18}},
     {"id":"go.spawn_trucks","label":"Trucks & utility","help":"Trucks, vans and work vehicles.","kind":{"t":"sub","to":19}},
-    {"id":"go.spawn_emergency","label":"Emergency","help":"Police, fire, medical and military.","kind":{"t":"sub","to":20}},
+    {"id":"go.spawn_emergency","label":"Army & Emergency","help":"Military, police, fire and medical.","kind":{"t":"sub","to":20}},
     {"id":"go.spawn_other","label":"Other","help":"The rest.","kind":{"t":"sub","to":21}}
   ]},
   {"title":"Weapon","items":[
@@ -59,19 +47,18 @@ const PAGES = [
     {"id":"weapons.infinite_ammo","label":"Infinite ammo","help":"Ammunition never runs out.","kind":{"t":"toggle"}},
     {"id":"weapons.no_reload","label":"No reload","help":"The clip never empties.","kind":{"t":"toggle"}},
     {"id":"weapons.max_ammo","label":"Ammo max","help":"Refills the ammunition of the weapon in hand.","kind":{"t":"action"}},
-    {"id":"weapons.fire","label":"Hit harder","help":"Bullets hit about five times harder (the title's damage modifier).","kind":{"t":"toggle"}},
-    {"id":"weapons.explosive","label":"Explosive ammo","help":"Warning: it crashes the game on this build.","kind":{"t":"toggle"}},
-    {"id":"weapons.explosive_melee","label":"Explosive melee","help":"NOT FIND IN GAME.","kind":{"t":"toggle"}}
+    {"id":"weapons.dmg_mult","label":"Damage multiplier","help":"The CE table's weapon damage multiplier: the weapon in hand hits at the asked multiple.","kind":{"t":"toggle"}},
+    {"id":"weapons.dmg_mult_mult","label":"Multiplier","help":"The damage multiplier, 1 to 100.","kind":{"t":"num","min":1,"max":100,"step":1,"dec":0,"suf":"x"}}
   ]},
   {"title":"World","items":[
-    {"id":"world.speed","label":"Game speed","help":"Rate of the title's clock (QueryPerformanceCounter). Experimental: what the title times with other clocks keeps its pace.","kind":{"t":"num","min":0.1,"max":2,"step":0.1,"dec":1,"suf":"x"}},
-    {"id":"world.slow_motion","label":"Slow motion","help":"The title's clock at a third of its rate (experimental, as Game speed).","kind":{"t":"toggle"}},
+    {"id":"world.slow_motion","label":"Slow motion","help":"The title's clock at the scale below (the CE table's slow motion).","kind":{"t":"toggle"}},
+    {"id":"world.slowmo_scale","label":"Slow motion scale","help":"The rate Slow motion runs at, 0.05 to 1.0 (0.3 in the CE table).","kind":{"t":"num","min":0.05,"max":1,"step":0.05,"dec":2,"suf":"x"}},
     {"id":"world.moon_gravity","label":"Moon gravity","help":"Low gravity.","kind":{"t":"toggle"}},
-    {"id":"world.no_traffic","label":"No traffic","help":"Empty roads.","kind":{"t":"toggle"}},
     {"id":"world.no_peds","label":"No pedestrians","help":"Empty pavements.","kind":{"t":"toggle"}},
     {"id":"world.no_police","label":"No random police","help":"No police patrols.","kind":{"t":"toggle"}},
-    {"id":"world.reveal_map","label":"Reveal map","help":"It may cause unexpected behavior, glitches, or other gameplay issues. Use at your own risk.","kind":{"t":"action"}},
-    {"id":"world.blackout","label":"Blackout","help":"City lights off.","kind":{"t":"toggle"}}
+    {"id":"world.reveal_map","label":"Reveal map","help":"Reveals the whole map through the fog of war (the CE table's method).","kind":{"t":"action"}},
+    {"id":"world.clear_area","label":"Clear area","help":"It may cause unexpected behavior, glitches, or other gameplay issues. Use at your own risk. Clears the peds and vehicles around the player (the CE table's clear area).","kind":{"t":"action"}},
+    {"id":"world.clear_radius","label":"Clear radius","help":"How far the clear reaches, in metres.","kind":{"t":"num","min":5,"max":120,"step":5,"dec":0,"suf":" m"}}
   ]},
   {"title":"Weather & Time","items":[
     {"id":"weather.type","label":"Weather","help":"Pick the weather.","kind":{"t":"choice","opts":["Sunny","Clouds","Overcast","Rain","Thunder"]}},
@@ -93,15 +80,13 @@ const PAGES = [
     {"id":"teleport.where","label":"Where am I","help":"Logs the player's position — use it in each city and send me the numbers for the city teleports.","kind":{"t":"action"}}
   ]},
   {"title":"Misc","items":[
-    {"id":"misc.screenshot","label":"Save screenshot","help":"Saves the next frame, without the menu, as a PNG (VICTORY_SCREENSHOTS, else screenshots beside the runtime).","kind":{"t":"action"}},
-    {"id":"misc.record","label":"Frame recording","help":"Saves every presented frame into VICTORY_CAPTURE while on (as a file named rec there does).","kind":{"t":"toggle"}},
-    {"id":"misc.fps_cap","label":"Frame-rate cap","help":"Frames a second at most (VICTORY_FPS_CAP; the F1 menu's FRAME RATE CAP is the same setting). Game: the title's own pace. None: as fast as it renders.","kind":{"t":"choice","opts":["Game","30","40","60","90","120","144","None"]}},
-    {"id":"misc.radio_off","label":"Mobile radio off","help":"No radio outside vehicles.","kind":{"t":"toggle"}}
+    {"id":"misc.screenshot","label":"Save screenshot","help":"Saves the next frame, without the menu, as a PNG (CPTNTRAINER_SCREENSHOTS, else screenshots beside the runtime).","kind":{"t":"action"}},
+    {"id":"go.codes","label":"Keypad & Safe Codes","help":"Safe and keypad codes.","kind":{"t":"sub","to":54}}
   ]},
   {"title":"Settings","items":[
     {"id":"go.display","label":"Display","help":"The panels and the log.","kind":{"t":"sub","to":10}},
     {"id":"go.menu","label":"Menu","help":"The menu's size and place on the picture.","kind":{"t":"sub","to":11}},
-    {"id":"settings.trainer","label":"Trainer actions","help":"The game's cheats, money and teleports. VICTORY_TRAINER=OFF turns the whole trainer off at start; this switch is live.","kind":{"t":"toggle"}},
+    {"id":"settings.trainer","label":"Trainer actions","help":"The game's cheats, money and teleports. CPTNTRAINER_TRAINER=OFF turns the whole trainer off at start; this switch is live.","kind":{"t":"toggle"}},
     {"id":"settings.uninject","label":"Remove trainer injection","help":"Injected build only: turns the trainer actions off, restores the game's hooks and unloads the trainer DLL.","kind":{"t":"action"}},
     {"id":"go.other","label":"Other","help":"The log and the trainer's folders.","kind":{"t":"sub","to":33}},
     {"id":"settings.about","label":"About","help":"What this menu is.","kind":{"t":"action"}}
@@ -112,12 +97,13 @@ const PAGES = [
     {"id":"display.no_vignette","label":"No vignette","help":"Zeroes the title's postfx stacks' strength — an experiment.","kind":{"t":"toggle"}}
   ]},
   {"title":"Menu","items":[
-    {"id":"menu.visual","label":"Visual","help":"The menu's arrangement: the classic list or the new icon-rail style.","kind":{"t":"choice","opts":["Base","New"]}},
+    {"id":"menu.visual","label":"Visual","help":"The menu's arrangement: the classic list, the icon-rail style made for the pad, or the PC panel — mouse and keyboard, columns and sliders.","kind":{"t":"choice","opts":["Base","New Controller","New PC"]}},
     {"id":"menu.toggle_style","label":"Toggle style","help":"How a toggle shows its state: the ON/OFF word or a checkbox.","kind":{"t":"choice","opts":["ON / OFF","CheckBox"]}},
-    {"id":"menu.colors","label":"Colours","help":"The colour profile: Discord dark, the base trainer palette or the GTA6 style.","kind":{"t":"choice","opts":["Discord","Base","GTA 6 New"]}},
+    {"id":"menu.colors","label":"Colours","help":"The New PC colour theme: the classic grey and orange, the GTA 6 sunset or the retro look.","kind":{"t":"choice","opts":["Classic","GTA","Old School"]}},
     {"id":"menu.banner","label":"Banner","help":"The header artwork: the classic banner or the new one.","kind":{"t":"choice","opts":["Old","New"]}},
     {"id":"menu.density","label":"Density","help":"Row height: compact for more on screen, comfortable for air.","kind":{"t":"choice","opts":["Compact","Comfortable"]}},
     {"id":"menu.opacity","label":"Opacity","help":"The menu's transparency, in percent — lower lets the game show through.","kind":{"t":"num","min":10,"max":100,"step":5,"dec":0,"suf":"%"}},
+    {"id":"menu.pc_animations","label":"PC animations","help":"The New PC layout's motion: sliding toggles, hover fades and page transitions.","kind":{"t":"toggle"}},
     {"id":"menu.scale","label":"Menu size","help":"The menu's size against the picture's height.","kind":{"t":"num","min":0.6,"max":1.6,"step":0.05,"dec":2,"suf":"x"}},
     {"id":"menu.pos_top","label":"Top","help":"How far down the menu sits, in pixels (kept between runs).","kind":{"t":"num","min":0,"max":1600,"step":8,"dec":0,"suf":"px"}},
     {"id":"menu.pos_side","label":"Side","help":"How far right the menu sits, in pixels (kept between runs).","kind":{"t":"num","min":0,"max":1600,"step":8,"dec":0,"suf":"px"}}
@@ -731,68 +717,23 @@ const PAGES = [
     {"id":"go.spawn_car_city","label":"City cars","help":"Compacts, sedans and coupes.","kind":{"t":"sub","to":27}},
     {"id":"go.spawn_car_other","label":"Other cars","help":"The rest of the cars.","kind":{"t":"sub","to":28}}
   ]},
-  {"title":"Motorcycles & bicycles","items":[
+  {"title":"Motorcycles & Bicycles","items":[
     {"id":"go.spawn_bike_bicycle","label":"Bicycles","help":"Bicycles and e-bikes.","kind":{"t":"sub","to":29}},
-    {"id":"go.spawn_bike_moto","label":"Motorcycles","help":"Motorcycles and mopeds.","kind":{"t":"sub","to":30}}
+    {"id":"go.spawn_bike_moto","label":"Sport bikes","help":"Sportbikes and superbikes.","kind":{"t":"sub","to":30}},
+    {"id":"go.spawn_bike_offroad","label":"Off-road","help":"Dirt bikes and enduros.","kind":{"t":"sub","to":67}},
+    {"id":"go.spawn_bike_cruiser","label":"Cruisers","help":"Cruisers, baggers and choppers.","kind":{"t":"sub","to":68}},
+    {"id":"go.spawn_bike_standard","label":"Standard","help":"Standards, scooters and mopeds.","kind":{"t":"sub","to":69}}
   ]},
   {"title":"Boats","items":[
-    {"id":"spawn.model.airgator","label":"Airgator Airboat 09","help":"Asks the title's spawn for \"airgator\".","kind":{"t":"action"}},
-    {"id":"spawn.model.blade500","label":"Blade 500","help":"Asks the title's spawn for \"blade500\".","kind":{"t":"action"}},
-    {"id":"spawn.model.bombora","label":"Bombora S23 CCS","help":"Asks the title's spawn for \"bombora\".","kind":{"t":"action"}},
-    {"id":"spawn.model.calder","label":"Calder CB69","help":"Asks the title's spawn for \"calder\".","kind":{"t":"action"}},
-    {"id":"spawn.model.dibnah","label":"Calder Dibnah","help":"Asks the title's spawn for \"dibnah\".","kind":{"t":"action"}},
-    {"id":"spawn.model.marquis","label":"Calder Marquis","help":"Asks the title's spawn for \"marquis\".","kind":{"t":"action"}},
-    {"id":"spawn.model.shasa","label":"Calder Shasa","help":"Asks the title's spawn for \"shasa\".","kind":{"t":"action"}},
-    {"id":"spawn.model.torlan","label":"Calder Torlan","help":"Asks the title's spawn for \"torlan\".","kind":{"t":"action"}},
-    {"id":"spawn.model.yakuruna","label":"Calder Yakuruna","help":"Asks the title's spawn for \"yakuruna\".","kind":{"t":"action"}},
-    {"id":"spawn.model.clarion","label":"Clarion","help":"Asks the title's spawn for \"clarion\".","kind":{"t":"action"}},
-    {"id":"spawn.model.kayak","label":"Crest Kayak","help":"Asks the title's spawn for \"kayak\".","kind":{"t":"action"}},
-    {"id":"spawn.model.dinghy","label":"Dingus Como","help":"Asks the title's spawn for \"dinghy\".","kind":{"t":"action"}},
-    {"id":"spawn.model.coastguard","label":"Dingus Garda","help":"Asks the title's spawn for \"coastguard\".","kind":{"t":"action"}},
-    {"id":"spawn.model.nepa","label":"Dingus Nepa","help":"Asks the title's spawn for \"nepa\".","kind":{"t":"action"}},
-    {"id":"spawn.model.flatdeck","label":"Hulls Flatdeck","help":"Asks the title's spawn for \"flatdeck\".","kind":{"t":"action"}},
-    {"id":"spawn.model.pontoon","label":"Hulls Pontoon","help":"Asks the title's spawn for \"pontoon\".","kind":{"t":"action"}},
-    {"id":"spawn.model.seacab","label":"Hulls Seacab","help":"Asks the title's spawn for \"seacab\".","kind":{"t":"action"}},
-    {"id":"spawn.model.seashark","label":"Hydroblast","help":"Asks the title's spawn for \"seashark\".","kind":{"t":"action"}},
-    {"id":"spawn.model.inflatableflamingo","label":"Inflatable Flamingo","help":"Asks the title's spawn for \"inflatableflamingo\".","kind":{"t":"action"}},
-    {"id":"spawn.model.inflatabletowring","label":"Inflatable Towring","help":"Asks the title's spawn for \"inflatabletowring\".","kind":{"t":"action"}},
-    {"id":"spawn.model.lurepredator","label":"L35P","help":"Asks the title's spawn for \"lurepredator\".","kind":{"t":"action"}},
-    {"id":"spawn.model.skivvy","label":"Lure Predator L20S","help":"Asks the title's spawn for \"skivvy\".","kind":{"t":"action"}},
-    {"id":"spawn.model.tao","label":"Nagasaki Tao","help":"Asks the title's spawn for \"tao\".","kind":{"t":"action"}},
-    {"id":"spawn.model.cretacean","label":"Rugger Cretacean","help":"Asks the title's spawn for \"cretacean\".","kind":{"t":"action"}},
-    {"id":"spawn.model.fortune","label":"Rugger Fortune","help":"Asks the title's spawn for \"fortune\".","kind":{"t":"action"}},
-    {"id":"spawn.model.hemming","label":"Rugger Hemming","help":"Asks the title's spawn for \"hemming\".","kind":{"t":"action"}},
-    {"id":"spawn.model.rhode","label":"Rugger Rhode","help":"Asks the title's spawn for \"rhode\".","kind":{"t":"action"}},
-    {"id":"spawn.model.seaenchantress","label":"Sea Enchantress","help":"Asks the title's spawn for \"seaenchantress\".","kind":{"t":"action"}},
-    {"id":"spawn.model.azure","label":"Seashark Azure","help":"Asks the title's spawn for \"azure\".","kind":{"t":"action"}},
-    {"id":"spawn.model.sedna","label":"Seashark Sedna","help":"Asks the title's spawn for \"sedna\".","kind":{"t":"action"}},
-    {"id":"spawn.model.squalo","label":"Shitzu Squalo","help":"Asks the title's spawn for \"squalo\".","kind":{"t":"action"}},
-    {"id":"spawn.model.speeder700gt","label":"Speeder 700 GT","help":"Asks the title's spawn for \"speeder700gt\".","kind":{"t":"action"}}
+    {"id":"go.spawn_boat_big","label":"Big boats","help":"Yachts, the airboat and the patrol ship.","kind":{"t":"sub","to":60}},
+    {"id":"go.spawn_boat_mid","label":"Mid boats","help":"Runabouts and cruisers.","kind":{"t":"sub","to":61}},
+    {"id":"go.spawn_boat_small","label":"Small boats","help":"Kayaks, dinghies, inflatables and jet skis.","kind":{"t":"sub","to":62}}
   ]},
   {"title":"Aircraft","items":[
-    {"id":"spawn.model.jet2","label":"Bottcher 015A","help":"Asks the title's spawn for \"jet2\".","kind":{"t":"action"}},
-    {"id":"spawn.model.jet","label":"Bottcher 020","help":"Asks the title's spawn for \"jet\".","kind":{"t":"action"}},
-    {"id":"spawn.model.buzzard","label":"Bottcher Buzzard","help":"Asks the title's spawn for \"buzzard\".","kind":{"t":"action"}},
-    {"id":"spawn.model.duster","label":"Bottcher Duster","help":"Asks the title's spawn for \"duster\".","kind":{"t":"action"}},
-    {"id":"spawn.model.maverick","label":"Buckingham Maverick","help":"Asks the title's spawn for \"maverick\".","kind":{"t":"action"}},
-    {"id":"spawn.model.polmav","label":"Buckingham Police Maverick","help":"Asks the title's spawn for \"polmav\".","kind":{"t":"action"}},
-    {"id":"spawn.model.shamal","label":"Buckingham Shamal","help":"Asks the title's spawn for \"shamal\".","kind":{"t":"action"}},
-    {"id":"spawn.model.swift","label":"Buckingham Swift","help":"Asks the title's spawn for \"swift\".","kind":{"t":"action"}},
-    {"id":"spawn.model.valkyrie","label":"Buckingham Valkyrie","help":"Asks the title's spawn for \"valkyrie\".","kind":{"t":"action"}},
-    {"id":"spawn.model.volatus","label":"Buckingham Volatus","help":"Asks the title's spawn for \"volatus\".","kind":{"t":"action"}},
-    {"id":"spawn.model.crake","label":"Decker Crake","help":"Asks the title's spawn for \"crake\".","kind":{"t":"action"}},
-    {"id":"spawn.model.dzy200","label":"DZY 200","help":"Asks the title's spawn for \"dzy200\".","kind":{"t":"action"}},
-    {"id":"spawn.model.dzy80","label":"DZY 80","help":"Asks the title's spawn for \"dzy80\".","kind":{"t":"action"}},
-    {"id":"spawn.model.cargobob","label":"Hauners Cargobob","help":"Asks the title's spawn for \"cargobob\".","kind":{"t":"action"}},
-    {"id":"spawn.model.lazer","label":"Hauners P-996 LAZER","help":"Asks the title's spawn for \"lazer\".","kind":{"t":"action"}},
-    {"id":"spawn.model.duster2","label":"Lapwing 300-H","help":"Asks the title's spawn for \"duster2\".","kind":{"t":"action"}},
-    {"id":"spawn.model.mallard","label":"Lapwing Mallard","help":"Asks the title's spawn for \"mallard\".","kind":{"t":"action"}},
-    {"id":"spawn.model.mammatus","label":"Lapwing Mammatus","help":"Asks the title's spawn for \"mammatus\".","kind":{"t":"action"}},
-    {"id":"spawn.model.nimbus","label":"Lapwing Nimbus","help":"Asks the title's spawn for \"nimbus\".","kind":{"t":"action"}},
-    {"id":"spawn.model.dodo","label":"Mammoth Dodo","help":"Asks the title's spawn for \"dodo\".","kind":{"t":"action"}},
-    {"id":"spawn.model.seasparrow","label":"Nagasaki Sea Sparrow","help":"Asks the title's spawn for \"seasparrow\".","kind":{"t":"action"}},
-    {"id":"spawn.model.216cstreamer","label":"Streamer 216-C","help":"Asks the title's spawn for \"216cstreamer\".","kind":{"t":"action"}},
-    {"id":"spawn.model.supervolito","label":"SuperVolito","help":"Asks the title's spawn for \"supervolito\".","kind":{"t":"action"}}
+    {"id":"go.spawn_air_heli","label":"Helicopters","help":"Rotorcraft.","kind":{"t":"sub","to":63}},
+    {"id":"go.spawn_air_big","label":"Big planes","help":"Jets and airliners.","kind":{"t":"sub","to":64}},
+    {"id":"go.spawn_air_mid","label":"Mid planes","help":"Commute, cargo and twin props.","kind":{"t":"sub","to":65}},
+    {"id":"go.spawn_air_small","label":"Small planes","help":"Ultralights, crop dusters and seaplanes.","kind":{"t":"sub","to":66}}
   ]},
   {"title":"Trucks, vans & utility","items":[
     {"id":"spawn.model.declasse500","label":"'55 Declasse Bobcat 500","help":"Asks the title's spawn for \"declasse500\".","kind":{"t":"action"}},
@@ -876,50 +817,29 @@ const PAGES = [
     {"id":"spawn.model.bus2","label":"Whiffler Bus","help":"Asks the title's spawn for \"bus2\".","kind":{"t":"action"}},
     {"id":"spawn.model.coach","label":"Whiffler Dashound","help":"Asks the title's spawn for \"coach\".","kind":{"t":"action"}}
   ]},
-  {"title":"Emergency & military","items":[
+  {"title":"Army & Emergency","items":[
     {"id":"go.spawn_army","label":"Army","help":"Military vehicles and aircraft.","kind":{"t":"sub","to":31}},
     {"id":"go.spawn_emergency_services","label":"Emergency","help":"Police, fire, medical and rescue.","kind":{"t":"sub","to":32}}
   ]},
   {"title":"Other","items":[
     {"id":"spawn.model.traileradvert","label":"Advert Trailer","help":"Asks the title's spawn for \"traileradvert\".","kind":{"t":"action"}},
-    {"id":"spawn.model.airmule","label":"Airmule","help":"Asks the title's spawn for \"airmule\".","kind":{"t":"action"}},
     {"id":"spawn.model.train","label":"AML 205","help":"Asks the title's spawn for \"train\".","kind":{"t":"action"}},
     {"id":"spawn.model.traincar2","label":"AML C2","help":"Asks the title's spawn for \"traincar2\".","kind":{"t":"action"}},
-    {"id":"spawn.model.annihilator","label":"annihilator","help":"Asks the title's spawn for \"annihilator\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerbaggage1","label":"Baggage Trailer","help":"Asks the title's spawn for \"trailerbaggage1\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerbaggage2","label":"Baggage Trailer","help":"Asks the title's spawn for \"trailerbaggage2\".","kind":{"t":"action"}},
     {"id":"spawn.model.baletrailer","label":"Bale Trailer","help":"Asks the title's spawn for \"baletrailer\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerboats1","label":"Boat Trailer","help":"Asks the title's spawn for \"trailerboats1\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerboats2","label":"Boat Trailer","help":"Asks the title's spawn for \"trailerboats2\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerboats3","label":"Boat Trailer","help":"Asks the title's spawn for \"trailerboats3\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerboats4","label":"Boat Trailer","help":"Asks the title's spawn for \"trailerboats4\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerboats5","label":"Boat Trailer","help":"Asks the title's spawn for \"trailerboats5\".","kind":{"t":"action"}},
     {"id":"spawn.model.freight","label":"Freight '86","help":"Asks the title's spawn for \"freight\".","kind":{"t":"action"}},
     {"id":"spawn.model.freightcar","label":"Freight Car","help":"Asks the title's spawn for \"freightcar\".","kind":{"t":"action"}},
     {"id":"spawn.model.freightgrain","label":"Freight Grain","help":"Asks the title's spawn for \"freightgrain\".","kind":{"t":"action"}},
     {"id":"spawn.model.freighttrailer","label":"Freight Trailer","help":"Asks the title's spawn for \"freighttrailer\".","kind":{"t":"action"}},
     {"id":"spawn.model.trailergooseneck","label":"Gooseneck Trailer","help":"Asks the title's spawn for \"trailergooseneck\".","kind":{"t":"action"}},
     {"id":"spawn.model.graintrailer","label":"Grain Trailer","help":"Asks the title's spawn for \"graintrailer\".","kind":{"t":"action"}},
-    {"id":"spawn.model.jetmax","label":"jetmax","help":"Asks the title's spawn for \"jetmax\".","kind":{"t":"action"}},
-    {"id":"spawn.model.metromule","label":"Metromule","help":"Asks the title's spawn for \"metromule\".","kind":{"t":"action"}},
     {"id":"spawn.model.metrotrain2","label":"Metrotrain","help":"Asks the title's spawn for \"metrotrain2\".","kind":{"t":"action"}},
     {"id":"spawn.model.quadtrailer","label":"Quad Trailer","help":"Asks the title's spawn for \"quadtrailer\".","kind":{"t":"action"}},
     {"id":"spawn.model.tankercar","label":"Tanker","help":"Asks the title's spawn for \"tankercar\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerbox","label":"Trailer","help":"Asks the title's spawn for \"trailerbox\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailercar","label":"Trailer","help":"Asks the title's spawn for \"trailercar\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerfood","label":"Trailer","help":"Asks the title's spawn for \"trailerfood\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerfuel","label":"Trailer","help":"Asks the title's spawn for \"trailerfuel\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailergenerator","label":"Trailer","help":"Asks the title's spawn for \"trailergenerator\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerjetfuel","label":"Trailer","help":"Asks the title's spawn for \"trailerjetfuel\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerlivestock","label":"Trailer","help":"Asks the title's spawn for \"trailerlivestock\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailermotorbike","label":"Trailer","help":"Asks the title's spawn for \"trailermotorbike\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailersmall","label":"Trailer","help":"Asks the title's spawn for \"trailersmall\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailersmoker","label":"Trailer","help":"Asks the title's spawn for \"trailersmoker\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailertip","label":"Trailer","help":"Asks the title's spawn for \"trailertip\".","kind":{"t":"action"}},
-    {"id":"spawn.model.traileruld1","label":"Trailer","help":"Asks the title's spawn for \"traileruld1\".","kind":{"t":"action"}},
-    {"id":"spawn.model.traileruld2","label":"Trailer","help":"Asks the title's spawn for \"traileruld2\".","kind":{"t":"action"}},
     {"id":"spawn.model.trailers","label":"Trailers","help":"Asks the title's spawn for \"trailers\".","kind":{"t":"action"}},
-    {"id":"spawn.model.trailerwyman","label":"Wyman Trailer","help":"Asks the title's spawn for \"trailerwyman\".","kind":{"t":"action"}}
+    {"id":"spawn.model.trailerwyman","label":"Wyman Trailer","help":"Asks the title's spawn for \"trailerwyman\".","kind":{"t":"action"}},
+    {"id":"go.spawn_v_trailer","label":"Trailer (13)","help":"The box, car, food, fuel and tipper trailers.","kind":{"t":"sub","to":55}},
+    {"id":"go.spawn_v_boat_trailer","label":"Boat Trailer (5)","help":"The five boat-hauling trailers.","kind":{"t":"sub","to":56}},
+    {"id":"go.spawn_v_baggage_trailer","label":"Baggage Trailer (2)","help":"The two baggage trailers.","kind":{"t":"sub","to":57}}
   ]},
   {"title":"SUVs","items":[
     {"id":"spawn.model.yosemite","label":"'67 Declasse Yosemite","help":"Asks the title's spawn for \"yosemite\".","kind":{"t":"action"}},
@@ -1064,27 +984,13 @@ const PAGES = [
     {"id":"spawn.model.cruiser","label":"Walter Cruiser","help":"Asks the title's spawn for \"cruiser\".","kind":{"t":"action"}},
     {"id":"spawn.model.lombike","label":"Walter Lombike","help":"Asks the title's spawn for \"lombike\".","kind":{"t":"action"}}
   ]},
-  {"title":"Motorcycles","items":[
-    {"id":"spawn.model.enduro","label":"'72 Dinka Enduro","help":"Asks the title's spawn for \"enduro\".","kind":{"t":"action"}},
-    {"id":"spawn.model.cliffhanger","label":"'72 Western Cliffhanger","help":"Asks the title's spawn for \"cliffhanger\".","kind":{"t":"action"}},
-    {"id":"spawn.model.aphid","label":"Bravado Aphid","help":"Asks the title's spawn for \"aphid\".","kind":{"t":"action"}},
-    {"id":"spawn.model.erode","label":"Del Perro Erode","help":"Asks the title's spawn for \"erode\".","kind":{"t":"action"}},
-    {"id":"spawn.model.double","label":"Dinka Double-T","help":"Asks the title's spawn for \"double\".","kind":{"t":"action"}},
-    {"id":"spawn.model.avarus","label":"LCC Avarus","help":"Asks the title's spawn for \"avarus\".","kind":{"t":"action"}},
-    {"id":"spawn.model.manchez","label":"Maibatsu Manchez","help":"Asks the title's spawn for \"manchez\".","kind":{"t":"action"}},
-    {"id":"spawn.model.sanchez","label":"Maibatsu Sanchez","help":"Asks the title's spawn for \"sanchez\".","kind":{"t":"action"}},
+  {"title":"Sport bikes","items":[
     {"id":"spawn.model.carbonrs","label":"Nagasaki Carbon RS","help":"Asks the title's spawn for \"carbonrs\".","kind":{"t":"action"}},
-    {"id":"spawn.model.nimbe","label":"Nagasaki Nimbe","help":"Asks the title's spawn for \"nimbe\".","kind":{"t":"action"}},
     {"id":"spawn.model.sfb1000","label":"Nagasaki SFB 1000","help":"Asks the title's spawn for \"sfb1000\".","kind":{"t":"action"}},
     {"id":"spawn.model.alvinov1","label":"Principe Alvino V1","help":"Asks the title's spawn for \"alvinov1\".","kind":{"t":"action"}},
-    {"id":"spawn.model.esskey","label":"Principe Esskey","help":"Asks the title's spawn for \"esskey\".","kind":{"t":"action"}},
-    {"id":"spawn.model.lectro","label":"Principe Lectro","help":"Asks the title's spawn for \"lectro\".","kind":{"t":"action"}},
-    {"id":"spawn.model.eboost","label":"Shift-E FAN-E","help":"Asks the title's spawn for \"eboost\".","kind":{"t":"action"}},
     {"id":"spawn.model.ragno","label":"Taci Ragno","help":"Asks the title's spawn for \"ragno\".","kind":{"t":"action"}},
-    {"id":"spawn.model.crusher","label":"Walter Crusher","help":"Asks the title's spawn for \"crusher\".","kind":{"t":"action"}},
     {"id":"spawn.model.nightblade2","label":"Western Nightblade","help":"Asks the title's spawn for \"nightblade2\".","kind":{"t":"action"}},
     {"id":"spawn.model.sovereign107","label":"Western Sovereign 107","help":"Asks the title's spawn for \"sovereign107\".","kind":{"t":"action"}},
-    {"id":"spawn.model.zombieb","label":"Western Zombie Bobber","help":"Asks the title's spawn for \"zombieb\".","kind":{"t":"action"}},
     {"id":"spawn.model.fcr","label":"Übermacht FCR 1000","help":"Asks the title's spawn for \"fcr\".","kind":{"t":"action"}}
   ]},
   {"title":"Army","items":[
@@ -1099,7 +1005,7 @@ const PAGES = [
     {"id":"spawn.model.firetruk2","label":"MTL Pumper","help":"Asks the title's spawn for \"firetruk2\".","kind":{"t":"action"}}
   ]},
   {"title":"Other","items":[
-    {"id":"settings.logs","label":"Logs","help":"Writes the trainer's log to %LOCALAPPDATA%\\victory\\CptnTrainer\\CptnTrainer.log while on.","kind":{"t":"toggle"}},
+    {"id":"settings.logs","label":"Logs","help":"Writes the trainer's log to %LOCALAPPDATA%\\CptnTrainer\\CptnTrainer.log while on.","kind":{"t":"toggle"}},
     {"id":"settings.open_cache","label":"Open caches folder","help":"Where the trainer's caches, save, logs, screenshot are saved.","kind":{"t":"action"}}
   ]},
   {"title":"Unique vehicles","items":[
@@ -1324,15 +1230,174 @@ const PAGES = [
     {"id":"gm.attr_0_0","label":"Max Health","help":"Attribute 1: max health rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
     {"id":"gm.attr_0_1","label":"Max Stamina","help":"Attribute 2: max stamina rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
     {"id":"gm.attr_0_2","label":"Attribute 3","help":"Attribute 3: rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
-    {"id":"gm.attr_0_3","label":"Max Focus","help":"Attribute 4: max focus rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
-    {"id":"gm.record_0","label":"Criminal record","help":"Criminal record 0-3: the higher, the worse the record.","kind":{"t":"num","min":0,"max":3,"step":1,"dec":0,"suf":""}}
+    {"id":"gm.attr_0_3","label":"Max Focus","help":"Attribute 4: max focus rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}}
   ]},
   {"title":"Jason stats","items":[
     {"id":"gm.attr_1_0","label":"Max Health","help":"Attribute 1: max health rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
     {"id":"gm.attr_1_1","label":"Max Stamina","help":"Attribute 2: max stamina rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
     {"id":"gm.attr_1_2","label":"Attribute 3","help":"Attribute 3: rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
-    {"id":"gm.attr_1_3","label":"Max Focus","help":"Attribute 4: max focus rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}},
-    {"id":"gm.record_1","label":"Criminal record","help":"Criminal record 0-3: the higher, the worse the record.","kind":{"t":"num","min":0,"max":3,"step":1,"dec":0,"suf":""}}
+    {"id":"gm.attr_1_3","label":"Max Focus","help":"Attribute 4: max focus rank, steps of 10.","kind":{"t":"num","min":0,"max":100,"step":10,"dec":0,"suf":""}}
+  ]},
+  {"title":"Keypad & Safe Codes","items":[
+    {"id":"code.0","label":"Blanc & Giroux","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.1","label":"Brian's Lockup","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.2","label":"Brian's Rent Keypad","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.3","label":"Burg Facility #1","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.4","label":"Casa de Empeno","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.5","label":"Covgari","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.6","label":"Crosstown PD Lot","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.7","label":"Donovan Banks & Co.","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.8","label":"Fleeca Ocean Beach","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.9","label":"ICEGEM Jewelry","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.10","label":"Kowalski","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.11","label":"La Perle Laptop Clue","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.12","label":"Nancy's House Garage","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.13","label":"Richardson Jewelry","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.14","label":"Rococo Rich","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.15","label":"Roval Jewelry","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.16","label":"ShoreFront Ambrosia","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.17","label":"ShoreFront Downtown","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.18","label":"ShoreFront Ocean Beach","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.19","label":"Skala","help":"Enter shows the code.","kind":{"t":"action"}},
+    {"id":"code.20","label":"Tyson Kowalski Safe","help":"Enter shows the code.","kind":{"t":"action"}}
+  ]},
+  {"title":"Trailer","items":[
+    {"id":"spawn.model.trailerbox","label":"Trailer (trailerbox)","help":"Asks the title's spawn for \"trailerbox\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailercar","label":"Trailer (trailercar)","help":"Asks the title's spawn for \"trailercar\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerfood","label":"Trailer (trailerfood)","help":"Asks the title's spawn for \"trailerfood\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerfuel","label":"Trailer (trailerfuel)","help":"Asks the title's spawn for \"trailerfuel\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailergenerator","label":"Trailer (trailergenerator)","help":"Asks the title's spawn for \"trailergenerator\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerjetfuel","label":"Trailer (trailerjetfuel)","help":"Asks the title's spawn for \"trailerjetfuel\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerlivestock","label":"Trailer (trailerlivestock)","help":"Asks the title's spawn for \"trailerlivestock\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailermotorbike","label":"Trailer (trailermotorbike)","help":"Asks the title's spawn for \"trailermotorbike\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailersmall","label":"Trailer (trailersmall)","help":"Asks the title's spawn for \"trailersmall\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailersmoker","label":"Trailer (trailersmoker)","help":"Asks the title's spawn for \"trailersmoker\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailertip","label":"Trailer (trailertip)","help":"Asks the title's spawn for \"trailertip\".","kind":{"t":"action"}},
+    {"id":"spawn.model.traileruld1","label":"Trailer (traileruld1)","help":"Asks the title's spawn for \"traileruld1\".","kind":{"t":"action"}},
+    {"id":"spawn.model.traileruld2","label":"Trailer (traileruld2)","help":"Asks the title's spawn for \"traileruld2\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Boat Trailer","items":[
+    {"id":"spawn.model.trailerboats1","label":"Boat Trailer (trailerboats1)","help":"Asks the title's spawn for \"trailerboats1\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerboats2","label":"Boat Trailer (trailerboats2)","help":"Asks the title's spawn for \"trailerboats2\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerboats3","label":"Boat Trailer (trailerboats3)","help":"Asks the title's spawn for \"trailerboats3\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerboats4","label":"Boat Trailer (trailerboats4)","help":"Asks the title's spawn for \"trailerboats4\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerboats5","label":"Boat Trailer (trailerboats5)","help":"Asks the title's spawn for \"trailerboats5\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Baggage Trailer","items":[
+    {"id":"spawn.model.trailerbaggage1","label":"Baggage Trailer (trailerbaggage1)","help":"Asks the title's spawn for \"trailerbaggage1\".","kind":{"t":"action"}},
+    {"id":"spawn.model.trailerbaggage2","label":"Baggage Trailer (trailerbaggage2)","help":"Asks the title's spawn for \"trailerbaggage2\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Player abilities","items":[
+    {"id":"player.focus","label":"Unlimited focus","help":"The concentration meter stays active.","kind":{"t":"toggle"}},
+    {"id":"player.stamina","label":"Unlimited stamina","help":"Run and swim without tiring.","kind":{"t":"toggle"}},
+    {"id":"player.no_ragdoll","label":"No ragdoll","help":"The player does not fall over (tested on foot; vehicles not tested).","kind":{"t":"toggle"}},
+    {"id":"player.noiseless","label":"Noiseless","help":"Everyone ignores the player: nobody flees, stares or reacts (the wanted level still works — Invisible covers that).","kind":{"t":"toggle"}},
+    {"id":"player.first_person","label":"First person (FPS) view","help":"The first-person camera (the CE table's FPS view).","kind":{"t":"toggle"}},
+    {"id":"player.invisible","label":"Invisible","help":"Ghost mode: others cannot see you, everyone ignores you and the wanted level is frozen and cleared.","kind":{"t":"toggle"}},
+    {"id":"player.long_breath","label":"Extended breathing","help":"Underwater breath multiplier.","kind":{"t":"toggle"}},
+    {"id":"player.wip_panic","label":"Panic mode","help":"Every pedestrian around you runs away, every frame.","kind":{"t":"toggle"}},
+    {"id":"player.wip_regen","label":"Fast regen","help":"Health recharge multiplier x10.","kind":{"t":"toggle"}}
+  ]},
+  {"title":"Vehicle mods","items":[
+    {"id":"vehicle.boost","label":"Speed boost","help":"Faster acceleration.","kind":{"t":"toggle"}},
+    {"id":"vehicle.fuel","label":"Infinite fuel","help":"Fuel and nitro never run out.","kind":{"t":"toggle"}},
+    {"id":"vehicle.nitro","label":"Nitro","help":"Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.","kind":{"t":"toggle"}},
+    {"id":"vehicle.seatbelt","label":"Seatbelt","help":"Never thrown through the windscreen.","kind":{"t":"toggle"}},
+    {"id":"vehicle.wip_tyres","label":"Tyres never burst","help":"The vehicle's tyres cannot burst.","kind":{"t":"toggle"}},
+    {"id":"vehicle.top_speed","label":"Top speed x1.5","help":"Raises the vehicle's top speed modifier.","kind":{"t":"toggle"}}
+  ]},
+  {"title":"Big boats","items":[
+    {"id":"spawn.model.airgator","label":"Airgator Airboat 09","help":"Asks the title's spawn for \"airgator\".","kind":{"t":"action"}},
+    {"id":"spawn.model.marquis","label":"Calder Marquis","help":"Asks the title's spawn for \"marquis\".","kind":{"t":"action"}},
+    {"id":"spawn.model.coastguard","label":"Dingus Garda","help":"Asks the title's spawn for \"coastguard\".","kind":{"t":"action"}},
+    {"id":"spawn.model.seashark","label":"Hydroblast","help":"Asks the title's spawn for \"seashark\".","kind":{"t":"action"}},
+    {"id":"spawn.model.fortune","label":"Rugger Fortune","help":"Asks the title's spawn for \"fortune\".","kind":{"t":"action"}},
+    {"id":"spawn.model.azure","label":"Seashark Azure","help":"Asks the title's spawn for \"azure\".","kind":{"t":"action"}},
+    {"id":"spawn.model.sedna","label":"Seashark Sedna","help":"Asks the title's spawn for \"sedna\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Mid boats","items":[
+    {"id":"spawn.model.blade500","label":"Blade 500","help":"Asks the title's spawn for \"blade500\".","kind":{"t":"action"}},
+    {"id":"spawn.model.bombora","label":"Bombora S23 CCS","help":"Asks the title's spawn for \"bombora\".","kind":{"t":"action"}},
+    {"id":"spawn.model.calder","label":"Calder CB69","help":"Asks the title's spawn for \"calder\".","kind":{"t":"action"}},
+    {"id":"spawn.model.dibnah","label":"Calder Dibnah","help":"Asks the title's spawn for \"dibnah\".","kind":{"t":"action"}},
+    {"id":"spawn.model.shasa","label":"Calder Shasa","help":"Asks the title's spawn for \"shasa\".","kind":{"t":"action"}},
+    {"id":"spawn.model.torlan","label":"Calder Torlan","help":"Asks the title's spawn for \"torlan\".","kind":{"t":"action"}},
+    {"id":"spawn.model.yakuruna","label":"Calder Yakuruna","help":"Asks the title's spawn for \"yakuruna\".","kind":{"t":"action"}},
+    {"id":"spawn.model.clarion","label":"Clarion","help":"Asks the title's spawn for \"clarion\".","kind":{"t":"action"}},
+    {"id":"spawn.model.flatdeck","label":"Hulls Flatdeck","help":"Asks the title's spawn for \"flatdeck\".","kind":{"t":"action"}},
+    {"id":"spawn.model.pontoon","label":"Hulls Pontoon","help":"Asks the title's spawn for \"pontoon\".","kind":{"t":"action"}},
+    {"id":"spawn.model.seacab","label":"Hulls Seacab","help":"Asks the title's spawn for \"seacab\".","kind":{"t":"action"}},
+    {"id":"spawn.model.jetmax","label":"Jetmax","help":"Asks the title's spawn for \"jetmax\".","kind":{"t":"action"}},
+    {"id":"spawn.model.tao","label":"Nagasaki Tao","help":"Asks the title's spawn for \"tao\".","kind":{"t":"action"}},
+    {"id":"spawn.model.cretacean","label":"Rugger Cretacean","help":"Asks the title's spawn for \"cretacean\".","kind":{"t":"action"}},
+    {"id":"spawn.model.hemming","label":"Rugger Hemming","help":"Asks the title's spawn for \"hemming\".","kind":{"t":"action"}},
+    {"id":"spawn.model.rhode","label":"Rugger Rhode","help":"Asks the title's spawn for \"rhode\".","kind":{"t":"action"}},
+    {"id":"spawn.model.seaenchantress","label":"Sea Enchantress","help":"Asks the title's spawn for \"seaenchantress\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Small boats","items":[
+    {"id":"spawn.model.kayak","label":"Crest Kayak","help":"Asks the title's spawn for \"kayak\".","kind":{"t":"action"}},
+    {"id":"spawn.model.dinghy","label":"Dingus Como","help":"Asks the title's spawn for \"dinghy\".","kind":{"t":"action"}},
+    {"id":"spawn.model.nepa","label":"Dingus Nepa","help":"Asks the title's spawn for \"nepa\".","kind":{"t":"action"}},
+    {"id":"spawn.model.inflatableflamingo","label":"Inflatable Flamingo","help":"Asks the title's spawn for \"inflatableflamingo\".","kind":{"t":"action"}},
+    {"id":"spawn.model.inflatabletowring","label":"Inflatable Towring","help":"Asks the title's spawn for \"inflatabletowring\".","kind":{"t":"action"}},
+    {"id":"spawn.model.lurepredator","label":"L35P","help":"Asks the title's spawn for \"lurepredator\".","kind":{"t":"action"}},
+    {"id":"spawn.model.skivvy","label":"Lure Predator L20S","help":"Asks the title's spawn for \"skivvy\".","kind":{"t":"action"}},
+    {"id":"spawn.model.squalo","label":"Shitzu Squalo","help":"Asks the title's spawn for \"squalo\".","kind":{"t":"action"}},
+    {"id":"spawn.model.speeder700gt","label":"Speeder 700 GT","help":"Asks the title's spawn for \"speeder700gt\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Helicopters","items":[
+    {"id":"spawn.model.buzzard","label":"Bottcher Buzzard","help":"Asks the title's spawn for \"buzzard\".","kind":{"t":"action"}},
+    {"id":"spawn.model.maverick","label":"Buckingham Maverick","help":"Asks the title's spawn for \"maverick\".","kind":{"t":"action"}},
+    {"id":"spawn.model.polmav","label":"Buckingham Police Maverick","help":"Asks the title's spawn for \"polmav\".","kind":{"t":"action"}},
+    {"id":"spawn.model.valkyrie","label":"Buckingham Valkyrie","help":"Asks the title's spawn for \"valkyrie\".","kind":{"t":"action"}},
+    {"id":"spawn.model.cargobob","label":"Hauners Cargobob","help":"Asks the title's spawn for \"cargobob\".","kind":{"t":"action"}},
+    {"id":"spawn.model.annihilator","label":"Annihilator","help":"Asks the title's spawn for \"annihilator\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Big planes","items":[
+    {"id":"spawn.model.jet2","label":"Bottcher 015A","help":"Asks the title's spawn for \"jet2\".","kind":{"t":"action"}},
+    {"id":"spawn.model.jet","label":"Bottcher 020","help":"Asks the title's spawn for \"jet\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Mid planes","items":[
+    {"id":"spawn.model.shamal","label":"Buckingham Shamal","help":"Asks the title's spawn for \"shamal\".","kind":{"t":"action"}},
+    {"id":"spawn.model.swift","label":"Buckingham Swift","help":"Asks the title's spawn for \"swift\".","kind":{"t":"action"}},
+    {"id":"spawn.model.volatus","label":"Buckingham Volatus","help":"Asks the title's spawn for \"volatus\".","kind":{"t":"action"}},
+    {"id":"spawn.model.crake","label":"Decker Crake","help":"Asks the title's spawn for \"crake\".","kind":{"t":"action"}},
+    {"id":"spawn.model.dzy200","label":"DZY 200","help":"Asks the title's spawn for \"dzy200\".","kind":{"t":"action"}},
+    {"id":"spawn.model.dzy80","label":"DZY 80","help":"Asks the title's spawn for \"dzy80\".","kind":{"t":"action"}},
+    {"id":"spawn.model.lazer","label":"Hauners P-996 LAZER","help":"Asks the title's spawn for \"lazer\".","kind":{"t":"action"}},
+    {"id":"spawn.model.duster2","label":"Lapwing 300-H","help":"Asks the title's spawn for \"duster2\".","kind":{"t":"action"}},
+    {"id":"spawn.model.mallard","label":"Lapwing Mallard","help":"Asks the title's spawn for \"mallard\".","kind":{"t":"action"}},
+    {"id":"spawn.model.mammatus","label":"Lapwing Mammatus","help":"Asks the title's spawn for \"mammatus\".","kind":{"t":"action"}},
+    {"id":"spawn.model.nimbus","label":"Lapwing Nimbus","help":"Asks the title's spawn for \"nimbus\".","kind":{"t":"action"}},
+    {"id":"spawn.model.airmule","label":"Airmule","help":"Asks the title's spawn for \"airmule\".","kind":{"t":"action"}},
+    {"id":"spawn.model.metromule","label":"Metromule","help":"Asks the title's spawn for \"metromule\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Small planes","items":[
+    {"id":"spawn.model.duster","label":"Bottcher Duster","help":"Asks the title's spawn for \"duster\".","kind":{"t":"action"}},
+    {"id":"spawn.model.dodo","label":"Mammoth Dodo","help":"Asks the title's spawn for \"dodo\".","kind":{"t":"action"}},
+    {"id":"spawn.model.seasparrow","label":"Nagasaki Sea Sparrow","help":"Asks the title's spawn for \"seasparrow\".","kind":{"t":"action"}},
+    {"id":"spawn.model.216cstreamer","label":"Streamer 216-C","help":"Asks the title's spawn for \"216cstreamer\".","kind":{"t":"action"}},
+    {"id":"spawn.model.supervolito","label":"SuperVolito","help":"Asks the title's spawn for \"supervolito\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Off-road bikes","items":[
+    {"id":"spawn.model.enduro","label":"'72 Dinka Enduro","help":"Asks the title's spawn for \"enduro\".","kind":{"t":"action"}},
+    {"id":"spawn.model.cliffhanger","label":"'72 Western Cliffhanger","help":"Asks the title's spawn for \"cliffhanger\".","kind":{"t":"action"}},
+    {"id":"spawn.model.avarus","label":"LCC Avarus","help":"Asks the title's spawn for \"avarus\".","kind":{"t":"action"}},
+    {"id":"spawn.model.manchez","label":"Maibatsu Manchez","help":"Asks the title's spawn for \"manchez\".","kind":{"t":"action"}},
+    {"id":"spawn.model.sanchez","label":"Maibatsu Sanchez","help":"Asks the title's spawn for \"sanchez\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Cruisers bikes","items":[
+    {"id":"spawn.model.crusher","label":"Walter Crusher","help":"Asks the title's spawn for \"crusher\".","kind":{"t":"action"}},
+    {"id":"spawn.model.zombieb","label":"Western Zombie Bobber","help":"Asks the title's spawn for \"zombieb\".","kind":{"t":"action"}}
+  ]},
+  {"title":"Standard bikes","items":[
+    {"id":"spawn.model.aphid","label":"Bravado Aphid","help":"Asks the title's spawn for \"aphid\".","kind":{"t":"action"}},
+    {"id":"spawn.model.erode","label":"Del Perro Erode","help":"Asks the title's spawn for \"erode\".","kind":{"t":"action"}},
+    {"id":"spawn.model.double","label":"Dinka Double-T","help":"Asks the title's spawn for \"double\".","kind":{"t":"action"}},
+    {"id":"spawn.model.nimbe","label":"Nagasaki Nimbe","help":"Asks the title's spawn for \"nimbe\".","kind":{"t":"action"}},
+    {"id":"spawn.model.esskey","label":"Principe Esskey","help":"Asks the title's spawn for \"esskey\".","kind":{"t":"action"}},
+    {"id":"spawn.model.lectro","label":"Principe Lectro","help":"Asks the title's spawn for \"lectro\".","kind":{"t":"action"}},
+    {"id":"spawn.model.eboost","label":"Shift-E FAN-E","help":"Asks the title's spawn for \"eboost\".","kind":{"t":"action"}}
   ]},
 ];
 console.log('pages:', PAGES.length, 'items:', PAGES.reduce((a,p)=>a+p.items.length,0));

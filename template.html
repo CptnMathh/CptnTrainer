@@ -94,7 +94,7 @@
     position: relative;
     display: flex; align-items: center; gap: 8px;
     margin: 2px 4px; padding: 0 14px 0 10px;
-    border-radius: 5px; cursor: pointer;
+    border: 2px solid transparent; border-radius: 5px; cursor: pointer;
     font-size: 14px;
   }
   .layout-base .row { margin: 1px 8px; border-radius: 3px; }
@@ -109,12 +109,20 @@
   /* hover: the gradient outline alone, the row keeps its fill —
      defined before .sel so the selected row keeps its stronger style */
   .row:hover {
-    border: 2px solid transparent; border-radius: 7px;
+    border-radius: 7px;
     background:
-      var(--row) padding-box,
+      linear-gradient(var(--row), var(--row)) padding-box,
       var(--selgrad) border-box;
   }
   .layout-base .row:hover { border-radius: 5px; }
+  /* GTA6New: the hover outline runs the same animated RGB as the selection */
+  #menu.gta6 .row:hover:not(.sel) {
+    background:
+      linear-gradient(var(--row), var(--row)) padding-box,
+      linear-gradient(100deg,#ff50aa,#8b5cf6,#22d3ee,#ff50aa) border-box;
+    background-size: auto, 300% 100%;
+    animation: rgbshift 3.5s linear infinite;
+  }
 
   /* selected outline: gradient ring — border-box gradient so it follows
      the rounded shape, tint fill via padding-box */
@@ -204,13 +212,154 @@
   .row { background: var(--row); color: var(--text); }
   .row.dis, .row .val.dim { color: var(--off); }
   #help { background: var(--helpbg); color: var(--text); }
+
+
+  /* ---------- New PC layout ---------- */
+  #pc { display: none; }
+  #menu.layout-pc { width: 720px; border-radius: 12px; }
+  #menu.layout-pc #banner, #menu.layout-pc #hair, #menu.layout-pc #rail,
+  #menu.layout-pc #content { display: none; }
+  #menu.layout-pc #pc { display: flex; position: relative; min-height: 460px; }
+  .pcside {
+    width: 208px; flex: none; background: var(--pc-side);
+    border-right: 1px solid var(--pc-line, rgba(255,255,255,.07));
+    border-radius: 12px 0 0 12px; padding-bottom: 12px;
+  }
+  .pcbrand {
+    height: 52px; display: flex; align-items: center; gap: 8px;
+    padding: 0 16px; font-size: 15px; font-weight: 800; color: var(--pc-text);
+  }
+  .pcbrand .pcver { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--pc-dim); }
+  .pcsep { height: 1px; margin: 0 14px; background: rgba(255,255,255,.07); }
+  .pccats { padding: 8px 10px 0; display: flex; flex-direction: column; gap: 2px; }
+  .pccat {
+    position: relative; display: flex; align-items: center; gap: 10px;
+    height: 36px; padding: 0 12px; border: none; border-radius: 8px; cursor: pointer;
+    background: transparent; color: var(--pc-dim); font-size: 13.5px; text-align: left;
+    transition: background .12s;
+  }
+  .pccat:hover { background: var(--pc-hover); color: var(--pc-text); }
+  .pccat.active { background: var(--pc-active); color: var(--pc-text); }
+  .pccat.active::before {
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
+    border-radius: 2px; background: var(--pc-accent);
+  }
+  .pccat svg { flex: none; }
+  .pcmain { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--pc-bg); border-radius: 0 12px 12px 0; }
+  .pchead { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+  .pcback {
+    width: 30px; height: 30px; flex: none; border: none; border-radius: 8px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--pc-pill); color: var(--pc-text); transition: background .12s;
+  }
+  .pcback:hover { background: var(--pc-active); }
+  .pccap { font-size: 14px; font-weight: 800; letter-spacing: 1.2px; color: var(--pc-text); }
+  .pccount { margin-left: auto; font-size: 12px; color: var(--pc-dim); }
+  .pcsep2 { height: 1px; background: rgba(255,255,255,.07); }
+  .pcstrip { height: 3px; }
+  .pcrows { padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .pcrow {
+    position: relative; display: flex; align-items: center; gap: 8px;
+    padding: 0 12px; border-radius: 8px; cursor: pointer;
+    font-size: 13.5px; color: var(--pc-text);
+  }
+  .pcrow.sel { background: var(--pc-active); }
+  .pcrow.dis { opacity: .45; }
+  .pcrow .pc-lbl { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; }
+  .pcrow .pc-right { display: flex; align-items: center; gap: 10px; }
+  .pc-chev { color: var(--pc-dim); display: flex; }
+  /* the toggle switch */
+  .pcsw {
+    width: 34px; height: 19px; border-radius: 10px; background: var(--pc-track);
+    position: relative; transition: background .15s; flex: none;
+  }
+  .pcsw i {
+    position: absolute; top: 2.5px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--pc-dim); transition: left .15s, background .15s;
+  }
+  .pcsw.on { background: var(--pc-accent); }
+  .pcsw.on i { left: 17px; background: var(--pc-knob); }
+  /* the number slider */
+  .pcslide { display: flex; align-items: center; gap: 10px; }
+  .pctrack {
+    position: relative; width: 150px; height: 4px; border-radius: 2px;
+    background: var(--pc-track); cursor: ew-resize; flex: none;
+  }
+  .pctrack::before { content:""; position:absolute; inset: -8px -6px; }
+  .pcfill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--pc-accent); pointer-events: none; }
+  .pcknob {
+    position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--pc-knob); transform: translate(-50%,-50%); pointer-events: none;
+    box-shadow: 0 1px 4px rgba(0,0,0,.5);
+  }
+  .pcval { min-width: 58px; text-align: right; font-size: 13px; font-weight: 600; color: var(--pc-text); }
+  .pcpill {
+    padding: 4px 12px; border-radius: 12px; background: var(--pc-pill);
+    font-size: 12.5px; font-weight: 600; color: var(--pc-text); white-space: nowrap;
+  }
+  .pcpager {
+    display: flex; justify-content: center; gap: 20px; padding: 2px 0 6px;
+    font-size: 10px; letter-spacing: 2px;
+  }
+  .pcpager span { cursor: pointer; padding: 2px 8px; border-radius: 5px; }
+  .pcpager .on { color: var(--pc-text); }
+  .pcpager .on:hover { background: var(--pc-hover); }
+  .pcpager .off { color: var(--pc-off); cursor: default; }
+  .pchelp {
+    min-height: 44px; padding: 10px 16px 12px; font-size: 12px; line-height: 1.4;
+    color: var(--pc-dim); border-radius: 0 0 12px 0;
+  }
+  .pchelp.warn { color: var(--pc-warn); }
+  .pcscan {
+    position: absolute; inset: 0; pointer-events: none; border-radius: 12px;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,.05) 0 1px, transparent 1px 3px);
+  }
+
+  /* ---------- known issues button + panel ---------- */
+  #bugsBtn {
+    position: fixed; top: 24px; right: 24px; z-index: 60;
+    padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.14);
+    background: rgba(12,10,18,.78); color: #ffc878;
+    font-size: 12px; font-weight: 700; letter-spacing: .4px;
+    backdrop-filter: blur(4px);
+  }
+  #bugsBtn:hover { background: rgba(30,26,20,.9); }
+  #bugsPanel {
+    position: fixed; inset: 0; z-index: 70; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,.55);
+  }
+  #bugsPanel.open { display: flex; }
+  #bugsCard {
+    width: min(620px, calc(100vw - 40px)); max-height: 80vh; overflow: auto;
+    background: #0d0b12; border: 1px solid rgba(255,255,255,.12);
+    border-radius: 14px; padding: 22px 26px 18px;
+    box-shadow: 0 18px 60px rgba(0,0,0,.6);
+  }
+  #bugsCard h2 {
+    margin: 0 0 4px; font-size: 17px; font-weight: 800; letter-spacing: 1px;
+    color: #ffc878; text-transform: uppercase;
+  }
+  #bugsCard .sub { font-size: 12px; opacity: .6; margin-bottom: 14px; }
+  .bug { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.07); }
+  .bug:first-of-type { border-top: none; }
+  .bug .ico { flex: none; color: #ffc878; font-weight: 800; }
+  .bug b { color: #fff; font-size: 13px; }
+  .bug p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; opacity: .85; }
+  #bugsCard .foot { margin-top: 14px; font-size: 11.5px; opacity: .55; border-top: 1px solid rgba(255,255,255,.07); padding-top: 10px; }
+  #bugsClose {
+    position: absolute; top: 14px; right: 16px; cursor: pointer;
+    background: none; border: none; color: #889; font-size: 20px; line-height: 1;
+  }
+  #bugsClose:hover { color: #fff; }
 </style>
 </head>
 <body>
 <div id="stage">
   <div id="menu">
     <div id="banner"><img id="bannerImg" alt=""><div class="scrim"></div>
-      <div class="ttl" id="ttlColor">CptnTrainer</div><div class="ver" id="verColor">v0.1.0</div>
+      <div class="ttl" id="ttlColor">CptnTrainer</div><div class="ver" id="verColor">v0.2.12</div>
     </div>
     <div id="hair"></div>
     <div id="rail"></div>
@@ -220,17 +369,48 @@
       <div id="arrows"><span id="moreAbove">▲</span><span></span><span id="moreBelow">▼</span></div>
       <div id="help"></div>
     </div>
+    <div id="pc"></div>
   </div>
 </div>
 <div id="fps">60 FPS<small>FG —</small></div>
 <div id="closed"><div class="box"><b>CptnTrainer</b> menu is closed<br><span style="font-size:13px">Press <b>F5</b>, <b>Insert</b> or click below to open</span></div>
   <div class="box" style="cursor:pointer" onclick="openMenu()">Open the menu</div></div>
 <div id="toast"></div>
+<button id="bugsBtn">&#9888; Known Issues</button>
+<div id="bugsPanel">
+  <div id="bugsCard">
+    <button id="bugsClose" title="Close">&times;</button>
+    <h2>Current Bugs &amp; Known Issues</h2>
+    <div class="sub">v0.2.12 — honest list, last updated with this build</div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>Weapon Management</b>
+      <p>A notification should appear when a weapon cannot be granted because the previous one cannot be removed to make room — it sometimes fails to appear. Dropping a weapon manually and retrying works.</p>
+    </div></div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>Reveal Full Map</b>
+      <p>The map is now revealed in place, directly in the title’s fog-of-war data — no more teleport sweeps. On a save already partly revealed the remaining tiles are finished once; heavy weather can still hide the blur under clouds.</p>
+    </div></div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>Vehicle Spawning</b>
+      <p>Spawning into a busy area asks the engine to stream the city and the vehicle in the same frames — the trainer now sets the vehicle down frozen and wakes its physics a moment later, which helps. Requests are still spaced ~2 s apart: respect the "wait a moment" notice.</p>
+    </div></div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>Money / Bank</b>
+      <p>The cash cheat fills your pocket money but does <b>not</b> deposit into your bank account — go to an ATM to bank it.</p>
+    </div></div>
+    <div class="bug"><span class="ico">&#9888;</span><div>
+      <b>General Stability</b>
+      <p>A trainer hooks the game deeply — occasional crashes can happen on any feature. If the game dies, <code>CptnTrainer.log</code> names the last action; send it when reporting.</p>
+    </div></div>
+    <div class="foot">Found a bug or have a workaround? Open an issue on GitHub with your log.</div>
+  </div>
+</div>
 
 <script>
 /*__PAGES__*/
 /*__BANNER1__*/
 /*__BANNER2__*/
+
 
 "use strict";
 const BANNERS = ["data:image/png;base64,__B1__", "data:image/png;base64,__B2__"];
@@ -248,7 +428,21 @@ const LS = "cptntrainer-readme";
 try { Object.assign(S.values, JSON.parse(localStorage.getItem(LS) || "{}")); } catch(e) {}
 function save(){ try { localStorage.setItem(LS, JSON.stringify(S.values)); } catch(e){} }
 
-const page = () => PAGES[S.stack[S.stack.length-1]];
+const page = () => {
+  const pg = PAGES[S.stack[S.stack.length-1]];
+  // As in the trainer, while the New PC layout is off: the PC animations
+  // switch is gone and the colours wear the other layouts' names.
+  if ((S.values["menu.visual"] ?? 2) === 2) return pg;
+  let items = pg.items;
+  if (items.some(i=>i.id==="menu.pc_animations"))
+    items = items.filter(i=>i.id!=="menu.pc_animations");
+  if (items.some(i=>i.id==="menu.colors"))
+    items = items.map(i=> i.id==="menu.colors"
+      ? {...i, help:"The colour profile: Discord dark, the base trainer palette or the GTA6 style.",
+         kind:{...i.kind, opts:["Discord","Base","GTA 6 New"]}}
+      : i);
+  return items===pg.items ? pg : {...pg, items};
+};
 const item = () => page().items[S.sel[S.sel.length-1]];
 const depth = () => S.stack.length - 1;
 
@@ -263,9 +457,9 @@ const DISABLED = {
 };
 
 /* sensible defaults for the settings (else kind default) */
-const DEFAULTS = {"menu.opacity":100,"menu.scale":1.0,"menu.visual":1,"menu.toggle_style":0,
-  "menu.colors":2,"menu.banner":1,"menu.density":0,"time.hour":12,"player.wanted":0,
-  "world.speed":1.0,"misc.fps_cap":0,"player.bank":0,"gm.cash_add":0};
+const DEFAULTS = {"menu.opacity":100,"menu.scale":1.0,"menu.visual":2,"menu.toggle_style":1,
+  "menu.colors":1,"menu.banner":1,"menu.density":0,"time.hour":12,"player.wanted":0,
+  "player.bank":0,"gm.cash_add":0};
 function defaultValue(it){
   const k = it.kind, id = it.id;
   if (id in DEFAULTS) return DEFAULTS[id];
@@ -287,9 +481,9 @@ function setting(id){ return valueOf({id, kind:{t:"choice"}}) ?? 0; }
 function look(){
   const v = (id,d)=>{ const x=S.values[id]; return x===undefined?d:x; };
   return {
-    layout:   v("menu.visual",1),        // 0 Base, 1 New
-    toggle:   v("menu.toggle_style",0),  // 0 ON/OFF, 1 CheckBox
-    palette:  v("menu.colors",2),        // 0 Discord, 1 Base, 2 GTA6New
+    layout:   v("menu.visual",2),        // 0 Base, 1 New Controller, 2 New PC
+    toggle:   v("menu.toggle_style",1),  // 0 ON/OFF, 1 CheckBox
+    palette:  v("menu.colors",1),        // PC: 0 Classic, 1 GTA, 2 Old School
     banner:   v("menu.banner",1),        // 0 Old, 1 New
     density:  v("menu.density",0),       // 0 Compact, 1 Comfortable
     opacity:  v("menu.opacity",100),
@@ -331,41 +525,30 @@ function iconKind(label){
   if (l.includes("mod")) return 9;
   return 10;
 }
+const LUCIDE = [
+  [{c:[12,8,5]},{p:"M20 21a8 8 0 0 0-16 0"}],                                     // user-round
+  [{c:[12,12,10]},{p:"M22 12h-4"},{p:"M6 12H2"},{p:"M12 6V2"},{p:"M12 22v-4"}],   // crosshair
+  [{p:"m21 8-2 2-1.5-3.7A2 2 0 0 0 15.646 5H8.4a2 2 0 0 0-1.903 1.257L5 10 3 8"},{p:"M7 14h.01"},{p:"M17 14h.01"},{r:[3,10,18,8,2]},{p:"M5 18v2"},{p:"M19 18v2"}], // car-front
+  [{p:"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"},{c:[12,10,3]}], // map-pin
+  [{p:"M21.54 15H17a2 2 0 0 0-2 2v4.54"},{p:"M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"},{p:"M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"},{c:[12,12,10]}], // earth
+  [{p:"M12 2v2"},{p:"m4.93 4.93 1.41 1.41"},{p:"M20 12h2"},{p:"m19.07 4.93-1.41 1.41"},{p:"M15.947 12.65a4 4 0 0 0-5.925-4.128"},{p:"M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6"}], // cloud-sun
+  [{p:"M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"},{r:[3,14,7,7,1]},{c:[17.5,17.5,3.5]}], // shapes
+  [{p:"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"},{c:[12,12,3]}], // settings
+  [{p:"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"},{p:"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"}], // house
+  [{p:"M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"}], // puzzle
+  [{c:[12,12,10]},{c:[12,12,1]}],                                                // circle-dot
+];
 function iconSVG(label, size, color){
-  const k = iconKind(label), u = size/24, C = color;
-  const P = (x,y)=>[x*u,y*u];
-  const seg=(a,b,w)=>{const[A,B]=[P(...a),P(...b)];return `<line x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" stroke="${C}" stroke-width="${w*u}" stroke-linecap="round"/>`;};
-  const dot=(x,y,r)=>{const[A]=[P(x,y)];return `<circle cx="${A[0]}" cy="${A[1]}" r="${r*u}" fill="${C}"/>`;};
-  const ring=(x,y,r,w)=>{const[A]=[P(x,y)];return `<circle cx="${A[0]}" cy="${A[1]}" r="${r*u}" fill="none" stroke="${C}" stroke-width="${w*u}"/>`;};
-  let s = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block">`;
-  const t = 2.4;
-  if (k===0){ // person
-    s+=dot(12,6.2,3.4)+seg([12,10.5],[12,19.2],t)+seg([7.7,13.4],[16.3,13.4],t)+seg([12,19.2],[8.2,23],t)+seg([12,19.2],[15.8,23],t);
-  } else if (k===1){ // pistol
-    s+=seg([6.2,10.6],[16.8,10.6],t*1.2)+seg([16.8,10.6],[20.2,10.6],t*.8)+seg([9.6,11],[11.3,19.2],t*1.1)+seg([11.3,19.2],[14.9,19.2],t*.9);
-  } else if (k===2){ // car
-    s+=seg([9.1,10.1],[14.9,10.1],t)+seg([9.1,10.1],[6.7,16.3],t*.9)+seg([14.9,10.1],[17.3,16.3],t*.9)+seg([4.8,16.3],[19.2,16.3],t*1.1)+ring(7.9,17.8,1.8,t*.7)+ring(16.1,17.8,1.8,t*.7);
-  } else if (k===3){ // pin
-    s+=ring(12,9.6,4.3,t*.9)+seg([12,13.2],[12,21.6],t*1.1)+dot(12,22.3,1.1);
-  } else if (k===4){ // globe
-    s+=ring(12,12,7.2,t*.8)+seg([12,4.8],[12,19.2],t*.6)+seg([4.8,12],[19.2,12],t*.6);
-  } else if (k===5){ // sun
-    s+=dot(12,12,3.6);
-    for(let i=0;i<8;i++){const a=i*Math.PI/4;s+=seg([12+Math.cos(a)*5.5,12+Math.sin(a)*5.5],[12+Math.cos(a)*8.9,12+Math.sin(a)*8.9],t*.8);}
-  } else if (k===6){ // blocks
-    for(const [x,y] of [[5.8,5.8],[12.5,5.8],[5.8,12.5],[12.5,12.5]]) s+=`<rect x="${(x-2.4)*u}" y="${(y-2.4)*u}" width="${4.8*u}" height="${4.8*u}" fill="${C}"/>`;
-  } else if (k===7){ // sliders
-    [7.2,12,16.8].forEach((y,i)=>{const u2=[10.1,14.4,8.6][i];s+=seg([5.3,y],[18.7,y],t*.7)+dot(u2,y,2);});
-  } else if (k===8){ // house
-    s+=seg([4.3,12.5],[12,6.2],t)+seg([12,6.2],[19.7,12.5],t)+seg([6.7,12.5],[6.7,19.7],t)+seg([17.3,12.5],[17.3,19.7],t)+seg([6.7,19.7],[17.3,19.7],t)+seg([10.6,19.7],[10.6,14.9],t*.8)+seg([13.4,19.7],[13.4,14.9],t*.8)+seg([10.6,14.9],[13.4,14.9],t*.8);
-  } else if (k===9){ // bolt
-    s+=seg([13.2,3.6],[8.4,13.2],t)+seg([8.4,13.2],[12.5,13.2],t)+seg([12.5,13.2],[10.8,20.4],t)+seg([10.8,20.4],[16.3,10.8],t)+seg([16.3,10.8],[12.5,10.8],t)+seg([12.5,10.8],[13.2,3.6],t);
-  } else { // diamond
-    s+=seg([12,3.4],[20.6,12],t)+seg([20.6,12],[12,20.6],t)+seg([12,20.6],[3.4,12],t)+seg([3.4,12],[12,3.4],t);
+  const k = iconKind(label), els = LUCIDE[Math.min(k, LUCIDE.length-1)];
+  let out = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">`;
+  for (const el of els){
+    if (el.p) out += `<path d="${el.p}"/>`;
+    else if (el.c) out += `<circle cx="${el.c[0]}" cy="${el.c[1]}" r="${el.c[2]}"/>`;
+    else if (el.r) out += `<rect x="${el.r[0]}" y="${el.r[1]}" width="${el.r[2]}" height="${el.r[3]}" rx="${el.r[4]}"/>`;
   }
-  return s+"</svg>";
+  return out+"</svg>";
 }
-const WARN_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" style="display:block"><path d="M12 3 L22 20 L2 20 Z" fill="none" stroke="#ff7a28" stroke-width="2.4" stroke-linejoin="round"/><circle cx="12" cy="14.5" r="1.6" fill="#ff7a28"/><rect x="10.9" y="8" width="2.2" height="5" rx="1" fill="#ff7a28"/></svg>`;
+const WARN_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" style="display:block" fill="none" stroke="#ff7a28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`;
 
 /* ---------- rail ---------- */
 function railEntries(){
@@ -416,6 +599,7 @@ function rightHTML(it){
 }
 
 function render(){
+  if (look().layout===2) return renderPC();
   const L = look(), pal = PALS[L.palette], p = page(), items = p.items;
   const isNew = L.layout===1;
   menuEl.className = (isNew?"":"layout-base") + (depth()>0?" in-cat":"");
@@ -498,6 +682,162 @@ function render(){
   helpEl.classList.toggle("warn", dis(it));
 }
 function dis(it){ return it && DISABLED[it.id]!==undefined; }
+
+/* ---------- New PC layout: columns, switches, sliders, the mouse first ---------- */
+const PC_PALS = [
+  { name:"Classic", bg:"#212226", side:"#191a1d", hover:"#2f3137", active:"#3a3d44",
+    text:"#e4e6eb", dim:"#8e929a", off:"#60636a", line:"rgba(255,255,255,.07)",
+    track:"#42444b", knob:"#f2f3f6", pill:"#2d2f35", warn:"#e8b060",
+    accent:"#ff8c28", strip:null, scan:false },
+  { name:"GTA", bg:"#1f1729", side:"#181221", hover:"#362543", active:"#442d53",
+    text:"#fceef4", dim:"#b696ae", off:"#78607c", line:"rgba(255,214,234,.09)",
+    track:"#4c365a", knob:"#ffe4ee", pill:"#362543", warn:"#ffb060",
+    accent:"#ff7a59", strip:"linear-gradient(90deg,#ff7a3c,#ff4d8d,#994dff)", scan:false },
+  { name:"Old School", bg:"#101210", side:"#0c0e0c", hover:"#222c20", active:"#2c3a28",
+    text:"#d6ecd0", dim:"#809878", off:"#52624e", line:"rgba(180,255,180,.06)",
+    track:"#32422e", knob:"#e4f6da", pill:"#1c261a", warn:"#ffb050",
+    accent:"#7ce88a", strip:null, scan:true },
+];
+const PC_VISIBLE = 11;
+
+function renderPC(){
+  const L = look(), pal = PC_PALS[Math.min(L.palette,2)], p = page(), items = p.items;
+  menuEl.className = "layout-pc";
+  menuEl.style.opacity = (L.opacity/100).toFixed(2);
+  for (const k of ["bg","side","hover","active","text","dim","off","line","track","knob","pill","warn","accent"])
+    menuEl.style.setProperty("--pc-"+k, pal[k]);
+
+  let sel = Math.max(0, Math.min(S.sel[S.sel.length-1], items.length-1));
+  S.sel[S.sel.length-1] = sel;
+  let sc = Math.max(0, Math.min(S.scroll[S.sel.length-1]||0, Math.max(0, items.length-PC_VISIBLE)));
+  // The selection is pulled into sight only when it just moved: the wheel
+  // scrolls the page under a still selection, like the trainer.
+  if (S._pcSel !== sel){
+    if (sel < sc) sc = sel;
+    if (sel >= sc + PC_VISIBLE) sc = sel - PC_VISIBLE + 1;
+  }
+  S._pcSel = sel;
+  S.scroll[S.sel.length-1] = sc;
+
+  const rowH = L.density===1 ? 38 : 30;
+  const chev = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+
+  let rowsHtml = "";
+  for (let i=sc; i<Math.min(sc+PC_VISIBLE, items.length); i++){
+    const it = items[i], k = it.kind;
+    const disab = dis(it);
+    const warn = /clear area|reveal map/i.test(it.label) ? WARN_SVG : "";
+    let right = "";
+    if (k.t==="sub") right = `<span class="pc-chev">${chev}</span>`;
+    else if (k.t==="toggle") right = `<span class="pcsw ${valueOf(it)===true?"on":""}"><i></i></span>`;
+    else if (k.t==="num"){
+      const v = draftOf(it) ?? valueOf(it);
+      const f = Math.max(0, Math.min(1, (v - k.min)/(k.max - k.min || 1)));
+      right = `<span class="pcslide"><span class="pctrack"><span class="pcfill" style="width:${(f*100).toFixed(1)}%"></span><span class="pcknob" style="left:${(f*100).toFixed(1)}%"></span></span><span class="pcval">${fmtNum(v,k)}</span></span>`;
+    } else if (k.t==="choice"){
+      const v = draftOf(it) ?? valueOf(it);
+      right = `<span class="pcpill">${k.opts[v]||""}</span>`;
+    }
+    rowsHtml += `<div class="pcrow${i===sel?" sel":""}${disab?" dis":""}" data-row="${i}" style="height:${rowH}px"><span class="pc-lbl">${warn}<span>${it.label}</span></span><span class="pc-right">${right}</span></div>`;
+  }
+
+  const cats = PAGES[0].items.filter(i=>i.kind.t==="sub").map(i=>({label:i.label,to:i.kind.to}));
+  const cur = S.stack[1];
+  let catsHtml = "";
+  for (const c of cats){
+    const active = cur===c.to;
+    catsHtml += `<button class="pccat${active?" active":""}" data-to="${c.to}">${iconSVG(c.label,17,active?pal.accent:pal.dim)}<span>${c.label}</span></button>`;
+  }
+  const back = depth()>0 ? `<button class="pcback" title="Back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>` : "";
+  const strip = `<div class="pcstrip"${pal.strip?` style="background:${pal.strip}"`:""}></div>`;
+  const itSel = item();
+  const help = dis(itSel) ? DISABLED[itSel.id] : ((itSel&&itSel.help)||"");
+
+  document.getElementById("pc").innerHTML = `
+    <div class="pcside">
+      <div class="pcbrand">CptnTrainer<span class="pcver">v0.2.12</span></div>
+      <div class="pcsep"></div>
+      <div class="pccats">${catsHtml}</div>
+    </div>
+    <div class="pcmain">
+      <div class="pchead">${back}<span class="pccap">${(p.title||"").toUpperCase()}</span><span class="pccount">${items.length?sel+1:0} / ${items.length}</span></div>
+      <div class="pcsep2"></div>
+      ${strip}
+      <div class="pcrows">${rowsHtml}</div>
+      <div class="pcpager"><span class="${sc>0?"on":"off"}" data-pg="up">&#9650;</span><span class="${(sc+PC_VISIBLE)<items.length?"on":"off"}" data-pg="down">&#9660;</span></div>
+      <div class="pcsep2"></div>
+      <div class="pchelp${dis(itSel)?" warn":""}">${help}</div>
+    </div>
+    ${pal.scan?'<div class="pcscan"></div>':""}`;
+
+  const pc = document.getElementById("pc");
+  pc.querySelectorAll(".pccat").forEach(b=> b.onclick = ()=> jumpTo(+b.dataset.to));
+  const bb = pc.querySelector(".pcback"); if (bb) bb.onclick = ()=> backOnce();
+  pc.querySelectorAll(".pcrow").forEach(r=>{
+    const i = +r.dataset.row;
+    r.onmouseenter = ()=>{ if (!S._drag && S.sel[S.sel.length-1]!==i){ S.sel[S.sel.length-1]=i; render(); } };
+    r.onclick = e=>{
+      if (e.target.closest(".pctrack")) return;
+      // As in the trainer: the click is the hover's row, then it acts.
+      S.sel[S.sel.length-1] = i;
+      activate();
+    };
+  });
+  pc.querySelectorAll(".pcpager span.on").forEach(a=>{
+    a.onclick = ()=>{
+      const d = a.dataset.pg==="down"?1:-1;
+      S.sel[S.sel.length-1] = Math.max(0, Math.min(items.length-1, sel + d*PC_VISIBLE));
+      render();
+    };
+  });
+  // The sliders: the drag shows its number, letting go sends it once.
+  pc.querySelectorAll(".pctrack").forEach(tr=>{
+    tr.onpointerdown = e=>{
+      e.preventDefault(); e.stopPropagation();
+      const rowEl = tr.closest(".pcrow"), i = +rowEl.dataset.row, it = items[i], k = it.kind;
+      S.sel[S.sel.length-1] = i;
+      S._drag = true;
+      const fill = tr.querySelector(".pcfill"), knob = tr.querySelector(".pcknob"), val = rowEl.querySelector(".pcval");
+      const move = ev=>{
+        const r = tr.getBoundingClientRect();
+        let f = Math.max(0, Math.min(1, (ev.clientX - r.left)/r.width));
+        let v = k.min + f*(k.max - k.min);
+        v = Math.round(v/k.step)*k.step;
+        const d = k.dec||0, pw = Math.pow(10,d);
+        v = Math.max(k.min, Math.min(k.max, Math.round(v*pw)/pw));
+        if (v===S.drafts[it.id]) return;
+        S.drafts[it.id] = v;
+        const fr = (v - k.min)/(k.max - k.min || 1);
+        fill.style.width = (fr*100).toFixed(1)+"%";
+        knob.style.left = (fr*100).toFixed(1)+"%";
+        val.textContent = fmtNum(v,k);
+      };
+      move(e);
+      const up = ()=>{
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        S._drag = false;
+        const v = S.drafts[it.id];
+        if (v!==undefined){ delete S.drafts[it.id]; S.values[it.id]=v; save(); }
+        render();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    };
+  });
+  fit();
+}
+
+// The wheel scrolls the PC page under a still selection — never wraps.
+document.getElementById("menu").addEventListener("wheel", e=>{
+  if (look().layout!==2 || document.body.classList.contains("closed")) return;
+  e.preventDefault();
+  const n = page().items.length;
+  const max = Math.max(0, n-PC_VISIBLE);
+  const cur = S.scroll[S.sel.length-1]||0;
+  const to = Math.max(0, Math.min(max, cur + (e.deltaY>0?3:-3)));
+  if (to!==cur){ S.scroll[S.sel.length-1]=to; render(); }
+}, {passive:false});
 
 /* ---------- actions ---------- */
 function toast(msg){
@@ -596,6 +936,18 @@ window.addEventListener("resize",fit);
 
 render(); fit();
 setTimeout(fit,50);
+
+/* ---------- known issues panel ---------- */
+(function(){
+  const btn = document.getElementById("bugsBtn");
+  const panel = document.getElementById("bugsPanel");
+  const close = document.getElementById("bugsClose");
+  const set = on => panel.classList.toggle("open", on);
+  btn.addEventListener("click", () => set(true));
+  close.addEventListener("click", () => set(false));
+  panel.addEventListener("click", e => { if (e.target === panel) set(false); });
+  window.addEventListener("keydown", e => { if (e.key === "Escape") set(false); });
+})();
 </script>
 </body>
 </html>
