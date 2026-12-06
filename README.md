@@ -7,7 +7,7 @@
 Inject, press `F5`, or `RB + A` on a controller and control the game from a full in-game menu.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
-![Status](https://img.shields.io/badge/Fonctionality-80%25-orange)
+![Status](https://img.shields.io/badge/Fonctionality-90%25-green)
 ![Stars](https://img.shields.io/github/stars/CptnMathh/CptnTrainer?style=flat-square)
 ![Issues](https://img.shields.io/github/issues/CptnMathh/CptnTrainer?style=flat-square)
 
