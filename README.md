@@ -1,6 +1,6 @@
 <div align="center">
 
-# CptnTrainer v0.1 Stable
+# CptnTrainer v1.0.0 SOON adding like 3 000 stuff on actuel last version v0.2.12
 
 **A standalone in-game trainer for Windows.**
 
