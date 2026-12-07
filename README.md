@@ -17,7 +17,7 @@ If this project helps you, please consider leaving a star. It keeps the work goi
 
 **[▶ See Trainer in interactive online demo](https://cptnmathh.github.io/CptnTrainer/)**
 
-Le trainer — preview visuelle complète du menu...
+You can preview all the menu here, sorry it's doesnt give money in real life... WIP
 
 </div>
 
