@@ -51,31 +51,6 @@ Until then:
 This isn’t about hiding anything malicious. It’s about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
 
 </details>
-<details>
-<summary>🇫🇷 Français</summary>
-
-CptnTrainer n’est actuellement pas open source. Il s’agit d’une décision volontaire visant à protéger le temps, les efforts et le travail investis dans ce projet.
-
-Je comprends que l’accès au code source soit important pour certains utilisateurs, notamment pour vérifier la sécurité du logiciel et s’assurer qu’il ne contient aucun code malveillant. Ces préoccupations sont légitimes, mais il existe également d’autres méthodes pour inspecter et analyser une application compilée.
-
-Les injecteurs de DLL sont également fréquemment signalés par Windows Defender et d’autres antivirus, même lorsqu’il s’agit de logiciels parfaitement légitimes. C’est une contrainte malheureusement courante pour ce type de programme.
-
-CptnTrainer reste un projet relativement modeste, avec environ 14 à 15 étoiles sur GitHub. À ce stade, publier le code source l’exposerait à des risques de réutilisation abusive, de redistribution non autorisée, d’exploitation commerciale ou même d’appropriation du travail par quelqu’un d’autre.
-
-N’importe qui pourrait récupérer l’intégralité du code, publier ou vendre son propre trainer, développer une présence GitHub plus importante et potentiellement obtenir davantage de reconnaissance que le projet original.
-
-Cette politique pourra évoluer à l’avenir. Si CptnTrainer se développe, gagne en visibilité et construit une communauté solide, je pourrai envisager de rendre le projet open source.
-
-En attendant :
-
-* Les releases compilées resteront accessibles publiquement.
-* Les tests communautaires et les rapports de bugs sont les bienvenus.
-* Le code source restera privé.
-* La branche de développement open source restera plusieurs versions en retard par rapport aux versions Release publiques.
-
-Il ne s’agit pas de cacher quoi que ce soit de malveillant, mais simplement de protéger le travail d’un développeur indépendant et de garantir que le travail réalisé autour de CptnTrainer soit correctement reconnu.
-
-</details>
 
 ---
 
