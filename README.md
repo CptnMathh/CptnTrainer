@@ -21,8 +21,6 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 
 </div>
 
-
-
 --- 
 🔒 Source Code Policy
 
@@ -51,6 +49,10 @@ Until then:
 This isn’t about hiding anything malicious. It’s about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
 
 </details>
+---
+
+### All `Injector.exe` files are detected as viruses by antivirus software. This is completely normal for injectors due to the way they operate, and unfortunately, there is nothing we can do about these false positives.
+### If you don't want to use the provided injector, you can create or download another injector and simply use it to inject the `.dll` file into the game.
 
 ---
 
