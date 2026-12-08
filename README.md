@@ -1,13 +1,12 @@
 <div align="center">
 
-# CptnTrainer v1.0.0 SOON adding like 3 000 stuff on actuel last version v0.2.12
+# CptnTrainer
 
 **A standalone in-game trainer for Windows.**
 
 Inject, press `F4`, `INSERT`, or `RB + A` on a controller and control the game from a full in-game menu.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
-![Status](https://img.shields.io/badge/Fonctionality-90%25-green)
 ![Stars](https://img.shields.io/github/stars/CptnMathh/CptnTrainer?style=flat-square)
 ![Issues](https://img.shields.io/github/issues/CptnMathh/CptnTrainer?style=flat-square)
 
@@ -21,7 +20,7 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 
 </div>
 
---- 
+---
 🔒 Source Code Policy
 
 <details>
@@ -33,7 +32,7 @@ I understand that source code availability is important to some users, particula
 
 DLL injectors are also commonly flagged by Windows Defender and other antivirus software, even when they are legitimate applications. This is an unfortunate limitation of this type of software.
 
-CptnTrainer is still a relatively small project, with approximately 14–15 GitHub stars. At this stage, publishing the source code would expose it to potential misuse, unauthorized redistribution, commercial exploitation, or even someone claiming ownership of work they didn’t create.
+CptnTrainer is still a relatively small project, with approximately 14–15 GitHub stars. At this stage, publishing the source code would expose it to potential misuse, unauthorized redistribution, commercial exploitation, or even someone claiming ownership of work they didn't create.
 
 Someone could take the entire codebase, release or sell their own trainer, build a larger GitHub presence around it, and potentially receive more recognition than the original project.
 
@@ -46,7 +45,7 @@ Until then:
 * The source code will remain private.
 * The open-source development branch will remain several versions behind the public releases.
 
-This isn’t about hiding anything malicious. It’s about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
+This isn't about hiding anything malicious. It's about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
 
 </details>
 ---
@@ -60,14 +59,16 @@ This isn’t about hiding anything malicious. It’s about protecting independen
 
 - [Overview](#overview)
 - [Usage](#usage)
+- [Controller support](#controller-support)
 - [Features](#features)
   - [Menu](#menu)
   - [Player](#player)
+  - [NPC](#npc)
   - [Weapon](#weapon)
   - [Vehicle](#vehicle)
   - [Teleport](#teleport)
   - [World](#world)
-  - [Display Panels](#display-panels)
+  - [Overlay Panels](#overlay-panels)
   - [Injector](#injector)
 - [Status](#status)
 - [Feedback](#feedback)
@@ -82,12 +83,13 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 - No game folder touched.
 - No traditional installation required.
 - Settings, saved positions and logs stored separately.
+- Full menu in **English, French and Spanish**.
 
 ---
 
 ## Usage
 
-0. `CptnTrainer-Injector.exe` and `CptnTrainer.dll` on same folder
+0. Put `CptnTrainer-Injector.exe` and `CptnTrainer.dll` in the same folder — any folder, they just have to stay together. The injector is a plain injector: it reads the DLL sitting next to it, nothing is embedded inside it.
 1. Run `CptnTrainer-Injector.exe`.
 2. Select the running game process using the arrow keys.
 3. Press `Enter` to inject `CptnTrainer.dll`.
@@ -95,7 +97,7 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 
 | Device | Input |
 |---|---|
-| Keyboard | `F5` |
+| Keyboard | `F4` or `Insert` |
 | Gamepad | `RB + A` |
 
 > [!NOTE]
@@ -105,19 +107,45 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 
 ---
 
+## Controller support
+
+Two input backends, selectable in `Settings → Pad input` (the first row):
+
+| Backend | What it sees |
+|---|---|
+| **Xbox Controller** (default) | XInput pads — Xbox controllers and anything emulating one (Steam Input, DS4Windows). |
+| **DualSens Controller** | Windows.Gaming.Input — PlayStation **DualSense**, DualShock 4, Switch Pro and other HID pads, over Bluetooth or USB, **no Steam Input or DS4Windows required**. |
+
+- The switch is live — no re-injection needed — and remembered between sessions.
+- XInput users are completely unaffected: the second backend only initializes if you select it.
+- Inside the menu everything works with the pad: navigation, `RB + A` to open/close, `Y` to star favourites, stick scrolling with proper deadzones.
+- Plugging the controller in after injection is fine — pads are re-detected continuously.
+
+---
+
 ## Features
 
 ### Menu
 
 A reorganized menu designed around frequently used features:
 
-**Player → Weapon → Vehicle → Teleport → World → Weather & Time → Misc → Settings**
+**Favourites → Player → Vehicle → NPC → Weapon → Teleport → World → Weather & Time → Fun → Misc → Settings**
 
-- Keyboard navigation: arrow keys, Enter, Backspace and Delete.
-- Gamepad navigation: D-pad and A/B buttons.
-- Dedicated submenus for complex features.
-- Experimental features marked with `[WIP]`.
-- While the menu is open, only supported navigation inputs are captured by the trainer. Other inputs remain available to the game.
+Navigation, every way you like:
+
+- **Keyboard** — arrow keys, Enter, Backspace and Delete.
+- **Gamepad** — D-pad and A/B, `Y` for favourites, `RB + A` to open/close.
+- **Mouse** — full support: hover, click, wheel scrolling, sliders. Clicks meant for your other windows pass through normally — the trainer never traps your cursor.
+
+Built-in tools:
+
+- **Search** — `Ctrl+F` searches every cheat, vehicle, weapon and place from anywhere.
+- **Favourites** — star any row with `F3`, `F`, the pad's `Y` or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
+- **Three layouts** — the classic list, the icon-rail style made for the pad, and the PC panel (columns, sliders, mouse-first).
+- **Deep customization** — colour themes, menu size, row density, opacity, banner, toggle style, and a picture-size slider (50–300%) with a live preview.
+- **High-definition pictures** — vehicles, weapons, NPC portraits and animals rendered from full-resolution sources, sharp even at large sizes.
+- **Three languages** — the entire menu (pages, buttons, toggles, help texts, choice values) in English, French and Spanish. Icons never change with the language.
+- While the menu is open, only the menu's inputs are captured — clicks and keys meant for other applications keep working.
 
 ### Player
 
@@ -144,13 +172,19 @@ A reorganized menu designed around frequently used features:
 - Memory scanning only runs when confirming the operation, never while the menu is open.
 - Optimized memory search for faster execution.
 
+### NPC
+
+- **Play as NPC** — take control of any character from the catalog, including Lucia and Jason.
+- **Spawn NPC** — spawn people from the catalog into the world.
+- **Body swap done right** — leaving a body turns it back into an ordinary pedestrian; protagonist lookalikes are cleaned up instead of wandering the world as your double.
+- **Save Body Swap** — optionally restore your swapped body the next session. Turning the toggle off wipes every saved swap immediately. Lucia and Jason themselves are never saved — they are the game's protagonists, not real swaps.
+- **Bodyguards** — spawn, manage and dismiss guards.
+- **Fun extras** — Big Head mode and more.
+- High-definition NPC portraits in the catalog.
+
 ### Weapon
 
-A complete weapon management system with all **106 weapons** from the game's catalog.
-
-#### Give Weapon
-
-Weapons are organized into 14 categories:
+A complete weapon management system covering the game's full catalog, organized into 14 categories:
 
 | Category | Category |
 |---|---|
@@ -163,7 +197,7 @@ Weapons are organized into 14 categories:
 | Sports | Equipment |
 
 - Actual in-game weapon names.
-- Dedicated weapon selection submenu.
+- High-definition weapon pictures for most of the catalog.
 - Weapon slots are cleared before granting a new weapon to prevent conflicts when replacing an existing weapon.
 - Ammunition options.
 - Weapon damage options.
@@ -173,27 +207,24 @@ Weapons are organized into 14 categories:
 #### Vehicle Spawning
 
 - Cars
-- Bikes
-- Motorcycles
+- Motorcycles & Bicycles
 - Boats
 - Aircraft
-- Trucks
+- Trucks, vans & utility
 - Emergency vehicles
 - Military vehicles
 
-Vehicles spawn approximately 4 meters in front of the player, on the ground, for supported cars, bikes and motorcycles.
+Vehicles spawn approximately 4 meters in front of the player, on the ground, for supported cars, bikes and motorcycles. Other vehicle types retain their native spawning behaviour.
 
-Other vehicle types retain their native spawning behaviour.
+#### Vehicle Mods
 
-#### Vehicle Options
+Everything for your ride in one submenu:
 
-- Vehicle God Mode.
-- Boost.
-- Fuel.
-- Nitro.
-- Repair.
-- Clean.
-- Flip.
+- **Car indestructible** — the all-in-one protection: while active, the vehicle is continuously repaired (bodywork, parts), cleaned (dirt, decals, wetness), kept at full engine/body/petrol health and re-flagged invincible every second — it genuinely stays factory-new, and it applies even to a vehicle you enter *after* turning it on.
+- **Speed boost, Infinite fuel, Nitro, Seatbelt, Tyres, Top speed**.
+- **Remove tracker** — right at the top with the useful buttons.
+- Spawn management — bring the nearest vehicle, get in the last spawn, remove spawns.
+- Engine, doors, lights, hazard lights.
 
 ### Teleport
 
@@ -208,43 +239,52 @@ Bundled coordinate lists, organized by category:
 
 Additional options:
 
-- Save and reload your own position.
+- **10 saved position slots** — save, reload and rename your own spots.
 - Teleport to the map waypoint.
+- Teleport to the mission objective.
 - Hop forward.
-- Collection progress tracking, saved between sessions in `CptnTrainer-Spots.txt`.
+- Collection progress tracking, saved between sessions.
 
 ### World
 
-- Time of day.
+- **ESP** — see pawns and vehicles through walls, with several modes and ranges.
+- **Clear area** — remove traffic, pedestrians or everything around you.
+- Time of day and world speed.
 - Weather control.
 - Disable traffic and pedestrians.
 - Moon gravity.
 - Reveal map.
 - Additional world options.
 
-### Display Panels
+### Overlay Panels
+
+Found in `Settings → Overlay`:
 
 | Panel | Description |
 |---|---|
 | **FPS** | Real in-game frame rate, plus frame-generation rate while generation is active. |
 | **CptnTrainer Details** | CPU, GPU and RAM usage, GPU 3D load and VRAM, console and build information, upscaler, frame-generation and ray-tracing state, window resolution and panel performance cost. |
-| **Logs** | Writes `CptnTrainer-logs.txt` while enabled. |
+| **Speedometer** | A responsive speed bar while driving. |
+| **Logs** | Writes `CptnTrainer.log` while enabled. |
 | **Save Screenshot** | Captures the next frame as a PNG, without the trainer menu. |
 
 The Details panel automatically adjusts to its content and is always rendered underneath the main menu.
 
-The trainer menu and display panels are excluded from supported screen-capture methods.
+The trainer menu and overlay panels are excluded from supported screen-capture methods.
 
 ### Injector
 
-- Select the running game process using `↑ / ↓`.
-- Press `Enter` to confirm and inject.
-- Only visible application windows are listed.
-- System and background processes are excluded.
-- No manual PID entry required.
-- Double-injection protection.
+A plain, honest injector — 350 KB, no embedded payload:
+
+- Reads `CptnTrainer.dll` from its own folder, wherever that folder is — move the pair anywhere, they just stay together.
+- If the DLL is missing, it says so instead of silently injecting a stale embedded copy.
+- Select the running game process using `↑ / ↓`, press `Enter` to inject.
+- Only visible application windows are listed; system and background processes are excluded.
+- Double-injection protection — refuses to inject twice into the same process, or into a second process while one already runs the trainer.
+- Precise error codes (`INJ-01` to `INJ-11`) written to the log when something fails.
+- Built-in log viewer: `CptnTrainer-Injector.exe logs`.
 - Supports different game ports and loaders, including FoxHound and Darner.
-- Uninject and reinject support without restarting the game.
+- Uninject and reinject support without restarting the game — the shutdown sequence is hardened: worker threads are properly joined, hooks are restored, and the DLL would rather stay loaded-but-inert than unload under running code.
 
 ---
 
@@ -257,6 +297,7 @@ The trainer menu and display panels are excluded from supported screen-capture m
 - Features known to cause crashes are greyed out, but unexpected issues may still occur.
 - Some panels may display `-` when the game does not expose the required information to an injected trainer (for example, scene/output resolution or live GPU counters).
 - Game updates may break existing features or require compatibility fixes.
+- The **DualSens Controller** backend is newly shipped — if your PlayStation pad stays silent in that mode, please report it (see below), it helps more than anything.
 
 ---
 
@@ -280,13 +321,14 @@ First, enable logging in:
 Then attach the following file to your issue:
 
 ```text
-%LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer-logs.txt
+%LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer.log
 ```
 
 ### Testing Appreciated
 
 The following features are particularly useful to test:
 
+- **The DualSens Controller backend** with a PlayStation pad over Bluetooth, without any emulation software.
 - Giving weapons and switching between occupied weapon slots.
 - Spawning cars, bikes and motorcycles.
 - Using Noclip with a gamepad.
