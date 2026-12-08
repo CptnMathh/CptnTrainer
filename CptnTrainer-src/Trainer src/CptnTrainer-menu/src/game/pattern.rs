@@ -37,8 +37,8 @@
 pub struct Pattern(Vec<Option<u8>>);
 
 impl Pattern {
-    /// From text like `"8B 86 ?? ?? 00 00"`: two hexadecimal digits a byte,
-    /// `??` any byte. A pattern with no byte to look for is none.
+ /// From text like `"8B 86 ?? ?? 00 00"`: two hexadecimal digits a byte,
+ /// `??` any byte. A pattern with no byte to look for is none.
     pub fn parse(text: &str) -> Option<Pattern> {
         let bytes = text
             .split_ascii_whitespace()
@@ -53,7 +53,7 @@ impl Pattern {
         bytes.iter().any(Option::is_some).then_some(Pattern(bytes))
     }
 
-    /// Whether `bytes` begins with the pattern.
+ /// Whether `bytes` begins with the pattern.
     fn matches(&self, bytes: &[u8]) -> bool {
         bytes.len() >= self.0.len()
             && self
@@ -63,10 +63,10 @@ impl Pattern {
                 .all(|(want, have)| want.is_none_or(|w| w == *have))
     }
 
-    /// The offsets in `code` the pattern is at, in order, `limit` of them at most.
+ /// The offsets in `code` the pattern is at, in order, `limit` of them at most.
     pub fn find(&self, code: &[u8], limit: usize) -> Vec<usize> {
         let mut found = Vec::new();
-        // The first byte that is not `??` leads the search.
+ // The first byte that is not `??` leads the search.
         let Some((lead, byte)) = self
             .0
             .iter()

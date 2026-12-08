@@ -48,87 +48,87 @@ pub fn wanted() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Site {
-    /// The `call` (its first byte) of the cheat input function, in the
-    /// update step that wraps it.
+ /// The `call` (its first byte) of the cheat input function, in the
+ /// update step that wraps it.
     HookCall,
-    /// The cheat input function: reads the pad, once a frame.
+ /// The cheat input function: reads the pad, once a frame.
     CheatsUpdate,
-    /// The title's deferred call: `(queue, closure)`; runs the closure now,
-    /// or at the queue's next point of rest when the thread is inside a
-    /// parallel update.
+ /// The title's deferred call: `(queue, closure)`; runs the closure now,
+ /// or at the queue's next point of rest when the thread is inside a
+ /// parallel update.
     Defer,
-    /// Runs cheat `*index`: `(index: *const u32)`, through the table.
+ /// Runs cheat `*index`: `(index: *const u32)`, through the table.
     CheatDispatch,
-    /// The table of the sixteen cheat handlers (functions without
-    /// arguments).
+ /// The table of the sixteen cheat handlers (functions without
+ /// arguments).
     CheatTable,
-    /// The global that holds the player's ped.
+ /// The global that holds the player's ped.
     PlayerPed,
-    /// Sets a ped's wanted level: `(ped, level, bool, bool, bool)`; level 0
-    /// clears it.
+ /// Sets a ped's wanted level: `(ped, level, bool, bool, bool)`; level 0
+ /// clears it.
     WantedSet,
-    /// The wanted state of an entity: `(entity id) -> pointer or null`.
+ /// The wanted state of an entity: `(entity id) -> pointer or null`.
     WantedGet,
-    /// Number: where the level is in the wanted state.
+ /// Number: where the level is in the wanted state.
     WantedLevelAt,
-    /// Sets the time of day: `(hour, minute, second)`.
+ /// Sets the time of day: `(hour, minute, second)`.
     ClockSet,
-    /// The clock's time: hour, minute, second, millisecond (four `i32`).
+ /// The clock's time: hour, minute, second, millisecond (four `i32`).
     ClockTime,
-    /// The byte that stops the clock.
+ /// The byte that stops the clock.
     ClockPaused,
-    /// Forces a weather type now: `(type index, flags)`.
+ /// Forces a weather type now: `(type index, flags)`.
     WeatherForce,
-    /// Lets the weather run again: `()`.
+ /// Lets the weather run again: `()`.
     WeatherClear,
-    /// The weather state; its first `u32` is the number of types.
+ /// The weather state; its first `u32` is the number of types.
     Weather,
-    /// The weather's previous, next and forced type index (`u32` each;
-    /// forced is -1 when none).
+ /// The weather's previous, next and forced type index (`u32` each;
+ /// forced is -1 when none).
     WeatherPrev,
     WeatherNext,
     WeatherForced,
-    /// The global that points at the weather types
-    /// ([`WEATHER_TYPE_STRIDE`] bytes each, the name's hash first).
+ /// The global that points at the weather types
+ /// ([`WEATHER_TYPE_STRIDE`] bytes each, the name's hash first).
     WeatherTypes,
-    /// The global that holds the vehicle the player is in, null on foot.
+ /// The global that holds the vehicle the player is in, null on foot.
     PlayerVehicle,
 }
 
 /// How many [`Site`]s there are.
 pub const SITES: usize = Site::PlayerVehicle as usize + 1;
 
-/// The queue the title's own cheats are deferred to (`mov ecx, 4` in the
+/// The queue the title's own cheats are deferred to (the instruction in the
 /// pattern of [`Site::Defer`], whose stores are the closure's four words).
 pub const CHEAT_QUEUE: u32 = 4;
 /// The cheat table's entries: 0 to 15 (the dispatcher does not check).
 pub const CHEATS: u32 = 16;
-/// Where an entity keeps its id (`mov ebx, [rsi + 9Ch]` in the pattern of
+/// Where an entity keeps its id (the instruction in the pattern of
 /// [`Site::WantedSet`]).
 pub const ENTITY_ID_AT: usize = 0;
-/// Where an entity keeps its position (`vmovaps xmm0, [rax + 70h]` in the
-/// pattern of [`Site::PlayerPed`]): the fourth row of a 4x4 matrix at 40h,
+/// Where an entity keeps its position (`vmovaps xmm0, [rax the field]` in the
+/// pattern of [`Site::PlayerPed`]): the fourth row of a 4x4 matrix,
 /// whose second row (50h) is the forward axis the title's vehicle cheats
 /// use.
 pub const ENTITY_POSITION_AT: usize = 0;
 pub const ENTITY_FORWARD_AT: usize = 0;
 /// The size of a weather type and where its name's hash is (`imul rax,
-/// rax, 38h; mov eax, [rcx + rax]` in the pattern of [`Site::WeatherTypes`]).
+/// rax, 38h; the read, [rcx + rax]` in the pattern of [`Site::WeatherTypes`]).
 pub const WEATHER_TYPE_STRIDE: usize = 0;
 
 /// What a place gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Take {
-    /// The address this many bytes into the pattern.
+ /// The address this many bytes into the pattern.
     At(usize),
-    /// The address this many bytes before the pattern: the start of the
-    /// function the pattern lies in, which must be at a multiple of 16 as
-    /// the title's functions are.
+ /// The address this many bytes before the pattern: the start of the
+ /// function the pattern lies in, which must be at a multiple of 16 as
+ /// the title's functions are.
     Back(usize),
-    /// What a 32-bit displacement at `at` points to, counted from `next`
-    /// (offsets in the pattern).
+ /// What a 32-bit displacement at `at` points to, counted from `next`
+ /// (offsets in the pattern).
     Rel { at: usize, next: usize },
-    /// The 32-bit number at this offset in the pattern.
+ /// The 32-bit number at this offset in the pattern.
     Number(usize),
 }
 
@@ -144,8 +144,8 @@ struct Place {
 const PLACES: &[Place] = &[
     Place {
         what: "the update step that reads the cheat buttons",
-        // sub rsp, 28h; call +7 (the function right after); mov al, 1; add rsp, 28h; ret;
-        // push rsi; push rdi; push rbx; sub rsp, 30h; mov esi, [...
+ // sub rsp, 28h; call +7 (the function right after); mov al, 1; add rsp, 28h; ret;
+ // the copied instruction sequence.
         pattern: "00",
         takes: &[
             (Site::HookCall, Take::At(4)),
@@ -154,15 +154,15 @@ const PLACES: &[Place] = &[
     },
     Place {
         what: "the deferred call of a typed cheat",
-        // mov ecx, 4; lea r9, [copy]; mov byte [x], 1; mov [rdx], rax; mov [rdx + 8], r8; lea r8, [nothing];
-        // mov [rdx + 10h], r9; mov dword [rax], 0; mov [rdx + 18h], r8; call defer
+ // the copied byte sequence, relaid with the closure.
+ // the copied instruction sequence.
         pattern: "00",
         takes: &[(Site::Defer, Take::Rel { at: 48, next: 52 })],
     },
     Place {
         what: "the cheat dispatcher",
-        // mov eax, [rcx]; lea rcx, [rax - 10h]; cmp rcx, 3; jae +0Ch; lea rcx, [toggles]; xor byte [rax + rcx], 1;
-        // ret; lea rcx, [table]; jmp [rcx + rax * 8]
+ // the read, [rcx].
+ // ret.
         pattern: "00",
         takes: &[
             (Site::CheatDispatch, Take::At(0)),
@@ -171,14 +171,14 @@ const PLACES: &[Place] = &[
     },
     Place {
         what: "the function that gives the player's position",
-        // sub rsp, 38h; mov rax, [player]; mov rdx, rcx; test rax, rax; je +1Bh; vmovaps xmm0, [rax + 70h]
+ // sub rsp, 38h; the read, [player]; the read, rcx.
         pattern: "00",
         takes: &[(Site::PlayerPed, Take::Rel { at: 7, next: 11 })],
     },
     Place {
         what: "the function that sets a ped's wanted level",
-        // 39 bytes into it: mov ebx, [rsi + 9Ch]; mov bpl, [rsp + n]; mov edi, edx; mov r15d, r8d; mov r13d, r9d;
-        // mov ecx, ebx; call (wanted state); test rax, rax; je; mov r12d, [rax + level]
+ // 39 bytes into it: the read, [rsi the field]; mov bpl, [rsp + n]; the read, edx; mov r15d, r8d; mov r13d, r9d;
+ // the read, ebx; call (wanted state).
         pattern: "00",
         takes: &[
             (Site::WantedSet, Take::Back(39)),
@@ -188,8 +188,8 @@ const PLACES: &[Place] = &[
     },
     Place {
         what: "the function that sets the time of day",
-        // push rsi, rdi, rbx; sub rsp, 50h; vmovups ymm0, [clock]; mov r9d, r8d; mov r8d, edx; mov edx, ecx;
-        // lea rsi, [rsp + 30h]; lea rcx, [clock's time]; lea rdi, [...
+ // the copied instruction sequence.
+ // the copied instruction sequence.
         pattern: "00",
         takes: &[
             (Site::ClockSet, Take::At(0)),
@@ -198,16 +198,16 @@ const PLACES: &[Place] = &[
     },
     Place {
         what: "the function that gives the length of a game minute",
-        // cmp byte [paused], 0; mov eax, [ms a minute]; jne; vmovss xmm0, [x]; vxorps xmm1, xmm1, xmm1;
-        // xor ecx, ecx; vmulss
+ // the copied instruction sequence.
+ // xor ecx, ecx; vmulss
         pattern: "00",
         takes: &[(Site::ClockPaused, Take::Rel { at: 2, next: 7 })],
     },
     Place {
         what: "the function that forces a weather type",
-        // push rsi, rdi; sub rsp, 28h; cmp [types], ecx; jbe; mov esi, edx; mov edi, ecx; call; mov edx, esi;
-        // mov ecx, edi; mov dword [x], 0; and edx, 2; shr edx, 1; call; (12 bytes); mov [previous], edi;
-        // mov [next], edi; mov [forced], edi
+ // the copied instruction sequence.
+ // the read, edi.
+ // the copied instruction sequence.
         pattern: "00",
         takes: &[
             (Site::WeatherForce, Take::At(0)),
@@ -219,21 +219,21 @@ const PLACES: &[Place] = &[
     },
     Place {
         what: "the function that lets the weather run again",
-        // sub rsp, 28h; vxorps xmm1, xmm1, xmm1; mov ecx, -1; mov r8b, 1; mov dword [forced], -1; call
+ // sub rsp, 28h; vxorps xmm1, xmm1, xmm1; the read, -1; mov r8b, 1.
         pattern: "00",
         takes: &[(Site::WeatherClear, Take::At(0))],
     },
     Place {
         what: "a read of the current weather type's name",
-        // mov rcx, [types]; lea rdx, [rsp + n]; mov r8w, 8000h; vucomiss xmm0, [half]; seta al; add rsi, imm;
-        // mov eax, [rdi + rax * 4 + n]; imul rax, rax, 38h; mov eax, [rcx + rax]
+ // the read, [types].
+ // the read, [rdi + rax * 4 + n]; imul rax, rax, 38h; the read, [rcx + rax]
         pattern: "00",
         takes: &[(Site::WeatherTypes, Take::Rel { at: 3, next: 7 })],
     },
     Place {
         what: "the function that records the vehicle the player is in",
-        // push rsi, rdi; sub rsp, 38h; mov rsi, rcx; lea rcx, [player's vehicle]; mov rdx, rsi; call (set the
-        // reference); test rsi, rsi; je; mov rcx, rsi; call; test al, al; jne
+ // the copied instruction sequence.
+ // reference).
         pattern: "00",
         takes: &[(Site::PlayerVehicle, Take::Rel { at: 12, next: 16 })],
     },
@@ -244,23 +244,23 @@ const PLACES: &[Place] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sites {
     found: [Option<usize>; SITES],
-    /// The places that were not found, or were found more than once, as
-    /// text for the log.
+ /// The places that were not found, or were found more than once, as
+ /// text for the log.
     pub missing: Vec<String>,
 }
 
 impl Sites {
-    /// The site's offset in the image, or its number.
+ /// The site's offset in the image, or its number.
     pub fn get(&self, site: Site) -> Option<usize> {
         self.found[site as usize]
     }
 
-    /// How many of the [`SITES`] were found.
+ /// How many of the [`SITES`] were found.
     pub fn count(&self) -> usize {
         self.found.iter().flatten().count()
     }
 
-    /// Whether every one of `sites` was found.
+ /// Whether every one of `sites` was found.
     pub fn has(&self, sites: &[Site]) -> bool {
         sites.iter().all(|s| self.get(*s).is_some())
     }
@@ -356,7 +356,7 @@ pub unsafe fn find(base: usize, info: &Image) -> Sites {
         .filter(|s| u64::from(s.rva) + u64::from(s.virtual_size) <= u64::from(info.size_of_image))
         .map(|s| {
             let (start, len) = (s.rva as usize, s.virtual_size as usize);
-            // SAFETY: a section of the mapped image, readable, which nothing writes now.
+ // SAFETY: a section of the mapped image, readable, which nothing writes now.
             (start, unsafe {
                 std::slice::from_raw_parts((base + start) as *const u8, len)
             })
@@ -365,7 +365,7 @@ pub unsafe fn find(base: usize, info: &Image) -> Sites {
     resolve(&code, info.size_of_image as usize)
 }
 
-/// `jmp [rip + 0]` and the address it jumps to: 14 bytes of code that
+/// the instruction and the address it jumps to: 14 bytes of code that
 /// reach anywhere.
 fn far_jump(to: usize) -> [u8; 14] {
     let mut code = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -384,13 +384,13 @@ fn call_distance(call: usize, to: usize) -> Option<[u8; 4]> {
 /// What [`install`] rewired, kept for [`uninstall`] and [`free_stub`]: the
 /// injected build's way out restores the title's call before it goes.
 struct Installed {
-    /// The image's base in this process.
+ /// The image's base in this process.
     base: usize,
-    /// The call site's rva ([`Site::HookCall`]).
+ /// The call site's rva ([`Site::HookCall`]).
     call: usize,
-    /// The stub's allocated memory (a `jmp` to our hook).
+ /// The stub's allocated memory (a `jmp` to our hook).
     stub: usize,
-    /// The distance bytes `install` wrote over the call's rel32.
+ /// The distance bytes `install` wrote over the call's rel32.
     distance: [u8; 4],
 }
 
@@ -410,7 +410,7 @@ fn near(at: usize) -> Option<usize> {
         .flat_map(|d| [at.checked_sub(d), at.checked_add(d)])
         .flatten()
         .find_map(|place| {
-            // SAFETY: reserves free memory at that address or fails.
+ // SAFETY: reserves free memory at that address or fails.
             let got = unsafe {
                 VirtualAlloc(
                     place as *const _,
@@ -436,7 +436,7 @@ pub unsafe fn patch(base: usize, rva: usize, expect: &[u8], new: &[u8], what: &s
         fn GetCurrentProcess() -> windows_sys::Win32::Foundation::HANDLE;
     }
     let at = (base + rva) as *mut u8;
-    // SAFETY: the place is inside the mapped image of this exact build.
+ // SAFETY: the place is inside the mapped image of this exact build.
     let now = unsafe { std::slice::from_raw_parts(at, expect.len()) };
     if now != expect || new.len() != expect.len() {
         super::log(&format!(
@@ -445,11 +445,11 @@ pub unsafe fn patch(base: usize, rva: usize, expect: &[u8], new: &[u8], what: &s
         return false;
     }
     let mut old = 0;
-    // SAFETY: changing the protection of those bytes only, restored below.
+ // SAFETY: changing the protection of those bytes only, restored below.
     if unsafe { VirtualProtect(at as _, new.len(), PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
         return false;
     }
-    // SAFETY: writable now; the bytes are the ones checked above.
+ // SAFETY: writable now; the bytes are the ones checked above.
     unsafe {
         std::ptr::copy_nonoverlapping(new.as_ptr(), at, new.len());
         VirtualProtect(at as _, new.len(), old, &mut old);
@@ -469,8 +469,8 @@ pub unsafe fn patch(base: usize, rva: usize, expect: &[u8], new: &[u8], what: &s
 /// process.
 #[cfg(windows)]
 pub unsafe fn install(base: usize, info: &Image, hook: usize) -> (Sites, Result<(), String>) {
-    // SAFETY: forwarded from this function's contract; the slices end with
-    // the call, before anything is written.
+ // SAFETY: forwarded from this function's contract; the slices end with
+ // the call, before anything is written.
     let sites = unsafe { find(base, info) };
     let (Some(call), Some(_), Some(_)) = (
         sites.get(Site::HookCall),
@@ -494,13 +494,13 @@ pub unsafe fn install(base: usize, info: &Image, hook: usize) -> (Sites, Result<
             Err("the hook's code is out of reach of the call".into()),
         );
     };
-    // SAFETY: `stub` is fresh writable memory of ours, 64 KiB of it.
+ // SAFETY: `stub` is fresh writable memory of ours, 64 KiB of it.
     unsafe { std::ptr::copy_nonoverlapping(far_jump(hook).as_ptr(), stub as *mut u8, 14) };
-    // The call's displacement is four bytes; every other thread is held
-    // still for the write so none reads it half changed.
+ // The call's displacement is four bytes; every other thread is held
+ // still for the write so none reads it half changed.
     let _held = crate::game::hold_threads();
     let done = unsafe {
-        // The pattern's own bytes: the function right after (`call +7`).
+ // The pattern's own bytes: the function right after (`call +7`).
         patch(
             base,
             call + 1,
@@ -539,7 +539,7 @@ pub unsafe fn uninstall() -> bool {
         return true;
     };
     let _held = crate::game::hold_threads();
-    // SAFETY: as `patch`; the rel32 field takes the original bytes back.
+ // SAFETY: as `patch`; the rel32 field takes the original bytes back.
     let done = unsafe {
         patch(
             installed.base,
@@ -565,7 +565,7 @@ pub unsafe fn free_stub() {
     use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
     let stub = TO_FREE.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(stub) = stub {
-        // SAFETY: the region `near` reserved, no longer jumped into.
+ // SAFETY: the region `near` reserved, no longer jumped into.
         unsafe { VirtualFree(stub as *mut _, 0, MEM_RELEASE) };
     }
 }

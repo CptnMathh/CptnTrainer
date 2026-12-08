@@ -83,7 +83,7 @@ fn closure_page() -> usize {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
     };
-    // SAFETY: reserves one committed page of ours, anywhere.
+ // SAFETY: reserves one committed page of ours, anywhere.
     let page = unsafe {
         VirtualAlloc(
             std::ptr::null(),
@@ -97,17 +97,17 @@ fn closure_page() -> usize {
     }
     let deferred_addr = deferred as *const () as usize;
     let mut code = vec![0u8; 0x1000];
-    // call: jmp [rip+0] to `deferred` (the address right after).
+ // call.
     code[0..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
     code[6..14].copy_from_slice(&(deferred_addr as u64).to_le_bytes());
-    // copy: the ticket's four bytes, null-checked, then ret — what
-    // `copy_ticket` does, with no code of ours needed.
+ // copy: the ticket's four bytes, null-checked, then ret — what
+ // `copy_ticket` does, with no code of ours needed.
     code[CLOSURE_COPY..CLOSURE_COPY + 15].copy_from_slice(&[
         0x48, 0x85, 0xC9, 0x74, 0x09, 0x48, 0x85, 0xD2, 0x74, 0x04, 0x8B, 0x02, 0x89, 0x01, 0xC3,
     ]);
-    // drop: nothing to drop.
+ // drop: nothing to drop.
     code[CLOSURE_DROP] = 0xC3;
-    // SAFETY: the page is ours, committed and writable.
+ // SAFETY: the page is ours, committed and writable.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
     CLOSURE_PAGE.store(page, Ordering::Relaxed);
     page
@@ -123,220 +123,220 @@ pub(super) fn quiet_closures() {
         return;
     }
     let _held = crate::game::hold_threads();
-    // SAFETY: the page is ours and writable.
+ // SAFETY: the page is ours and writable.
     unsafe { (page as *mut u8).write_unaligned(0xC3) };
 }
 
 /// What the menu (or the test script) asks the title's thread to do.
 #[derive(Clone, Debug, PartialEq)]
 enum Request {
-    /// One of the title's own cheats, by its number in the title's table.
+ /// One of the title's own cheats, by its number in the title's table.
     Cheat(u32),
-    /// The player's wanted level; 0 clears it.
+ /// The player's wanted level; 0 clears it.
     Wanted(i32),
-    /// The time of day.
+ /// The time of day.
     Time {
         hour: i32,
         minute: i32,
         second: i32,
     },
-    /// The hour, the minute kept.
+ /// The hour, the minute kept.
     Hour(i32),
-    /// So many hours on (or back).
+ /// So many hours on (or back).
     Hours(i32),
-    /// The clock stopped or running.
+ /// The clock stopped or running.
     ClockPaused(bool),
-    /// The weather type with this index, kept until [`Request::WeatherFree`].
+ /// The weather type with this index, kept until [`Request::WeatherFree`].
     Weather(u32),
-    /// The weather forced to what it is now.
+ /// The weather forced to what it is now.
     WeatherFreeze,
     WeatherFree,
-    /// The ped's position written for so many frames
-    /// (`CPTNTRAINER_GAME_ACTIONS_WARP=1`). Relative: added to where the ped is
-    /// when the request is taken.
+ /// The ped's position written for so many frames
+ /// (`CPTNTRAINER_GAME_ACTIONS_WARP=1`). Relative: added to where the ped is
+ /// when the request is taken.
     Warp {
         to: [f32; 3],
         relative: bool,
         frames: u32,
     },
-    /// A vehicle of this model key ([`model_key`]) made by the title's
-    /// vehicle spawn, as its vehicle cheats make theirs (ahead of the
-    /// player; the vehicle the spawn made before goes, as with the cheats).
+ /// A vehicle of this model key ([`model_key`]) made by the title's
+ /// vehicle spawn, as its vehicle cheats make theirs (ahead of the
+ /// player; the vehicle the spawn made before goes, as with the cheats).
     Spawn(u64),
-    /// The player's ped invincible or not: SET_ENTITY_INVINCIBLE on
-    /// PLAYER_PED_ID's reference ([`natives`]).
+ /// The player's ped invincible or not: SET_ENTITY_INVINCIBLE on
+ /// PLAYER_PED_ID's reference ([`natives`]).
     God(bool),
-    /// The player's ped set at a place by the title's own teleport:
-    /// SET_ENTITY_COORDS on PLAYER_PED_ID's reference.
+ /// The player's ped set at a place by the title's own teleport:
+ /// SET_ENTITY_COORDS on PLAYER_PED_ID's reference.
     Teleport {
         to: [f32; 3],
     },
-    /// palmline's multi-slot positions: save the player into slot `i`
-    /// (0-9), or jump back to it.
+ /// palmline's multi-slot positions: save the player into slot `i`
+ /// (0-9), or jump back to it.
     SaveSlot(usize),
     TeleportSlot(usize),
-    /// palmline's spawn management: retire the last vehicle the
-    /// trainer spawned, or every one of them.
+ /// palmline's spawn management: retire the last vehicle the
+ /// trainer spawned, or every one of them.
     RemoveLastSpawn,
     RemoveAllSpawns,
-    /// The saved body spawned and taken (the script-thread spawn).
+ /// The saved body spawned and taken (the script-thread spawn).
     PlaySaved,
-    /// Save the model of the NPC the player currently controls to one
-    /// named character slot, or play a model already stored there.
+ /// Save the model of the NPC the player currently controls to one
+ /// named character slot, or play a model already stored there.
     SaveCharacterSlot(usize),
     PlayCharacterSlot(usize),
-    /// Spawn a catalog model and switch the player into it once it lands.
+ /// Spawn a catalog model and switch the player into it once it lands.
     PlayModel(u64),
-    /// Spawn the catalogued model nearby as a plain person (no switch).
+ /// Spawn the catalogued model nearby as a plain person (no switch).
     SpawnModel(u64),
-    /// palmline's micro teleports: forward through walls (50 m) and
-    /// straight up (20 m).
+ /// palmline's micro teleports: forward through walls (50 m) and
+ /// straight up (20 m).
     NudgeForward,
     NudgeUp,
-    /// palmline's bring-nearest: the closest vehicle moved to the
-    /// player, on its wheels.
+ /// palmline's bring-nearest: the closest vehicle moved to the
+ /// player, on its wheels.
     BringNearestVehicle,
-    /// palmline's get-in-last-spawn: the player put at the wheel of
-    /// the newest spawned vehicle still around.
+ /// palmline's get-in-last-spawn: the player put at the wheel of
+ /// the newest spawned vehicle still around.
     EnterLastSpawn,
-    /// The player set at the map's active waypoint
-    /// (IS_WAYPOINT_ACTIVE, then GET_ACTIVE_WAYPOINT_COORDS, then
-    /// [`Request::Teleport`]).
+ /// The player set at the map's active waypoint
+ /// (IS_WAYPOINT_ACTIVE, then GET_ACTIVE_WAYPOINT_COORDS, then
+ /// [`Request::Teleport`]).
     Waypoint,
-    /// palmline's unit controls: the engine flipped, the doors all
-    /// opened or shut, the lights cycled, the hazard lights set.
+ /// palmline's unit controls: the engine flipped, the doors all
+ /// opened or shut, the lights cycled, the hazard lights set.
     VehicleEngine,
     VehicleDoors,
     VehicleLights,
     VehicleHazards(bool),
-    /// palmline's autopilot: the car driven to the map's waypoint
-    /// (true), the driving task cleared (false).
+ /// palmline's autopilot: the car driven to the map's waypoint
+ /// (true), the driving task cleared (false).
     Autopilot(bool),
-    /// palmline's body-switching: become the nearest person within
-    /// 10 m, or back to the player's own ped.
+ /// palmline's body-switching: become the nearest person within
+ /// 10 m, or back to the player's own ped.
     PlayNearest,
     BackToMe,
-    /// palmline's teleport to the mission objective: the mission GPS
-    /// route's end; nuke: nine explosions at the waypoint.
+ /// palmline's teleport to the mission objective: the mission GPS
+ /// route's end; nuke: nine explosions at the waypoint.
     TeleportObjective,
     NukeWaypoint,
-    /// palmline's bodyguards: the ped creation submitted to the
-    /// script tasks; the poll finishes it. The usize is the count.
+ /// palmline's bodyguards: the ped creation submitted to the
+ /// script tasks; the poll finishes it. The usize is the count.
     SpawnGuards(usize),
     DismissGuards,
-    /// palmline's ped spawner: the model, the count, what the ped
-    /// becomes (2 plain, 3 enemy).
+ /// palmline's ped spawner: the model, the count, what the ped
+ /// becomes (2 plain, 3 enemy).
     SpawnPeds {
         model: u64,
         count: usize,
         kind: u8,
     },
     SpawnCopyNearest,
-    /// palmline's skip checkpoint: the mission's own skip-stage event.
+ /// palmline's skip checkpoint: the mission's own skip-stage event.
     SkipCheckpoint,
-    /// palmline's personal vehicle: claim the current car, bring it
-    /// to the player, drop the claim.
+ /// palmline's personal vehicle: claim the current car, bring it
+ /// to the player, drop the claim.
     MakeMine,
     BringMine,
     ForgetMine,
-    /// palmline's tracker removal: the installed anti-theft mod stripped
-    /// from the closest vehicle's component list.
+ /// palmline's tracker removal: the installed anti-theft mod stripped
+ /// from the closest vehicle's component list.
     RemoveTracker,
-    /// The player's ped set so many metres above (or below) its place in
-    /// the world (GET_ENTITY_COORDS, then [`Request::Teleport`]).
+ /// The player's ped set so many metres above (or below) its place in
+ /// the world (GET_ENTITY_COORDS, then [`Request::Teleport`]).
     Lift(f32),
-    /// 10 000 added to the wallet's cash (`bank` picks the bank
-    /// balance): the HUD provider's plain-memory write.
-    /// The stats attempt on every candidate money stat (`bank` picks
-    /// the bank-flavoured names): IS_VALID, then increment/set; each
-    /// answer is in the log.
-    /// The decorator attempt on the player's ped for every candidate
-    /// property name (`bank` picks the bank-flavoured names): exist,
-    /// read, set, read again; each answer is in the log.
-    /// The live vehicle's locks and wanted state cleared, with its map blip
-    /// removed. This does not edit the anti-theft tracker in a garage record.
+ /// 10 000 added to the wallet's cash (`bank` picks the bank
+ /// balance): the HUD provider's plain-memory write.
+ /// The stats attempt on every candidate money stat (`bank` picks
+ /// the bank-flavoured names): IS_VALID, then increment/set; each
+ /// answer is in the log.
+ /// The decorator attempt on the player's ped for every candidate
+ /// property name (`bank` picks the bank-flavoured names): exist,
+ /// read, set, read again; each answer is in the log.
+ /// The live vehicle's locks and wanted state cleared, with its map blip
+ /// removed. This does not edit the anti-theft tracker in a garage record.
     VehicleClean,
-    /// A native by its hash with these argument slots, its first four result
-    /// slots into the log (for tests: the arguments are the caller's to get
-    /// right).
+ /// A native by its hash with these argument slots, its first four result
+ /// slots into the log (for tests: the arguments are the caller's to get
+ /// right).
     Native {
         hash: u64,
         args: Vec<u64>,
     },
-    /// A native of the menu's flags ([`FLAGS`]) on the ped, the player's
-    /// index, the player's vehicle or nothing, `args` after the target's
-    /// own slots.
+ /// A native of the menu's flags ([`FLAGS`]) on the ped, the player's
+ /// index, the player's vehicle or nothing, `args` after the target's
+ /// own slots.
     Flag {
         id: &'static str,
     },
-    /// A native by its hash on the ped, the player's index, the player's
-    /// vehicle or nothing, `args` after the target's own slots (the menu's
-    /// one-shot actions: repair, clean…).
+ /// A native by its hash on the ped, the player's index, the player's
+ /// vehicle or nothing, `args` after the target's own slots (the menu's
+ /// one-shot actions: repair, clean…).
     NativeOn {
         target: NativeTarget,
         hash: u64,
         args: Vec<u64>,
     },
-    /// The animpostfx stacks' strengths zeroed once (the "no vignette"
-    /// experiment); `work` repeats it while the toggle is on.
+ /// The animpostfx stacks' strengths zeroed once (the "no vignette"
+ /// experiment); `work` repeats it while the toggle is on.
     Vignette,
-    /// The map's fog of war revealed on a grid around the player.
+ /// The map's fog of war revealed on a grid around the player.
     RevealMap,
-    /// Cash granted through the title's inventory reward path, in
-    /// batches until the balance catches up (the CptnTrainer approach).
+ /// Cash granted through the title's inventory reward path, in
+ /// batches until the balance catches up (the CptnTrainer approach).
     AddCash(i64),
-    /// The wallet's cash synced to this total: the grant is the
-    /// difference against the balance the title reports, so spending
-    /// and asking again only tops up what is missing.
+ /// The wallet's cash synced to this total: the grant is the
+ /// difference against the balance the title reports, so spending
+ /// and asking again only tops up what is missing.
     AddCashTo(i64),
-    /// Noclip on or off: the ped (or its vehicle) frozen, collision off,
-    /// moved by the camera each update (the CptnTrainer approach).
+ /// Noclip on or off: the ped (or its vehicle) frozen, collision off,
+ /// moved by the camera each update (the CptnTrainer approach).
     Noclip(bool),
-    /// Four attribute ranks (0-100) for one character (CptnTrainer).
+ /// Four attribute ranks (0-100) for one character (CptnTrainer).
     Attributes {
         character: usize,
         ranks: [i32; 4],
     },
-    /// One attribute rank (0-100) for one character (CptnTrainer; the
-    /// menu's per-attribute numbers).
+ /// One attribute rank (0-100) for one character (CptnTrainer; the
+ /// menu's per-attribute numbers).
     Attribute {
         character: usize,
         attribute: usize,
         rank: i32,
     },
-    /// Relationship points (0-100) (CptnTrainer).
+ /// Relationship points (0-100) (CptnTrainer).
     Relationship(i32),
-    /// A criminal record level (0-3) for one character (CptnTrainer).
+ /// A criminal record level (0-3) for one character (CptnTrainer).
     Criminal {
         character: usize,
         level: i32,
     },
-    /// The CE table's criminal status: mode 0 natural, 1-4 the records
-    /// Psycho, Violent, Hardened, Professional — written on every
-    /// protagonist hash through the temperament score.
+ /// The CE table's criminal status: mode 0 natural, 1-4 the records
+ /// Psycho, Violent, Hardened, Professional — written on every
+ /// protagonist hash through the temperament score.
     CriminalStatus(usize),
-    /// MISC::CLEAR_AREA around the player at [`CLEAR_RADIUS`].
+ /// MISC::CLEAR_AREA around the player at [`CLEAR_RADIUS`].
     ClearArea,
-    /// MISC::SET_TIME_SCALE with this rate (1.0 restores).
+ /// MISC::SET_TIME_SCALE with this rate (1.0 restores).
     TimeScale(f32),
-    /// A weapon's 32-bit hash granted through the title's inventory
-    /// request path (CptnTrainer's `acquire_weapon`).
+ /// A weapon's 32-bit hash granted through the title's inventory
+ /// request path (CptnTrainer's `acquire_weapon`).
     AcquireWeapon(u32),
-    /// What the runtime sees of the title, into the log.
+ /// What the runtime sees of the title, into the log.
     Info,
 }
 
 /// What a [`Request::NativeOn`] or a flag's call is made on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum NativeTarget {
-    /// PLAYER_PED_ID's reference (two slots).
+ /// PLAYER_PED_ID's reference (two slots).
     Ped,
-    /// PLAYER_ID's index (one slot).
+ /// PLAYER_ID's index (one slot).
     #[allow(dead_code)]
     Player,
-    /// GET_PLAYERS_LAST_VEHICLE's reference (two slots).
+ /// GET_PLAYERS_LAST_VEHICLE's reference (two slots).
     Vehicle,
-    /// No target: the native takes only `args`.
+ /// No target: the native takes only `args`.
     Global,
 }
 
@@ -347,7 +347,7 @@ struct Game {
     sites: Sites,
     cheats_update: unsafe extern "win64" fn(),
     defer: unsafe extern "win64" fn(u32, *const Closure),
-    /// The title's natives by hash ([`natives::scan`]).
+ /// The title's natives by hash ([`natives::scan`]).
     natives: Natives,
 }
 
@@ -490,45 +490,45 @@ static RIOTERS: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
 /// blocking the title's thread would stall the very scheduler that
 /// completes it, so the machine sleeps between frames, not within.
 struct PedSpawnJob {
-    /// Where the spawn is: the submit or the polls, both run inside
-    /// the title's script threads — the creation natives find their
-    /// caller's script through the thread's TLS, they answer nothing
-    /// on the main thread. The answers come back on channels.
+ /// Where the spawn is: the submit or the polls, both run inside
+ /// the title's script threads — the creation natives find their
+ /// caller's script through the thread's TLS, they answer nothing
+ /// on the main thread. The answers come back on channels.
     state: SpawnState,
-    /// What the ped becomes when it lands: 1 bodyguard, 2 plain person
-    /// (palmline's spawn — stands still, armed when a cop), 3 enemy.
+ /// What the ped becomes when it lands: 1 bodyguard, 2 plain person
+ /// (palmline's spawn — stands still, armed when a cop), 3 enemy.
     kind: u8,
-    /// Kept so a successful body switch can persist the exact model.
+ /// Kept so a successful body switch can persist the exact model.
     model: u64,
-    /// True only for the one startup restore; failed attempts may retry.
+ /// True only for the one startup restore; failed attempts may retry.
     restore: bool,
-    /// The frame the request was made on; 300 frames is the give-up.
+ /// The frame the request was made on; 300 frames is the give-up.
     frame0: u64,
 }
 
 /// palmline's scriptspawn machine, spread across the script threads:
 enum SpawnState {
-    /// The creation was posted, the pin's holder and the owning
-    /// thread's id come back on the channel.
+ /// The creation was posted, the pin's holder and the owning
+ /// thread's id come back on the channel.
     Submitting(std::sync::mpsc::Receiver<Result<([u64; 4], u32), String>>),
-    /// The task is pinned; a poll at a time is in flight on the
-    /// thread that owns it.
+ /// The task is pinned; a poll at a time is in flight on the
+ /// thread that owns it.
     Polling {
-        /// The pin's hold on the task: the handle is the first slot.
+ /// The pin's hold on the task: the handle is the first slot.
         holder: [u64; 4],
-        /// The script thread the task belongs to.
+ /// The script thread the task belongs to.
         thread: u32,
-        /// The poll in flight, when one is.
+ /// The poll in flight, when one is.
         waiting: Option<std::sync::mpsc::Receiver<PollAnswer>>,
     },
 }
 
 /// What a poll of the task answers inside the script thread.
 enum PollAnswer {
-    /// Status 5: the pin is already released, the error slot and the
-    /// entity's two slots are in.
+ /// Status 5: the pin is already released, the error slot and the
+ /// entity's two slots are in.
     Done(u64, [u64; 2]),
-    /// Not yet, or the task would not read.
+ /// Not yet, or the task would not read.
     NotYet,
 }
 
@@ -697,8 +697,8 @@ pub(crate) fn rename_slot(id: &str, name: &str) -> Result<Option<String>, String
 /// What a row shows after its label: a position slot's name, saved or
 /// empty; Back to yourself, the body you are kept in across restarts.
 pub(crate) fn slot_suffix(id: &str) -> Option<String> {
-    // The save/rename rows carry the last-touched index for the entry
-    // machinery, but they are not slots themselves — no suffix on them.
+ // The save/rename rows carry the last-touched index for the entry
+ // machinery, but they are not slots themselves — no suffix on them.
     if matches!(
         id,
         "teleport.slot_rename" | "teleport.slot_save" | "people.slot_rename" | "people.slot_save"
@@ -706,8 +706,8 @@ pub(crate) fn slot_suffix(id: &str) -> Option<String> {
         return None;
     }
     if id == "people.back_to_me" {
-        // The saved body's key is the title's business, not the user's —
-        // no hex on the row.
+ // The saved body's key is the title's business, not the user's —
+ // no hex on the row.
         return BODY_SAVED
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -747,9 +747,9 @@ pub(crate) fn extra_saves() -> Vec<(String, String)> {
     if let Some(k) = *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) {
         v.push(("player_body".to_owned(), format!("{k:x}")));
     }
-    // The flags the user keeps across sessions: weapons anywhere,
-    // infinite ammo, first person, no vignette — and the clock sync
-    // and clear-area radius below.
+ // The flags the user keeps across sessions: weapons anywhere,
+ // infinite ammo, first person, no vignette — and the clock sync
+ // and clear-area radius below.
     let flags = FLAGS_ON.lock().unwrap_or_else(|e| e.into_inner());
     for (key, id) in [
         ("weapons_anywhere", "weapons.anywhere"),
@@ -782,9 +782,9 @@ pub(crate) fn restore_extras(saved: &[(String, String)]) {
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.trim())
     };
-    // The car care, the fly speed and the guard count are session-only
-    // now: they are never read back. The switched body restores as it
-    // always did — a saved model comes back on its own.
+ // The car care, the fly speed and the guard count are session-only
+ // now: they are never read back. The switched body restores as it
+ // always did — a saved model comes back on its own.
     SAVE_BODY_SWAP.store(
         get("save_bodyswap").is_none_or(|v| matches!(v, "1" | "true" | "on")),
         Ordering::Relaxed,
@@ -835,11 +835,11 @@ pub(crate) fn restore_extras(saved: &[(String, String)]) {
 static CURRENT_BODY_KEY: Mutex<Option<u64>> = Mutex::new(None);
 
 fn save_body(model: Option<u64>) {
-    // The body actually worn, protagonists included: the swap needs it
-    // to know whether the body being left is a throwaway clone.
+ // The body actually worn, protagonists included: the swap needs it
+ // to know whether the body being left is a throwaway clone.
     *CURRENT_BODY_KEY.lock().unwrap_or_else(|e| e.into_inner()) = model;
-    // Jason and Lucia are the title's own leads: being them is not a
-    // swap, so nothing about it ever reaches the save.
+ // Jason and Lucia are the title's own leads: being them is not a
+ // swap, so nothing about it ever reaches the save.
     let model = model.filter(|&k| !is_protagonist_model(k));
     *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = model;
     RESTORE_AT.store(u64::MAX, Ordering::Relaxed);
@@ -988,10 +988,10 @@ fn script_program(block: usize) -> Option<usize> {
     let ctx = mem::read_u64(block + 0x1478).filter(|&c| c != 0)? as usize;
     let vt = mem::read_u64(ctx)? as usize;
     let f = mem::read_u64(vt + 0x20)? as usize;
-    // SAFETY: palmline's exact call — the title's own accessor, read
-    // from the context's vtable, called with the context.
+ // SAFETY: palmline's exact call — the title's own accessor, read
+ // from the context's vtable, called with the context.
     let func: unsafe extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(f) };
-    // SAFETY: as above.
+ // SAFETY: as above.
     let p = unsafe { func(ctx) };
     (p != 0).then_some(p)
 }
@@ -1138,7 +1138,7 @@ static WORLD: Mutex<Option<[f32; 3]>> = Mutex::new(None);
 static WORLD_AT: AtomicU64 = AtomicU64::new(0);
 const WORLD_EVERY: u64 = 15;
 static CLOCK_SYNC: AtomicBool = AtomicBool::new(false);
-/// The Save Body Swap toggle: off keeps the .txt free of any swapped
+/// The Save Body Swap toggle: off keeps the.txt free of any swapped
 /// body. The protagonists' keys — playing as Jason or Lucia is the
 /// title's own cast, a false swap that must never be saved or restored.
 static SAVE_BODY_SWAP: AtomicBool = AtomicBool::new(true);
@@ -1224,25 +1224,25 @@ const _: () = assert!(std::mem::offset_of!(SpawnRequest, extra_tuning) == 0xB8);
 
 /// A creation request's state between frames.
 struct SpawnJob {
-    /// The player's ped reference the request was made for.
+ /// The player's ped reference the request was made for.
     ped: [u64; 2],
-    /// The model's key.
+ /// The model's key.
     model: u64,
-    /// Where the vehicle is asked for (the spot `work` polls for it).
+ /// Where the vehicle is asked for (the spot `work` polls for it).
     target: [f32; 3],
-    /// The ped's heading at request time, for the request's orientation.
+ /// The ped's heading at request time, for the request's orientation.
     heading: f32,
-    /// The drop distance the spot was picked at (the request's
-    /// placement radius scales with it).
+ /// The drop distance the spot was picked at (the request's
+ /// placement radius scales with it).
     reach: f32,
-    /// The frame the request was started on (the timeout counts from it).
+ /// The frame the request was started on (the timeout counts from it).
     started: u64,
-    /// The frame the request was submitted on; 0 while the model loads.
+ /// The frame the request was submitted on; 0 while the model loads.
     submitted: u64,
-    /// The next frame the state machine polls on.
+ /// The next frame the state machine polls on.
     next_poll: u64,
-    /// The pool's identity at submit, and the slot values before it:
-    /// the diff finds the vehicle the request made.
+ /// The pool's identity at submit, and the slot values before it:
+ /// the diff finds the vehicle the request made.
     pool_storage: usize,
     pool_slots: usize,
     pool_capacity: u32,
@@ -1254,32 +1254,32 @@ struct SpawnJob {
 /// when the closest-vehicle search cannot — an identical model parked
 /// nearer, or a drop farther than the search's radius.
 struct SpawnSnap {
-    /// The pool's storage base and entry stride.
+ /// The pool's storage base and entry stride.
     storage: usize,
     stride: u32,
-    /// The slot array's address, its capacity and the values before.
+ /// The slot array's address, its capacity and the values before.
     slots_addr: usize,
     capacity: u32,
     before: Vec<u32>,
-    /// The frame the spawn was asked on: a pool-diff find this fresh
-    /// is an entity the title is still standing up.
+ /// The frame the spawn was asked on: a pool-diff find this fresh
+ /// is an entity the title is still standing up.
     born: u64,
 }
 
 /// What [`Game::vehicle_spawn_step`] answers for one frame.
 enum SpawnStep {
-    /// Still on its way, with its state as it now stands.
+ /// Still on its way, with its state as it now stands.
     Active(SpawnJob),
-    /// Finished — made, refused or timed out; logged already.
+ /// Finished — made, refused or timed out; logged already.
     Done,
 }
 
 /// One pass of the fog-of-war reveal: the whole grid dripped
 /// under one candidate FoW layer.
 struct RevealPass {
-    /// The layer hash this pass reveals under — the "hash" the scripts
-    /// pass is not documented for this build, so each plausible layer
-    /// gets its own pass: a wrong one reveals a layer nobody sees.
+ /// The layer hash this pass reveals under — the "hash" the scripts
+ /// pass is not documented for this build, so each plausible layer
+ /// gets its own pass: a wrong one reveals a layer nobody sees.
     layer: u64,
     label: &'static str,
     points: std::collections::VecDeque<(u64, u64)>,
@@ -1346,9 +1346,9 @@ pub(super) fn quit() {
         log("the kept-up cheats could not be turned off before the shutdown");
     }
     QUIT.store(true, Ordering::Relaxed);
-    // The detached money scan reads the title's memory in chunks: it
-    // answers the quit flag inside one read, but it must be GONE, not
-    // merely asked, before the module unmaps.
+ // The detached money scan reads the title's memory in chunks: it
+ // answers the quit flag inside one read, but it must be GONE, not
+ // merely asked, before the module unmaps.
     if let Some(thread) = SCRIPT_THREAD
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1838,7 +1838,7 @@ const ESP_HOSTILE: u8 = 2;
 const ESP_DEAD: u8 = 4;
 /// palmline's no black bars: the letterbox kill switch is a byte of the
 /// title's data, re-armed every frame. The RVAs are the larp build's —
-/// the code at LETTERBOX_OFF (`mov byte [rip+x], 1; ret` aiming at the
+/// the code at LETTERBOX_OFF (the instruction aiming at the
 /// switch) is verified before the first write; another build no-ops.
 const LETTERBOX_OFF: usize = 0;
 const LETTERBOX_KILL: usize = 0;
@@ -1851,7 +1851,7 @@ const PED_COMPONENT_51_CODE: [u8; 8] = [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00
 /// the vehicle component resolver, the mod-list removal and the look
 /// rebuild of the larp build, each verified by its first bytes — another
 /// build no-ops. The slot lookup palmline calls between them is a
-/// byte-verified identity on this build (`mov [rdx], ecx; ret`), so the
+/// byte-verified identity on this build (the instruction), so the
 /// def's own key is the removal slot. The tracker's slot and the advanced
 /// tracker's item hash are palmline's constants.
 const VEH_COMP_OF: usize = 0;
@@ -1904,17 +1904,17 @@ const VEH_NONRAND_OCC_RVA: usize = 0;
 /// float argument is the f32's bits in the slot's low half, as the title's
 /// handlers read their slots.
 struct Flag {
-    /// The menu item's id.
+ /// The menu item's id.
     id: &'static str,
-    /// What the calls are made on.
+ /// What the calls are made on.
     target: NativeTarget,
-    /// The native and its arguments (after the target's slots) while on.
+ /// The native and its arguments (after the target's slots) while on.
     on: (u64, &'static [u64]),
-    /// The same while off (another hash when the on-call has no inverse,
-    /// as the radio's).
+ /// The same while off (another hash when the on-call has no inverse,
+ /// as the radio's).
     off: (u64, &'static [u64]),
-    /// Whether `work` gives it to the title again while on: a ped or
-    /// vehicle made anew loses what was set on the old one.
+ /// Whether `work` gives it to the title again while on: a ped or
+ /// vehicle made anew loses what was set on the old one.
     keep: bool,
 }
 
@@ -1952,8 +1952,8 @@ static FLAGS: &[Flag] = &[
         off: (SET_EVERYONE_IGNORE_PLAYER, &[0]),
         keep: true,
     },
-    // palmline's six stars: the wanted ceiling itself, set once on
-    // toggle (the title keeps it), back to the title's five when off.
+ // palmline's six stars: the wanted ceiling itself, set once on
+ // toggle (the title keeps it), back to the title's five when off.
     Flag {
         id: "player.stamina",
         target: NativeTarget::Ped,
@@ -1968,9 +1968,9 @@ static FLAGS: &[Flag] = &[
         off: (SET_PED_UNDERWATER_TIME_MULTIPLIER, &[F1]),
         keep: true,
     },
-    // Fast run and fast swim: the move blend ratio native blocked the
-    // player's run and did not speed the swim up — greyed as WIP, not run.
-    // Flag { id: "player.fast_run" / "player.fast_swim", ... } — disabled.
+ // Fast run and fast swim: the move blend ratio native blocked the
+ // player's run and did not speed the swim up — greyed as WIP, not run.
+ // Flag { id: "player.fast_run" / "player.fast_swim",... } — disabled.
     Flag {
         id: "weapons.infinite_ammo",
         target: NativeTarget::Ped,
@@ -1985,8 +1985,8 @@ static FLAGS: &[Flag] = &[
         off: (SET_PED_INFINITE_AMMO_CLIP, &[0]),
         keep: true,
     },
-    // The damage modifier native, not incendiary ammo: the menu's "fire"
-    // hits harder while it is on.
+ // The damage modifier native, not incendiary ammo: the menu's "fire"
+ // hits harder while it is on.
     Flag {
         id: "weapons.fire",
         target: NativeTarget::Ped,
@@ -1994,8 +1994,8 @@ static FLAGS: &[Flag] = &[
         off: (SET_PED_TO_PLAYER_WEAPON_DAMAGE_MODIFIER, &[F1]),
         keep: true,
     },
-    // The CE table's first-person camera: a one-shot BOOL setter, not
-    // kept up (the title manages the camera itself).
+ // The CE table's first-person camera: a one-shot BOOL setter, not
+ // kept up (the title manages the camera itself).
     Flag {
         id: "player.first_person",
         target: NativeTarget::Global,
@@ -2003,11 +2003,11 @@ static FLAGS: &[Flag] = &[
         off: (SET_FIRST_PERSON, &[0]),
         keep: false,
     },
-    // The title's own explosive-ammo cheat crashes on this build: greyed
-    // as WIP (see CRASHED), not run.
-    // Flag { id: "weapons.explosive", ... } — disabled.
-    // The focus meter is topped up on every keep-up: the concentration
-    // never empties.
+ // The title's own explosive-ammo cheat crashes on this build: greyed
+ // as WIP (see CRASHED), not run.
+ // Flag { id: "weapons.explosive",... } — disabled.
+ // The focus meter is topped up on every keep-up: the concentration
+ // never empties.
     Flag {
         id: "player.focus",
         target: NativeTarget::Ped,
@@ -2029,9 +2029,9 @@ static FLAGS: &[Flag] = &[
         off: (SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS, &[F1, F1, F1]),
         keep: true,
     },
-    // Fuel and nitro never burn: FUEL_KEEP tops the tank and the nitro up
-    // on the title's thread (see `work`); the consumption scale alone did
-    // not hold.
+ // Fuel and nitro never burn: FUEL_KEEP tops the tank and the nitro up
+ // on the title's thread (see `work`); the consumption scale alone did
+ // not hold.
     Flag {
         id: "vehicle.seatbelt",
         target: NativeTarget::Ped,
@@ -2046,9 +2046,9 @@ static FLAGS: &[Flag] = &[
         off: (SET_PED_GRAVITY, &[1]),
         keep: true,
     },
-    // SUPPRESS_CRIME_THIS_FRAME's crime type: -1 asks the law to swallow
-    // every report, so nothing ever dispatches. -2 matches nothing and
-    // is the off call (suppression itself stops when the keep ends).
+ // SUPPRESS_CRIME_THIS_FRAME's crime type: -1 asks the law to swallow
+ // every report, so nothing ever dispatches. -2 matches nothing and
+ // is the off call (suppression itself stops when the keep ends).
     Flag {
         id: "world.no_police",
         target: NativeTarget::Ped,
@@ -2063,8 +2063,8 @@ static FLAGS: &[Flag] = &[
         off: (SET_AMBIENT_PED_DENSITY_MULTIPLIER, &[F1]),
         keep: true,
     },
-    // palmline's bullet mods (worldsmith by worldsmithh, GPL-3.0-or-later):
-    // the player-index setters the title's own crashing cheat never reaches.
+ // palmline's bullet mods (worldsmith by worldsmithh, GPL-3.0-or-later):
+ // the player-index setters the title's own crashing cheat never reaches.
     Flag {
         id: "weapons.explosive_ammo",
         target: NativeTarget::Player,
@@ -2079,7 +2079,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_FIRE_AMMO, &[0]),
         keep: true,
     },
-    // palmline's see-through me: the ped half transparent; 255 is opaque again.
+ // palmline's see-through me: the ped half transparent; 255 is opaque again.
     Flag {
         id: "player.see_through",
         target: NativeTarget::Ped,
@@ -2087,7 +2087,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_ENTITY_ALPHA, &[255, 0]),
         keep: true,
     },
-    // palmline's unflinching: hits, bumps and blasts do not stagger the ped.
+ // palmline's unflinching: hits, bumps and blasts do not stagger the ped.
     Flag {
         id: "player.unflinching",
         target: NativeTarget::Ped,
@@ -2095,9 +2095,9 @@ static FLAGS: &[Flag] = &[
         off: (CLEAR_RAGDOLL_BLOCKING_FLAGS, &[ALL_RAGDOLL_BLOCKS]),
         keep: true,
     },
-    // palmline's no fall damage: the scale alone, as their FALL toggle's
-    // ped half (the defense-type modifier is the player half — one native
-    // covers what playing meets).
+ // palmline's no fall damage: the scale alone, as their FALL toggle's
+ // ped half (the defense-type modifier is the player half — one native
+ // covers what playing meets).
     Flag {
         id: "player.no_fall_damage",
         target: NativeTarget::Ped,
@@ -2105,9 +2105,9 @@ static FLAGS: &[Flag] = &[
         off: (SET_PED_FALL_DAMAGE_SCALE, &[FALL_SCALE_DEFAULT]),
         keep: true,
     },
-    // palmline's damage proofs in one switch: bullets, fire and blasts
-    // do not hurt. The granular per-type switches come with the
-    // composed-mask work (see FEATURE-PORT.md).
+ // palmline's damage proofs in one switch: bullets, fire and blasts
+ // do not hurt. The granular per-type switches come with the
+ // composed-mask work (see FEATURE-PORT.md).
     Flag {
         id: "player.damage_proofs",
         target: NativeTarget::Ped,
@@ -2115,10 +2115,10 @@ static FLAGS: &[Flag] = &[
         off: (SET_ENTITY_PROOFS, &[0, 0]),
         keep: true,
     },
-    // palmline's continuous vehicle care: the kept-up calls re-run every
-    // minute of frames while on — the car you drive repairs itself and
-    // stays spotless. Their off calls have no inverse (a repair is a
-    // repair); switching off only stops the re-running.
+ // palmline's continuous vehicle care: the kept-up calls re-run every
+ // minute of frames while on — the car you drive repairs itself and
+ // stays spotless. Their off calls have no inverse (a repair is a
+ // repair); switching off only stops the re-running.
     Flag {
         id: "vehicle.auto_repair",
         target: NativeTarget::Vehicle,
@@ -2133,8 +2133,8 @@ static FLAGS: &[Flag] = &[
         off: (RESET_ALL_VEHICLE_DIRT, &[]),
         keep: true,
     },
-    // palmline's weapons anywhere, the selection half: weapons stay out
-    // where the title would holster them.
+ // palmline's weapons anywhere, the selection half: weapons stay out
+ // where the title would holster them.
     Flag {
         id: "weapons.anywhere",
         target: NativeTarget::Ped,
@@ -2149,9 +2149,9 @@ static FLAGS: &[Flag] = &[
         off: (TURN_PLAYER_RADIO_ON, &[]),
         keep: false,
     },
-    // The [WIP] toggles: natives verified on CptnTrainer, kept up while on.
-    // SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME takes no arguments — each call
-    // scatters the crowd once, so the keep makes it a panic switch.
+ // The [WIP] toggles: natives verified on CptnTrainer, kept up while on.
+ // SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME takes no arguments — each call
+ // scatters the crowd once, so the keep makes it a panic switch.
     Flag {
         id: "player.wip_panic",
         target: NativeTarget::Ped,
@@ -2173,8 +2173,8 @@ static FLAGS: &[Flag] = &[
         off: (SET_VEHICLE_TYRES_CAN_BURST, &[1]),
         keep: true,
     },
-    // Top speed x1.5 while on, back to x1.0 off: the modifier native as a
-    // kept flag so the toggle holds it (kept up like the others).
+ // Top speed x1.5 while on, back to x1.0 off: the modifier native as a
+ // kept flag so the toggle holds it (kept up like the others).
     Flag {
         id: "vehicle.top_speed",
         target: NativeTarget::Vehicle,
@@ -2415,9 +2415,9 @@ pub(super) unsafe fn call_native(entry: usize, args: &[u64]) -> [u64; 4] {
         count: n as i32,
         rest: [0; 23],
     };
-    // SAFETY: the caller's contract: a handler, which takes one call context.
+ // SAFETY: the caller's contract: a handler, which takes one call context.
     let handler: unsafe extern "win64" fn(*mut CallContext) = unsafe { std::mem::transmute(entry) };
-    // SAFETY: as above; the context and its slots live through the call.
+ // SAFETY: as above; the context and its slots live through the call.
     unsafe { handler(&mut context) };
     [ret.0[0], ret.0[1], ret.0[2], ret.0[3]]
 }
@@ -2494,16 +2494,16 @@ struct WeaponAcq {
     ped: [u64; 2],
     weapon: u32,
     deadline: u64,
-    /// First frame the request may be submitted.
+ /// First frame the request may be submitted.
     submit_at: u64,
-    /// Frame of the last submit (retry spacing for a swallowed
-    /// request), 0 = none yet.
+ /// Frame of the last submit (retry spacing for a swallowed
+ /// request), 0 = none yet.
     last_try: u64,
-    /// The inventory request was accepted; now waiting for the ped to
-    /// own the weapon.
+ /// The inventory request was accepted; now waiting for the ped to
+ /// own the weapon.
     submitted: bool,
-    /// The weapon a superseded grant asked for: its title-side request
-    /// may still land — removed if it does while this grant runs.
+ /// The weapon a superseded grant asked for: its title-side request
+ /// may still land — removed if it does while this grant runs.
     stale: Option<u32>,
 }
 
@@ -2531,7 +2531,7 @@ struct CriminalRecord {
 static CRIMINAL_RECORDS: Mutex<[Option<CriminalRecord>; 2]> = Mutex::new([None, None]);
 
 /// Where a vehicle cheat's handler at `at` calls, if it is one: `sub rsp,
-/// 28h; mov rcx, imm64` (the model's key), then `call rel32` (`code` from
+/// 28h; the read, imm64` (the model's key), then `call rel32` (`code` from
 /// `at` on, 19 bytes or more).
 fn spawn_call_target(code: &[u8], at: usize) -> Option<usize> {
     let code = code.get(..19)?;
@@ -2606,7 +2606,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
     };
     Ok(Command::Do(match name {
         "info" => Request::Info,
-        // "moneydump" => Request::MoneyDump,
+ // "moneydump" => Request::MoneyDump,
         "cheat" => Request::Cheat(u32::try_from(int(0)?).map_err(|_| "cheat: a number from 0 on")?),
         "wanted" => Request::Wanted(int(0)?),
         "time" => Request::Time {
@@ -2813,7 +2813,7 @@ fn thread_id() -> u64 {
     unsafe extern "system" {
         fn GetCurrentThreadId() -> u32;
     }
-    // SAFETY: a call without arguments or conditions.
+ // SAFETY: a call without arguments or conditions.
     u64::from(unsafe { GetCurrentThreadId() })
 }
 
@@ -2823,7 +2823,7 @@ fn local_time() -> (i32, i32, i32) {
         fn GetLocalTime(time: *mut [u16; 8]);
     }
     let mut time = [0u16; 8];
-    // SAFETY: fills the eight words of a SYSTEMTIME.
+ // SAFETY: fills the eight words of a SYSTEMTIME.
     unsafe { GetLocalTime(&mut time) };
     (i32::from(time[4]), i32::from(time[5]), i32::from(time[6]))
 }
@@ -2869,12 +2869,12 @@ const WEATHER_SITES: &[Site] = &[
 ];
 
 impl Game {
-    /// The site's address in this run.
+ /// The site's address in this run.
     fn at(&self, site: Site) -> Option<usize> {
         self.sites.get(site).map(|rva| self.base + rva)
     }
 
-    /// The player's ped, when there is one.
+ /// The player's ped, when there is one.
     fn ped(&self) -> Option<usize> {
         let ped = mem::read_u64(self.at(Site::PlayerPed)?)? as usize;
         (ped > 0x10000).then_some(ped)
@@ -2888,7 +2888,7 @@ impl Game {
         read_vector(self.ped()? + places::ENTITY_FORWARD_AT)
     }
 
-    /// Hour, minute, second.
+ /// Hour, minute, second.
     fn clock(&self) -> Option<(i32, i32, i32)> {
         let b = mem::read_vec(self.at(Site::ClockTime)?, 12)?;
         let n = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
@@ -2898,7 +2898,7 @@ impl Game {
     fn weather(&self) -> Option<Weather> {
         let count = read_u32(self.at(Site::Weather)?)? as usize;
         let types = mem::read_u64(self.at(Site::WeatherTypes)?)? as usize;
-        // A table that is not loaded yet, or is not one.
+ // A table that is not loaded yet, or is not one.
         if count == 0 || count > 256 || types < 0x10000 {
             return None;
         }
@@ -2913,7 +2913,7 @@ impl Game {
         })
     }
 
-    /// Whether what `sites` name was found and the title's update runs.
+ /// Whether what `sites` name was found and the title's update runs.
     fn ready(&self, sites: &[Site], needs_player: bool) -> Result<(), String> {
         if BROKEN.load(Ordering::Relaxed) {
             return Err(
@@ -2935,16 +2935,16 @@ impl Game {
         Ok(())
     }
 
-    /// The wanted level of the ped at `ped`.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// The wanted level of the ped at `ped`.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn wanted_level(&self, ped: usize) -> Option<i32> {
         let get: unsafe extern "win64" fn(u32) -> usize =
-            // SAFETY: the address of the title's function, found by its pattern.
+ // SAFETY: the address of the title's function, found by its pattern.
             unsafe { std::mem::transmute(self.at(Site::WantedGet)?) };
         let id = read_u32(ped + places::ENTITY_ID_AT)?;
-        // SAFETY: the title's own lookup, called as the title's wanted-level function calls it.
+ // SAFETY: the title's own lookup, called as the title's wanted-level function calls it.
         let state = unsafe { get(id) };
         if state < 0x10000 {
             return None;
@@ -2952,10 +2952,10 @@ impl Game {
         read_u32(state + self.sites.get(Site::WantedLevelAt)?).map(|level| level as i32)
     }
 
-    /// Does one request.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Does one request.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn perform(&self, request: &Request, frame: u64) -> Result<String, String> {
         let missing = "the title's code for it was not found";
         match *request {
@@ -2971,7 +2971,7 @@ impl Game {
                 else {
                     return Err(missing.into());
                 };
-                // The table's entry is a function of the title, or the table is not what it was taken for.
+ // The table's entry is a function of the title, or the table is not what it was taken for.
                 let handler = mem::read_u64(table + number as usize * 8).unwrap_or(0) as usize;
                 if !(self.base..self.base + self.size).contains(&handler) {
                     return Err(format!(
@@ -2979,12 +2979,12 @@ impl Game {
                     ));
                 }
                 let dispatch: unsafe extern "win64" fn(*const u32) =
-                    // SAFETY: the address of the title's dispatcher, found by its pattern.
+ // SAFETY: the address of the title's dispatcher, found by its pattern.
                     unsafe { std::mem::transmute(dispatch) };
-                // SAFETY: what the title does with a typed cheat: the dispatcher with the cheat's number.
+ // SAFETY: what the title does with a typed cheat: the dispatcher with the cheat's number.
                 unsafe { dispatch(&number) };
-                // The class cheats' drops get the roster spawn's live-state
-                // clean-up too: locks and wanted state are cleared.
+ // The class cheats' drops get the roster spawn's live-state
+ // clean-up too: locks and wanted state are cleared.
                 if (CHEAT_VEHICLES..CHEAT_VEHICLES + SPAWNS.len() as u32).contains(&number) {
                     SPAWN_CLEAN
                         .lock()
@@ -2999,31 +2999,31 @@ impl Game {
                 let Some(set) = self.at(Site::WantedSet) else {
                     return Err(missing.into());
                 };
-                // The ceiling follows the slider: six stars needs the
-                // cap raised first (palmline's SET_MAX_WANTED_LEVEL),
-                // anything lower puts the game's own five back. The cap's
-                // valid range is 0-6 — the old formula passed 10 for the
-                // sixth star, which the title rejected and the star never
-                // came up. The raise is then kept up in the work tick,
-                // because the title restores its own cap on wanted-state
-                // changes.
+ // The ceiling follows the slider: six stars needs the
+ // cap raised first (palmline's SET_MAX_WANTED_LEVEL),
+ // anything lower puts the game's own five back. The cap's
+ // valid range is 0-6 — the old formula passed 10 for the
+ // sixth star, which the title rejected and the star never
+ // came up. The raise is then kept up in the work tick,
+ // because the title restores its own cap on wanted-state
+ // changes.
                 let cap = if level >= 6 { 6 } else { 5 };
                 let native_here = self.natives.find(SET_MAX_WANTED_LEVEL).is_some();
                 if native_here {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[cap]) };
                 }
-                // The ceiling is also a plain global (palmline reads it
-                // there): written directly, because the native's write
-                // does not always land and the sixth star stayed locked.
+ // The ceiling is also a plain global (palmline reads it
+ // there): written directly, because the native's write
+ // does not always land and the sixth star stayed locked.
                 let _ = mem::write(
                     self.base + MAX_WANTED_GLOBAL_RVA,
                     &(cap as i32).to_le_bytes(),
                 );
-                // The readback decides where a missing sixth star lives:
-                // native missing or global not holding the write means
-                // the addresses are wrong for this build, a held cap with
-                // a falling level means the title itself clamps.
+ // The readback decides where a missing sixth star lives:
+ // native missing or global not holding the write means
+ // the addresses are wrong for this build, a held cap with
+ // a falling level means the title itself clamps.
                 if level >= 6 {
                     let back = mem::read_u32(self.base + MAX_WANTED_GLOBAL_RVA)
                         .map(|v| v as i32)
@@ -3033,37 +3033,37 @@ impl Game {
                     ));
                 }
                 WANTED_CAP.store(if level >= 6 { 6 } else { -1 }, Ordering::Relaxed);
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let now =
                     unsafe { self.wanted_level(ped) }.ok_or("the player has no wanted state")?;
                 if now == level {
                     return Ok(format!("wanted level already {level}"));
                 }
                 let set: unsafe extern "win64" fn(usize, i32, u32, u32, u32) =
-                    // SAFETY: the address of the title's function, found by its pattern.
+ // SAFETY: the address of the title's function, found by its pattern.
                     unsafe { std::mem::transmute(set) };
-                // The flags the title's own two cheats pass: (0, 1, 1) to raise, (1, 1, 1) to lower.
-                // SAFETY: the title's function with the player's ped, as its cheats call it.
+ // The flags the title's own two cheats pass: (0, 1, 1) to raise, (1, 1, 1) to lower.
+ // SAFETY: the title's function with the player's ped, as its cheats call it.
                 unsafe { set(ped, level, u32::from(level < now), 1, 1) };
-                // And the title's own native for it, which the wanted
-                // cheats of the earlier games call.
+ // And the title's own native for it, which the wanted
+ // cheats of the earlier games call.
                 if self.natives.find(SET_WANTED_LEVEL_FOR_PED).is_some() {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     let _ = unsafe {
                         self.native_on(NativeTarget::Ped, SET_WANTED_LEVEL_FOR_PED, &[level as u64])
                     };
                 }
-                // Cleared, the HUD kept its stars (run d179): the native that resets the ped's wanted state too.
+ // Cleared, the HUD kept its stars (run d179): the native that resets the ped's wanted state too.
                 if level == 0 && self.natives.find(CLEAR_PLAYER_WANTED_LEVEL).is_some() {
-                    // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments, and
-                    // CLEAR_PLAYER_WANTED_LEVEL the reference's two slots.
+ // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments, and
+ // CLEAR_PLAYER_WANTED_LEVEL the reference's two slots.
                     if let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) }
                         && me[0] != 0
                     {
                         let _ = unsafe { self.native(CLEAR_PLAYER_WANTED_LEVEL, &[me[0], me[1]]) };
                     }
                 }
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let after = unsafe { self.wanted_level(ped) }.unwrap_or(-1);
                 WANTED.store(after, Ordering::Relaxed);
                 Ok(format!("wanted level {now} -> {level} asked, now {after}"))
@@ -3081,15 +3081,15 @@ impl Game {
                 };
                 let before = self.clock();
                 let set: unsafe extern "win64" fn(i32, i32, i32) =
-                    // SAFETY: the address of the title's function, found by its pattern.
+ // SAFETY: the address of the title's function, found by its pattern.
                     unsafe { std::mem::transmute(set) };
-                // SAFETY: the title's own setter of the time of day, three numbers in range.
+ // SAFETY: the title's own setter of the time of day, three numbers in range.
                 unsafe { set(hour, minute, second) };
                 Ok(format!("time {before:?} -> {:?}", self.clock()))
             }
             Request::Hour(hour) => {
                 let (_, minute, _) = self.clock().ok_or("the clock does not read")?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe {
                     self.perform(
                         &Request::Time {
@@ -3104,7 +3104,7 @@ impl Game {
             Request::Hours(by) => {
                 let (hour, minute, second) = self.clock().ok_or("the clock does not read")?;
                 let hour = (hour + by).rem_euclid(24);
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe {
                     self.perform(
                         &Request::Time {
@@ -3119,9 +3119,9 @@ impl Game {
             Request::ClockPaused(paused) => {
                 let at = self.at(Site::ClockPaused).ok_or(missing)?;
                 let _ = at;
-                // The pause is the time written back on every work pass:
-                // the title's own clock setter holds it on the hour it
-                // was paused at.
+ // The pause is the time written back on every work pass:
+ // the title's own clock setter holds it on the hour it
+ // was paused at.
                 if paused {
                     let (hour, minute, second) = self.clock().ok_or("the clock does not read")?;
                     *CLOCK_FREEZE.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -3146,9 +3146,9 @@ impl Game {
                     return Err(missing.into());
                 };
                 let force: unsafe extern "win64" fn(u32, u32) =
-                    // SAFETY: the address of the title's function, found by its pattern.
+ // SAFETY: the address of the title's function, found by its pattern.
                     unsafe { std::mem::transmute(force) };
-                // SAFETY: the title's own function, with a type index below its count and no flag.
+ // SAFETY: the title's own function, with a type index below its count and no flag.
                 unsafe { force(index, 0) };
                 let after = self.weather().map(|w| (w.prev, w.next, w.forced as i32));
                 Ok(format!(
@@ -3158,7 +3158,7 @@ impl Game {
             }
             Request::WeatherFreeze => {
                 let weather = self.weather().ok_or("the weather table does not read")?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.perform(&Request::Weather(weather.next), frame) }
             }
             Request::WeatherFree => {
@@ -3166,9 +3166,9 @@ impl Game {
                     return Err(missing.into());
                 };
                 let clear: unsafe extern "win64" fn() =
-                    // SAFETY: the address of the title's function, found by its pattern.
+ // SAFETY: the address of the title's function, found by its pattern.
                     unsafe { std::mem::transmute(clear) };
-                // SAFETY: the title's own function, which takes nothing.
+ // SAFETY: the title's own function, which takes nothing.
                 unsafe { clear() };
                 Ok("weather runs again".into())
             }
@@ -3193,21 +3193,21 @@ impl Game {
             }
             Request::Spawn(key) => {
                 self.ped().ok_or("no player")?;
-                // The spawn call below runs synchronously on the
-                // title's own thread: asked too close together — the
-                // same model twice in a second, a spam of picks — the
-                // title's spawn function can block and freeze the
-                // whole game. One ask per ~45 frames (~2 s at 24 fps)
-                // keeps it a click, not a machine-gun.
+ // The spawn call below runs synchronously on the
+ // title's own thread: asked too close together — the
+ // same model twice in a second, a spam of picks — the
+ // title's spawn function can block and freeze the
+ // whole game. One ask per ~45 frames (~2 s at 24 fps)
+ // keeps it a click, not a machine-gun.
                 let last = LAST_SPAWN_CALL.swap(frame, Ordering::Relaxed);
                 if last != 0 && frame > last && frame - last < 45 {
                     return Err("a spawn was just asked — wait a moment".into());
                 }
-                // The title's own spawn call first — synchronous, the
-                // vehicle is made the same update and the settle below
-                // puts it on a free spot at the class's own reach.
-                // CptnTrainer's creation request stays the fallback for
-                // a build whose cheat table yields no spawn function.
+ // The title's own spawn call first — synchronous, the
+ // vehicle is made the same update and the settle below
+ // puts it on a free spot at the class's own reach.
+ // CptnTrainer's creation request stays the fallback for
+ // a build whose cheat table yields no spawn function.
                 let spawn = match self.spawn_function() {
                     Ok(spawn) => spawn,
                     Err(why) => {
@@ -3217,12 +3217,12 @@ impl Game {
                         return Err(why);
                     }
                 };
-                // The vehicle already closest of the spawned model is
-                // remembered first: the settle must never pick it (the
-                // player's own car, a parked one) instead of the fresh
-                // spawn.
-                // SAFETY: forwarded from this function's contract; the
-                // player's place, then the closest vehicle of the model.
+ // The vehicle already closest of the spawned model is
+ // remembered first: the settle must never pick it (the
+ // player's own car, a parked one) instead of the fresh
+ // spawn.
+ // SAFETY: forwarded from this function's contract; the
+ // player's place, then the closest vehicle of the model.
                 let ignore = (|| -> Option<u64> {
                     let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok()?;
                     if me[0] == 0 {
@@ -3248,12 +3248,12 @@ impl Game {
                     .filter(|&h| h != 0)
                 })();
                 let call: unsafe extern "win64" fn(u64) -> u64 =
-                    // SAFETY: the function the title's vehicle cheats call, taken from their code.
+ // SAFETY: the function the title's vehicle cheats call, taken from their code.
                     unsafe { std::mem::transmute(spawn) };
-                // The pool's slots as they stand before the call: the
-                // settle's diff names the vehicle the spawn made even
-                // when the closest search cannot (a same-model car
-                // nearer, or a drop past its radius).
+ // The pool's slots as they stand before the call: the
+ // settle's diff names the vehicle the spawn made even
+ // when the closest search cannot (a same-model car
+ // nearer, or a drop past its radius).
                 let snap =
                     self.vehicle_pool()
                         .and_then(|(storage, stride, slots_addr, capacity)| {
@@ -3267,27 +3267,27 @@ impl Game {
                                     born: frame,
                                 })
                         });
-                // SAFETY: what the title's vehicle cheats do on this thread: the spawn with a model's key.
+ // SAFETY: what the title's vehicle cheats do on this thread: the spawn with a model's key.
                 let answer = unsafe { call(key) };
-                // A few seconds on, the vehicle it made has its live locks
-                // and wanted state cleared (see `work`), then the settle
-                // finds it and puts it on a free spot at the class's
-                // reach — 4 m ahead for cars, motos and bikes, further
-                // for the bigger classes — retiring earlier spawns
-                // nearby and waking its physics. Like the settles,
-                // only the latest spawn keeps its clean-up: piled-up
-                // cleans would strip whatever vehicle is closest —
-                // the player's own car included.
+ // A few seconds on, the vehicle it made has its live locks
+ // and wanted state cleared (see `work`), then the settle
+ // finds it and puts it on a free spot at the class's
+ // reach — 4 m ahead for cars, motos and bikes, further
+ // for the bigger classes — retiring earlier spawns
+ // nearby and waking its physics. Like the settles,
+ // only the latest spawn keeps its clean-up: piled-up
+ // cleans would strip whatever vehicle is closest —
+ // the player's own car included.
                 {
                     let mut cleans = SPAWN_CLEAN.lock().unwrap_or_else(|e| e.into_inner());
                     cleans.clear();
                     cleans.push(frame + 90);
                 }
-                // A newer spawn supersedes the pending settles: only
-                // the latest pick is teleported in — stale settles
-                // would fight over the same closest vehicle, none
-                // would finish, and the pile-up is what crashes the
-                // game at the end.
+ // A newer spawn supersedes the pending settles: only
+ // the latest pick is teleported in — stale settles
+ // would fight over the same closest vehicle, none
+ // would finish, and the pile-up is what crashes the
+ // game at the end.
                 {
                     let mut pending = SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
                     pending.clear();
@@ -3301,12 +3301,12 @@ impl Game {
             Request::God(on) => {
                 GOD.store(on, Ordering::Relaxed);
                 GOD_AT.store(frame, Ordering::Relaxed);
-                // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
+ // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above; SET_ENTITY_INVINCIBLE with the reference's two slots and on or off.
+ // SAFETY: as above; SET_ENTITY_INVINCIBLE with the reference's two slots and on or off.
                 unsafe { self.native(SET_ENTITY_INVINCIBLE, &[me[0], me[1], u64::from(on)]) }?;
                 Ok(format!(
                     "god mode {} (the player's reference {:#x} {:#x})",
@@ -3316,31 +3316,31 @@ impl Game {
                 ))
             }
             Request::Teleport { to } => {
-                // The occupied vehicle when there is one, else the ped
-                // (CptnTrainer's teleport choice).
-                // SAFETY: forwarded from this function's contract.
+ // The occupied vehicle when there is one, else the ped
+ // (CptnTrainer's teleport choice).
+ // SAFETY: forwarded from this function's contract.
                 let target = unsafe { self.noclip_target() }.ok_or("no player reference")?;
                 let mut to = to;
-                // A spot file gives no height (z = 0): ask the title for
-                // the ground under the spot and stand on it; when the
-                // ground is not streamed yet the ped is put at least 20 m
-                // up (never underground) and the deferred ground snap,
-                // retried while the area loads, sets it down.
+ // A spot file gives no height (z = 0): ask the title for
+ // the ground under the spot and stand on it; when the
+ // ground is not streamed yet the ped is put at least 20 m
+ // up (never underground) and the deferred ground snap,
+ // retried while the area loads, sets it down.
                 let mut needs_snap = false;
                 if to[2].abs() < 0.5 {
                     needs_snap = true;
                     SNAP_LEFT.store(16, Ordering::Relaxed);
                     SNAP_AT.store(frame + 45, Ordering::Relaxed);
-                    // The spot's collision is asked for first: the
-                    // ground query below — and the snap's retries —
-                    // find the terrain only once it has streamed in,
-                    // not the void under the map.
+ // The spot's collision is asked for first: the
+ // ground query below — and the snap's retries —
+ // find the terrain only once it has streamed in,
+ // not the void under the map.
                     let [x0, y0, z0] = to.map(f32::to_bits);
                     let spot = [u64::from(x0) | u64::from(y0) << 32, u64::from(z0)];
-                    // SAFETY: as above; both take the place's two slots.
+ // SAFETY: as above; both take the place's two slots.
                     let _ = unsafe { self.native(REQUEST_COLLISION_AT_COORD, &spot) };
-                    // SAFETY: as above; the sphere's place, its radius
-                    // and the control flags.
+ // SAFETY: as above; the sphere's place, its radius
+ // and the control flags.
                     let _ = unsafe {
                         self.native(
                             LOAD_SCENE_START_SPHERE,
@@ -3351,53 +3351,53 @@ impl Game {
                     let [x, y, _] = to.map(f32::to_bits);
                     let mut ground = [0u64; 2];
                     let mut normal = [0u64; 2];
-                    // The spot's z is a placeholder (0): the ground is
-                    // asked for from high above, or the query looks under
-                    // the map and finds nothing.
+ // The spot's z is a placeholder (0): the ground is
+ // asked for from high above, or the query looks under
+ // the map and finds nothing.
                     let args = [
                         u64::from(x) | u64::from(y) << 32,
                         3000.0f32.to_bits() as u64,
                         std::ptr::from_mut(&mut ground).cast::<u8>() as usize as u64,
                         std::ptr::from_mut(&mut normal).cast::<u8>() as usize as u64,
                     ];
-                    // SAFETY: as above; the native writes two Vector3s
-                    // through the two pointers, each buffer 16 bytes.
+ // SAFETY: as above; the native writes two Vector3s
+ // through the two pointers, each buffer 16 bytes.
                     if let Ok(out) = unsafe { self.native(GET_GROUND_Z_AND_NORMAL, &args) }
                         && out[0] != 0
                     {
-                        // z is the third float: the low half of the
-                        // second slot, as the coords are packed. An
-                        // exact 0.0 is the failed query's leftover, not
-                        // a place — sea level is never exactly zero.
+ // z is the third float: the low half of the
+ // second slot, as the coords are packed. An
+ // exact 0.0 is the failed query's leftover, not
+ // a place — sea level is never exactly zero.
                         let gz = f32::from_bits(ground[1] as u32);
                         if gz.is_finite() && gz.abs() > 0.01 && gz.abs() < 1.0e5 {
                             to[2] = gz + 0.5;
                         }
                     }
                     if to[2].abs() < 0.5 {
-                        // No ground answered (the area is not streamed):
-                        // 20 m up, the snap retries set the ped down.
+ // No ground answered (the area is not streamed):
+ // 20 m up, the snap retries set the ped down.
                         to[2] = 20.0;
                     }
                 }
                 let [x, y, z] = to.map(f32::to_bits);
                 let place = [u64::from(x) | u64::from(y) << 32, u64::from(z)];
-                // The three axis flags off and the area cleared, as the studio's earlier games' trainers call it
-                // (what the flags do here is not checked); the last float 0.
-                // SAFETY: as above; SET_ENTITY_COORDS with its nine slots.
+ // The three axis flags off and the area cleared, as the studio's earlier games' trainers call it
+ // (what the flags do here is not checked); the last float 0.
+ // SAFETY: as above; SET_ENTITY_COORDS with its nine slots.
                 unsafe {
                     self.native(
                         SET_ENTITY_COORDS,
                         &[target[0], target[1], place[0], place[1], 0, 0, 0, 1, 0],
                     )
                 }?;
-                // A spot file gives no height (z = 0): once the ground has
-                // had time to stream in, set the ped back on it (retried).
+ // A spot file gives no height (z = 0): once the ground has
+ // had time to stream in, set the ped back on it (retried).
                 if needs_snap {
                     SNAP_LEFT.store(8, Ordering::Relaxed);
                     SNAP_AT.store(frame + 45, Ordering::Relaxed);
                 }
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let world = unsafe { self.world_position() };
                 Ok(format!(
                     "the player set at ({:.1}, {:.1}, {:.1}); now at {world:?} in the world ({:?} as the ped keeps it)",
@@ -3408,7 +3408,7 @@ impl Game {
                 ))
             }
             Request::Waypoint => {
-                // SAFETY: forwarded from this function's contract; both take no arguments.
+ // SAFETY: forwarded from this function's contract; both take no arguments.
                 let (active, coords) = unsafe {
                     (
                         self.native(IS_WAYPOINT_ACTIVE, &[]),
@@ -3424,22 +3424,22 @@ impl Game {
                 if !to.iter().all(|c| c.is_finite() && c.abs() < 1.0e6) {
                     return Err(format!("the waypoint's place does not read: {to:?}"));
                 }
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.perform(&Request::Teleport { to }, frame) }
             }
             Request::Lift(by) => {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let [x, y, z] = unsafe { self.world_position() }
                     .ok_or("the player's place in the world does not read")?;
-                // SAFETY: as above.
+ // SAFETY: as above.
                 unsafe { self.perform(&Request::Teleport { to: [x, y, z + by] }, frame) }
             }
             Request::PlayNearest => {
-                // palmline's play-as-nearest: the guards, the closest
-                // valid ped within 10 m, the switch.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's play-as-nearest: the guards, the closest
+ // valid ped within 10 m, the switch.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.swap_guard()? };
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
@@ -3476,11 +3476,11 @@ impl Game {
                 }
                 near.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let yes = |hash: u64, args: &[u64]| -> bool {
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
-                // palmline's filter: exists, alive, human, not a story
-                // character — nearest first.
+ // palmline's filter: exists, alive, human, not a story
+ // character — nearest first.
                 let mut picked = None;
                 for (_, entity) in near {
                     let p = unsafe { self.entity_guid(entity) };
@@ -3491,7 +3491,7 @@ impl Game {
                     {
                         continue;
                     }
-                    // SAFETY: as above; the persistent-character lookup.
+ // SAFETY: as above; the persistent-character lookup.
                     let story =
                         unsafe { self.native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &[p[0], p[1]]) }
                             .ok()
@@ -3508,13 +3508,13 @@ impl Game {
                 let Some((p, entity)) = picked else {
                     return Err("nobody within 10 m".into());
                 };
-                // Save only the model of the NPC being taken over. No
-                // nearby ped handles or other world entities are stored.
+ // Save only the model of the NPC being taken over. No
+ // nearby ped handles or other world entities are stored.
                 let model = ped_model_key(entity);
                 if let Some(why) = unsafe { self.swap_busy([me[0], me[1]]) } {
                     return Err(why.into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 if unsafe { self.become_ped([me[0], me[1]], p) } {
                     if let Some(model) = model {
                         save_body(Some(model));
@@ -3537,16 +3537,16 @@ impl Game {
                 let own = (*SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()))
                     .ok_or("you are yourself")?;
                 let yes = |hash: u64, args: &[u64]| -> bool {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
                 if !yes(DOES_ENTITY_EXIST, &own) {
                     *SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     return Err("your own ped is gone".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 unsafe { self.swap_guard()? };
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
@@ -3554,7 +3554,7 @@ impl Game {
                 if let Some(why) = unsafe { self.swap_busy([me[0], me[1]]) } {
                     return Err(why.into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 if unsafe { self.become_ped([me[0], me[1]], own) } {
                     *SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     save_body(None);
@@ -3564,10 +3564,10 @@ impl Game {
                 }
             }
             Request::TeleportObjective => {
-                // palmline's route end: the first mission GPS slot with
-                // a route, its end point — then the teleport's own way.
+ // palmline's route end: the first mission GPS slot with
+ // a route, its end point — then the teleport's own way.
                 let yes = |s: u64| {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     unsafe { self.native(HAS_ROUTE_IN_GPS_SLOT, &[s]) }
                         .is_ok_and(|r| r[0] & 0xff != 0)
                 };
@@ -3577,9 +3577,9 @@ impl Game {
                 let mut dist = u64::from((-0.001f32).to_bits());
                 let mut at = [0u64; 4];
                 let mut dir = [0u64; 4];
-                // SAFETY: as above; the native writes the distance, the
-                // end point and the direction through the three pointers,
-                // each buffer 16 bytes and more.
+ // SAFETY: as above; the native writes the distance, the
+ // end point and the direction through the three pointers,
+ // each buffer 16 bytes and more.
                 let out = unsafe {
                     self.native(
                         GET_ROUTE_END,
@@ -3593,8 +3593,8 @@ impl Game {
                     )
                 }?;
                 let _ = out;
-                // palmline's unpacking: x, y and z as the Vector3 slots
-                // hold them, low half first.
+ // palmline's unpacking: x, y and z as the Vector3 slots
+ // hold them, low half first.
                 let v = [
                     f32::from_bits(at[0] as u32),
                     f32::from_bits((at[0] >> 32) as u32),
@@ -3603,19 +3603,19 @@ impl Game {
                 if !v.iter().all(|c| c.is_finite()) || v == [0.0; 3] {
                     return Err("the mission route gave no end point".into());
                 }
-                // SAFETY: as above; the teleport's own handling from here.
+ // SAFETY: as above; the teleport's own handling from here.
                 unsafe { self.perform(&Request::Teleport { to: v }, frame) }
             }
             Request::NukeWaypoint => {
-                // palmline's nuke: never closer than 150 m, the centre
-                // and eight around at 15 m, type 55 at scale 10.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's nuke: never closer than 150 m, the centre
+ // and eight around at 15 m, type 55 at scale 10.
+ // SAFETY: forwarded from this function's contract.
                 let active =
                     unsafe { self.native(IS_WAYPOINT_ACTIVE, &[]) }.is_ok_and(|r| r[0] & 0xff != 0);
                 if !active {
                     return Err("no waypoint set on the map".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let wp = unsafe { self.native(GET_ACTIVE_WAYPOINT_COORDS, &[]) }?;
                 let (x, y) = (
                     f32::from_bits(wp[0] as u32),
@@ -3636,13 +3636,13 @@ impl Game {
                         "the waypoint is only {d:.0} m away (at least 150 m)"
                     ));
                 }
-                // The ground at the waypoint when it answers, else the
-                // player's own height: the explosions are forgiving.
+ // The ground at the waypoint when it answers, else the
+ // player's own height: the explosions are forgiving.
                 let mut ground = [0u64; 2];
                 let mut normal = [0u64; 2];
                 let xy = u64::from(x.to_bits()) | u64::from(y.to_bits()) << 32;
-                // SAFETY: as above; the query writes two Vector3s
-                // through the two pointers, each buffer 16 bytes.
+ // SAFETY: as above; the query writes two Vector3s
+ // through the two pointers, each buffer 16 bytes.
                 let hit = unsafe {
                     self.native(
                         GET_GROUND_Z_AND_NORMAL,
@@ -3669,7 +3669,7 @@ impl Game {
                         (x + 15.0 * c, y + 15.0 * s)
                     };
                     let at_xy = u64::from(sx.to_bits()) | u64::from(sy.to_bits()) << 32;
-                    // SAFETY: as above; palmline's exact slot list.
+ // SAFETY: as above; palmline's exact slot list.
                     if unsafe {
                         self.native(
                             ADD_EXPLOSION,
@@ -3694,9 +3694,9 @@ impl Game {
                 ))
             }
             Request::NudgeForward | Request::NudgeUp => {
-                // palmline's nudges: the camera's yaw for forward,
-                // straight up for the other — the teleport path takes
-                // the vehicle along.
+ // palmline's nudges: the camera's yaw for forward,
+ // straight up for the other — the teleport path takes
+ // the vehicle along.
                 let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
                     .filter(|&p| p > 0x10000)
                     .ok_or("no local ped pointer")? as usize;
@@ -3706,20 +3706,20 @@ impl Game {
                 let to = if matches!(*request, Request::NudgeUp) {
                     [p[0], p[1], p[2] + 20.0]
                 } else {
-                    // SAFETY: forwarded from this function's contract;
-                    // the camera rotation is a vector.
+ // SAFETY: forwarded from this function's contract;
+ // the camera rotation is a vector.
                     let yaw = unsafe { self.native(GET_GAMEPLAY_CAM_ROT, &[2]) }
                         .ok()
                         .map(|r| f32::from_bits(r[1] as u32).to_radians())
                         .unwrap_or(0.0);
                     [p[0] + 50.0 * yaw.sin(), p[1] + 50.0 * yaw.cos(), p[2]]
                 };
-                // SAFETY: as above; the teleport's own path.
+ // SAFETY: as above; the teleport's own path.
                 unsafe { self.perform(&Request::Teleport { to }, frame) }
             }
             Request::BringNearestVehicle => {
-                // palmline's bring-nearest: the closest vehicle within
-                // 60 m put 3 m ahead of the player, on its wheels.
+ // palmline's bring-nearest: the closest vehicle within
+ // 60 m put 3 m ahead of the player, on its wheels.
                 let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
                     .filter(|&p| p > 0x10000)
                     .ok_or("no local ped pointer")? as usize;
@@ -3746,18 +3746,18 @@ impl Game {
                     if d >= 60.0 || best.is_some_and(|(bd, _)| d >= bd) {
                         continue;
                     }
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     let h = unsafe { self.entity_guid(entity) };
                     if h[0] == 0 {
                         continue;
                     }
-                    // Not the one the player sits in.
-                    // SAFETY: as above.
+ // Not the one the player sits in.
+ // SAFETY: as above.
                     let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
                         .ok()
                         .filter(|r| r[0] != 0);
                     if let Some(me) = me {
-                        // SAFETY: as above.
+ // SAFETY: as above.
                         if let Ok(own) =
                             unsafe { self.native(GET_VEHICLE_PED_IS_IN, &[me[0], me[1], 0]) }
                         {
@@ -3771,8 +3771,8 @@ impl Game {
                 let Some((d, h)) = best else {
                     return Err("no vehicle within 60 m".into());
                 };
-                // 3 m ahead, the camera's yaw — palmline's drop.
-                // SAFETY: as above.
+ // 3 m ahead, the camera's yaw — palmline's drop.
+ // SAFETY: as above.
                 let yaw = unsafe { self.native(GET_GAMEPLAY_CAM_ROT, &[2]) }
                     .ok()
                     .map(|r| f32::from_bits(r[1] as u32).to_radians())
@@ -3783,14 +3783,14 @@ impl Game {
                     at[2] + 0.5,
                 ];
                 let xy = u64::from(to[0].to_bits()) | (u64::from(to[1].to_bits()) << 32);
-                // SAFETY: as above; SET_ENTITY_COORDS takes the packed place.
+ // SAFETY: as above; SET_ENTITY_COORDS takes the packed place.
                 let _ = unsafe {
                     self.native(
                         SET_ENTITY_COORDS,
                         &[h[0], h[1], xy, u64::from(to[2].to_bits()), 0, 0, 0, 1, 0],
                     )
                 };
-                // SAFETY: as above; palmline puts it on its wheels.
+ // SAFETY: as above; palmline puts it on its wheels.
                 let _ = unsafe { self.native(SET_ON_GROUND_PROPERLY, &[h[0], h[1]]) };
                 Ok(format!(
                     "The nearest vehicle ({d:.0} m away) is in front of you."
@@ -3805,19 +3805,19 @@ impl Game {
                 let Some(veh) = last else {
                     return Err("no spawned vehicle tracked".into());
                 };
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[veh[0], veh[1]]) }
                     .is_ok_and(|r| r[0] & 0xff != 0);
                 if !alive {
                     return Err("the last spawned vehicle is gone".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // palmline's escort call: the driver seat, warp flag.
-                // SAFETY: as above; TASK_ENTER_VEHICLE's palmline arguments.
+ // palmline's escort call: the driver seat, warp flag.
+ // SAFETY: as above; TASK_ENTER_VEHICLE's palmline arguments.
                 let _ = unsafe {
                     self.native(
                         TASK_ENTER_VEHICLE,
@@ -3841,7 +3841,7 @@ impl Game {
                 if !scriptthread::open() {
                     return Err("the title's script threads are not hooked: no spawning".into());
                 }
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
@@ -3873,7 +3873,7 @@ impl Game {
                 let model =
                     ped_model_key(ped).ok_or("could not read the current character model")?;
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
-                    // SAFETY: both title natives accept one model key.
+ // SAFETY: both title natives accept one model key.
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
                 if !valid {
@@ -3901,7 +3901,7 @@ impl Game {
                     return Err("the title's script threads are not hooked: no spawning".into());
                 }
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
-                    // SAFETY: both title natives accept one model key.
+ // SAFETY: both title natives accept one model key.
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
                 if !valid {
@@ -3925,7 +3925,7 @@ impl Game {
                     );
                 }
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
-                    // SAFETY: both title natives accept one full-width model key.
+ // SAFETY: both title natives accept one full-width model key.
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
                 if !valid {
@@ -3935,8 +3935,8 @@ impl Game {
                 let at = self
                     .entity_pos(ped)
                     .ok_or("the current character has no position")?;
-                // Kind 0 lands in the plain-NPC arm: no bodyguard setup,
-                // no switch — the spawn walks its own life.
+ // Kind 0 lands in the plain-NPC arm: no bodyguard setup,
+ // no switch — the spawn walks its own life.
                 Self::post_ped_spawn(model, 0, at, frame, 0, false);
                 Ok(format!("{} is spawning nearby.", entry.name))
             }
@@ -3948,7 +3948,7 @@ impl Game {
                     );
                 }
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
-                    // SAFETY: both title natives accept one full-width model key.
+ // SAFETY: both title natives accept one full-width model key.
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
                 if !valid {
@@ -3965,8 +3965,8 @@ impl Game {
                 ))
             }
             Request::RemoveLastSpawn => {
-                // palmline's remove-last: the newest spawn the tracker
-                // still holds, retired wherever it now is.
+ // palmline's remove-last: the newest spawn the tracker
+ // still holds, retired wherever it now is.
                 let last = SPAWNED
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -3975,7 +3975,7 @@ impl Game {
                 let Some((veh, _, _)) = last else {
                     return Err("no spawned vehicle tracked".into());
                 };
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let gone = unsafe { self.retire_spawn(veh) };
                 if gone {
                     SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -3996,7 +3996,7 @@ impl Game {
                 }
                 let mut gone = 0;
                 for veh in &all {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     if unsafe { self.retire_spawn(*veh) } {
                         gone += 1;
                     }
@@ -4009,8 +4009,8 @@ impl Game {
                 Ok(format!("{gone} spawned vehicle(s) removed."))
             }
             Request::SaveSlot(i) => {
-                // palmline's multi-slot save: the player's place and
-                // facing, written through to the settings file.
+ // palmline's multi-slot save: the player's place and
+ // facing, written through to the settings file.
                 let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
                     .filter(|&p| p > 0x10000)
                     .ok_or("no local ped pointer")? as usize;
@@ -4036,9 +4036,9 @@ impl Game {
                 let Some(at) = at else {
                     return Err(format!("slot {} is empty — save into it first", i + 1));
                 };
-                // The teleport's own path: the occupied vehicle comes
-                // along, the ground snap covers the landing.
-                // SAFETY: forwarded from this function's contract.
+ // The teleport's own path: the occupied vehicle comes
+ // along, the ground snap covers the landing.
+ // SAFETY: forwarded from this function's contract.
                 unsafe {
                     self.perform(
                         &Request::Teleport {
@@ -4049,10 +4049,10 @@ impl Game {
                 }
             }
             Request::SkipCheckpoint => {
-                // palmline's mission skip: the script event submitted
-                // inside a thread whose program owns the event type —
-                // the payload's first slot is the stage-skip code, the
-                // player bitmask its target.
+ // palmline's mission skip: the script event submitted
+ // inside a thread whose program owns the event type —
+ // the payload's first slot is the stage-skip code, the
+ // player bitmask its target.
                 if !scriptthread::open() {
                     return Err("the title's script threads are not hooked".into());
                 }
@@ -4087,13 +4087,13 @@ impl Game {
                 Ok("Asked the title to skip — the mission jumps when a script takes it.".into())
             }
             Request::SpawnGuards(count) => {
-                // The bodyguards are the nearest real people, converted:
-                // palmline spawns theirs through the script tasks, which
-                // only answer on the game's own script threads — the
-                // title's main thread, where the trainer's hook runs,
-                // never sees the tasks complete. Conversion needs no
-                // spawning at all: the crowd is already here.
-                // SAFETY: forwarded from this function's contract.
+ // The bodyguards are the nearest real people, converted:
+ // palmline spawns theirs through the script tasks, which
+ // only answer on the game's own script threads — the
+ // title's main thread, where the trainer's hook runs,
+ // never sees the tasks complete. Conversion needs no
+ // spawning at all: the crowd is already here.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
@@ -4111,16 +4111,16 @@ impl Game {
                 let Some(slots) = self.pool_slots(capacity, slots_addr) else {
                     return Err("the ped pool does not read".into());
                 };
-                // Nearest first within 30 m: exists, alive, human, not a
-                // player, not a mission entity — palmline's filter, and
-                // not already one of ours.
+ // Nearest first within 30 m: exists, alive, human, not a
+ // player, not a mission entity — palmline's filter, and
+ // not already one of ours.
                 let mut near: Vec<(f32, [u64; 2])> = Vec::new();
                 let ours: Vec<[u64; 2]> = GUARDS_LIST
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
                 let yes = |hash: u64, args: &[u64]| -> bool {
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
                 for (i, &slot) in slots.iter().enumerate() {
@@ -4156,9 +4156,9 @@ impl Game {
                 if near.is_empty() {
                     return Err("nobody near enough to recruit (30 m)".into());
                 }
-                // palmline's squad semantics: recruiting replaces — the
-                // standing guards are dismissed first, so picking a new
-                // count never stacks or blocks.
+ // palmline's squad semantics: recruiting replaces — the
+ // standing guards are dismissed first, so picking a new
+ // count never stacks or blocks.
                 let old_guards =
                     std::mem::take(&mut *GUARDS_LIST.lock().unwrap_or_else(|e| e.into_inner()));
                 if !old_guards.is_empty() && scriptthread::open() {
@@ -4187,7 +4187,7 @@ impl Game {
                 }
                 let mut made = 0;
                 for (_, h) in near.into_iter().take(count) {
-                    // SAFETY: as above; palmline's exact configuration.
+ // SAFETY: as above; palmline's exact configuration.
                     unsafe { self.setup_guard(h) };
                     GUARDS_LIST
                         .lock()
@@ -4200,8 +4200,8 @@ impl Game {
                 ))
             }
             Request::SpawnPeds { model, count, kind } => {
-                // palmline's validity gate: a model that is a ped here.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's validity gate: a model that is a ped here.
+ // SAFETY: forwarded from this function's contract.
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
@@ -4232,8 +4232,8 @@ impl Game {
                 let Some(model) = self.nearest_ped_model() else {
                     return Err("nobody near enough to copy".into());
                 };
-                // palmline's validity gate, as the spawner's own.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's validity gate, as the spawner's own.
+ // SAFETY: forwarded from this function's contract.
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 });
@@ -4258,10 +4258,10 @@ impl Game {
                 if list.is_empty() {
                     return Err("no bodyguards out".into());
                 }
-                // palmline's dismissal is a script-thread affair: the
-                // ungroup, the task clear and the delete only bite from
-                // the title's own scripts — the main-thread delete the
-                // trainer first had left every guard standing.
+ // palmline's dismissal is a script-thread affair: the
+ // ungroup, the task clear and the delete only bite from
+ // the title's own scripts — the main-thread delete the
+ // trainer first had left every guard standing.
                 if !scriptthread::open() {
                     GUARDS_LIST
                         .lock()
@@ -4284,9 +4284,9 @@ impl Game {
                         if !exists {
                             continue;
                         }
-                        // palmline's exact sequence: out of the player's
-                        // group, tasks cleared, reset, mission entity,
-                        // delete by guid pointer.
+ // palmline's exact sequence: out of the player's
+ // group, tasks cleared, reset, mission entity,
+ // delete by guid pointer.
                         ctx.native(GROUP_REMOVE, &[me[0], me[1], ped[0], ped[1], 1, 1]);
                         ctx.native(GUARD_TASKS_CLEAR, &[ped[0], ped[1], 0xE0D2_835F]);
                         ctx.native(GUARD_RESET, &[ped[0], ped[1], 0]);
@@ -4303,15 +4303,15 @@ impl Game {
                 Ok(format!("{n} bodyguard(s) dismissed."))
             }
             Request::MakeMine => {
-                // palmline's claim: the car the player is in, else the
-                // closest one — the guid kept for the recall.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's claim: the car the player is in, else the
+ // closest one — the guid kept for the recall.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above; the occupied car first, the closest
-                // within 40 m else.
+ // SAFETY: as above; the occupied car first, the closest
+ // within 40 m else.
                 let v = unsafe { self.player_vehicle(&me) }?;
                 *MY_CAR.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
                 Ok("This vehicle is yours now — Bring my vehicle recalls it.".into())
@@ -4319,7 +4319,7 @@ impl Game {
             Request::BringMine => {
                 let v = (*MY_CAR.lock().unwrap_or_else(|e| e.into_inner()))
                     .ok_or("no vehicle is yours yet — Make this vehicle mine first")?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let exists = unsafe { self.native(DOES_ENTITY_EXIST, &[v[0], v[1]]) }
                     .is_ok_and(|r| r[0] & 0xff != 0);
                 if !exists {
@@ -4332,14 +4332,14 @@ impl Game {
                 let Some(p) = self.entity_pos(ped_ptr) else {
                     return Err("the local ped has no position".into());
                 };
-                // palmline's spot: five meters ahead, the facing read
-                // from the ped's own memory at +0x50.
+ // palmline's spot: five meters ahead, the facing read
+ // from the ped's own memory at +0x50.
                 let rot = mem::read_vec(ped_ptr + 0x50, 8)
                     .map(|b| {
                         let x = f32::from_le_bytes(b[0..4].try_into().unwrap_or([0; 4]));
                         let y = f32::from_le_bytes(b[4..8].try_into().unwrap_or([0; 4]));
-                        // palmline normalizes the facing before scaling —
-                        // the raw vector is not always unit length.
+ // palmline normalizes the facing before scaling —
+ // the raw vector is not always unit length.
                         let len = x.hypot(y);
                         if len > 0.001 {
                             [x / len, y / len]
@@ -4349,9 +4349,9 @@ impl Game {
                     })
                     .unwrap_or([0.0, 1.0]);
                 let to = [p[0] + rot[0] * 5.0, p[1] + rot[1] * 5.0, p[2] + 0.5];
-                // Already here? palmline refuses the pointless move —
-                // the car's place straight from the title, one call.
-                // SAFETY: as above; the coordinates native with its flag.
+ // Already here? palmline refuses the pointless move —
+ // the car's place straight from the title, one call.
+ // SAFETY: as above; the coordinates native with its flag.
                 if let Ok(q) = unsafe { self.native(GET_ENTITY_COORDS, &[v[0], v[1], 0]) } {
                     let (qx, qy) = (
                         f32::from_bits(q[0] as u32),
@@ -4363,14 +4363,14 @@ impl Game {
                 }
                 let [x, y, z] = to.map(f32::to_bits);
                 let place = [u64::from(x) | u64::from(y) << 32, u64::from(z)];
-                // SAFETY: as above; the same nine-slot form the teleports use.
+ // SAFETY: as above; the same nine-slot form the teleports use.
                 unsafe {
                     self.native(
                         SET_ENTITY_COORDS,
                         &[v[0], v[1], place[0], place[1], 0, 0, 0, 1, 0],
                     )
                 }?;
-                // SAFETY: as above; palmline's settling on the wheels.
+ // SAFETY: as above; palmline's settling on the wheels.
                 let _ = unsafe { self.native(SET_ON_GROUND_PROPERLY, &[v[0], v[1], 0, 0, 0]) };
                 Ok("Your car is here.".into())
             }
@@ -4387,12 +4387,12 @@ impl Game {
                 }
             }
             Request::RemoveTracker => {
-                // palmline's tracker removal (worldsmith by worldsmithh,
-                // GPL-3.0-or-later): the closest vehicle's component mod
-                // list walked, every tracker def taken out by the title's
-                // own removal, the look rebuilt so the change shows. The
-                // resolvers are the larp build's, byte-verified — another
-                // build no-ops with the reason in the log.
+ // palmline's tracker removal (worldsmith by worldsmithh,
+ // GPL-3.0-or-later): the closest vehicle's component mod
+ // list walked, every tracker def taken out by the title's
+ // own removal, the look rebuilt so the change shows. The
+ // resolvers are the larp build's, byte-verified — another
+ // build no-ops with the reason in the log.
                 static MODS_OK: OnceLock<bool> = OnceLock::new();
                 let ok = *MODS_OK.get_or_init(|| {
                     let mut code = [0u8; 8];
@@ -4422,8 +4422,8 @@ impl Game {
                 let Some(slots) = self.pool_slots(capacity, slots_addr) else {
                     return Err("the vehicle pool does not read".into());
                 };
-                // palmline's nearest-in-4m: the car the player sits in or
-                // stands next to.
+ // palmline's nearest-in-4m: the car the player sits in or
+ // stands next to.
                 let mut best: Option<(f32, usize)> = None;
                 for (i, &slot) in slots.iter().enumerate() {
                     if (slot & 0x1FFFF) != 0x1FFFF {
@@ -4442,8 +4442,8 @@ impl Game {
                     return Err("get in or next to a car first".into());
                 };
                 let id = mem::read_u32(veh + 0x9C).ok_or("the vehicle has no id")?;
-                // SAFETY: the byte-verified component resolver of the
-                // title, called on its own thread with the entity id.
+ // SAFETY: the byte-verified component resolver of the
+ // title, called on its own thread with the entity id.
                 let comp = unsafe {
                     let f: unsafe extern "win64" fn(u32) -> usize =
                         std::mem::transmute(self.base + VEH_COMP_OF);
@@ -4459,10 +4459,10 @@ impl Game {
                 if list < 0x1_0000 {
                     return Err("the vehicle's mod list did not read".into());
                 }
-                // A def is the tracker's when its item is the advanced
-                // tracker or its removal key is the tracker slot — the
-                // slot lookup of the larp build is a verified identity,
-                // so the def's key IS the slot.
+ // A def is the tracker's when its item is the advanced
+ // tracker or its removal key is the tracker slot — the
+ // slot lookup of the larp build is a verified identity,
+ // so the def's key IS the slot.
                 let mut removed = 0usize;
                 for i in 0..u64::from(n) {
                     let Some(d) = mem::read_u64((list + 8 * i) as usize).filter(|&d| d > 0x10000)
@@ -4477,8 +4477,8 @@ impl Game {
                     if key == 0 || (item != ADVANCED_TRACKER && key != TRACKER_SLOT) {
                         continue;
                     }
-                    // SAFETY: the byte-verified removal of the title, with
-                    // the def's own key as palmline resolves it.
+ // SAFETY: the byte-verified removal of the title, with
+ // the def's own key as palmline resolves it.
                     unsafe {
                         let f: unsafe extern "win64" fn(usize, u32) =
                             std::mem::transmute(self.base + VEH_MOD_REMOVE);
@@ -4489,7 +4489,7 @@ impl Game {
                 if removed == 0 {
                     return Err("this car has no tracker".into());
                 }
-                // SAFETY: the byte-verified rebuild, palmline's slots.
+ // SAFETY: the byte-verified rebuild, palmline's slots.
                 unsafe {
                     let f: unsafe extern "win64" fn(usize, usize, u32, usize) -> usize =
                         std::mem::transmute(self.base + VEH_MOD_REBUILD);
@@ -4506,19 +4506,19 @@ impl Game {
                 })
             }
             Request::VehicleEngine => {
-                // palmline's engine flip: its state read, then set the
-                // other way.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's engine flip: its state read, then set the
+ // other way.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let veh = unsafe { self.player_vehicle(&me)? };
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let on = unsafe { self.native(IS_VEHICLE_ENGINE_ON, &[veh[0], veh[1]]) }
                     .is_ok_and(|r| r[0] & 0xff != 0);
-                // SAFETY: as above; palmline's slots, the no-delay flag kept.
+ // SAFETY: as above; palmline's slots, the no-delay flag kept.
                 let _ = unsafe {
                     self.native(
                         SET_VEHICLE_ENGINE_ON,
@@ -4532,27 +4532,27 @@ impl Game {
                 })
             }
             Request::VehicleDoors => {
-                // palmline's doors: one open door shuts them all,
-                // otherwise every door opens.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's doors: one open door shuts them all,
+ // otherwise every door opens.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let veh = unsafe { self.player_vehicle(&me)? };
                 let open = (0..6).any(|d| {
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     unsafe { self.native(GET_VEHICLE_DOOR_ANGLE_RATIO, &[veh[0], veh[1], d]) }
                         .is_ok_and(|r| f32::from_bits(r[0] as u32) > 0.1)
                 });
                 if open {
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     let _ = unsafe { self.native(SET_VEHICLE_DOORS_SHUT, &[veh[0], veh[1], 0]) };
                     Ok("Doors shut.".into())
                 } else {
                     for d in 0..6 {
-                        // SAFETY: as above.
+ // SAFETY: as above.
                         let _ = unsafe {
                             self.native(SET_VEHICLE_DOOR_OPEN, &[veh[0], veh[1], d, 0, 0])
                         };
@@ -4561,17 +4561,17 @@ impl Game {
                 }
             }
             Request::VehicleLights => {
-                // palmline's lights cycle: as the game has them, forced
-                // on, forced off.
-                // SAFETY: forwarded from this function's contract.
+ // palmline's lights cycle: as the game has them, forced
+ // on, forced off.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let veh = unsafe { self.player_vehicle(&me)? };
                 let k = (LIGHT_MODE.load(Ordering::Relaxed) + 1) % 3;
-                // SAFETY: as above; palmline's values (0 game, 2 on, 1 off).
+ // SAFETY: as above; palmline's values (0 game, 2 on, 1 off).
                 let _ =
                     unsafe { self.native(SET_VEHICLE_LIGHTS, &[veh[0], veh[1], [0u64, 2, 1][k]]) };
                 LIGHT_MODE.store(k, Ordering::Relaxed);
@@ -4581,15 +4581,15 @@ impl Game {
                 ))
             }
             Request::VehicleHazards(on) => {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let veh = unsafe { self.player_vehicle(&me)? };
                 for side in [0u64, 1] {
-                    // SAFETY: as above; palmline's two indicator sides.
+ // SAFETY: as above; palmline's two indicator sides.
                     let _ = unsafe {
                         self.native(
                             SET_VEHICLE_INDICATOR_LIGHTS,
@@ -4601,20 +4601,20 @@ impl Game {
                 Ok(format!("Hazard lights {}.", if on { "on" } else { "off" }))
             }
             Request::Autopilot(on) => {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
                 if !on {
-                    // SAFETY: as above; palmline's task clear stops the driving.
+ // SAFETY: as above; palmline's task clear stops the driving.
                     let _ = unsafe { self.native(CLEAR_PED_TASKS, &[me[0], me[1], 1, 0]) };
                     AUTOPILOT.store(false, Ordering::Relaxed);
                     return Ok("Autopilot off.".into());
                 }
-                // palmline's autopilot: the waypoint's place, the car the
-                // player is using, the driving task at 30 m/s careful.
-                // SAFETY: as above; both take no arguments.
+ // palmline's autopilot: the waypoint's place, the car the
+ // player is using, the driving task at 30 m/s careful.
+ // SAFETY: as above; both take no arguments.
                 let (active, coords) = unsafe {
                     (
                         self.native(IS_WAYPOINT_ACTIVE, &[]),
@@ -4630,8 +4630,8 @@ impl Game {
                 if !to.iter().all(|c| c.is_finite() && c.abs() < 1.0e6) {
                     return Err(format!("the waypoint's place does not read: {to:?}"));
                 }
-                // SAFETY: as above; GET_VEHICLE_PED_IS_USING takes the
-                // ped's slots and a flag.
+ // SAFETY: as above; GET_VEHICLE_PED_IS_USING takes the
+ // ped's slots and a flag.
                 let veh = unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0]) }
                     .ok()
                     .filter(|r| r[0] != 0)
@@ -4639,7 +4639,7 @@ impl Game {
                 let xy = u64::from(to[0].to_bits()) | (u64::from(to[1].to_bits()) << 32);
                 let z = u64::from(to[2].to_bits());
                 let f = |x: f32| u64::from(x.to_bits());
-                // SAFETY: as above; palmline's exact argument list.
+ // SAFETY: as above; palmline's exact argument list.
                 let _ = unsafe {
                     self.native(
                         TASK_VEHICLE_DRIVE_TO_DESTINATION,
@@ -4667,19 +4667,19 @@ impl Game {
                 ))
             }
             Request::VehicleClean => {
-                // SAFETY: as above; the player's ped, then its vehicle
-                // (the last one, else the closest within 40 m).
+ // SAFETY: as above; the player's ped, then its vehicle
+ // (the last one, else the closest within 40 m).
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
                 }
-                // SAFETY: as above; the vehicle calls take the ped's
-                // and the vehicle's slots.
+ // SAFETY: as above; the vehicle calls take the ped's
+ // and the vehicle's slots.
                 let veh = unsafe { self.player_vehicle(&me)? };
                 unsafe { self.strip_vehicle(veh, [me[0], me[1]]) }
             }
             Request::Native { hash, ref args } => {
-                // SAFETY: forwarded from this function's contract; the arguments are the asker's.
+ // SAFETY: forwarded from this function's contract; the arguments are the asker's.
                 let out = unsafe { self.native(hash, args) }?;
                 Ok(format!("native {hash:#018x} {args:x?}: {out:x?}"))
             }
@@ -4690,10 +4690,10 @@ impl Game {
                     .unwrap_or_else(|e| e.into_inner())
                     .contains(id);
                 let (hash, args) = if on { f.on } else { f.off };
-                // The player-index natives (explosive / fire ammo, regen)
-                // are palmline's: run inside a script thread with
-                // GET_PLAYER_INDEX's index — called from the main thread
-                // with another index they took the game down.
+ // The player-index natives (explosive / fire ammo, regen)
+ // are palmline's: run inside a script thread with
+ // GET_PLAYER_INDEX's index — called from the main thread
+ // with another index they took the game down.
                 if matches!(f.target, NativeTarget::Player) {
                     if !scriptthread::open() {
                         return Err("needs the game's script threads, not hooked yet".into());
@@ -4710,17 +4710,17 @@ impl Game {
                         if on { "on" } else { "off" }
                     ));
                 }
-                // palmline's see-through off is the title's own reset,
-                // not a forced 255.
+ // palmline's see-through off is the title's own reset,
+ // not a forced 255.
                 if id == "player.see_through" && !on {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     return unsafe { self.native_on(f.target, RESET_ENTITY_ALPHA, &[]) }
                         .map(|_| format!("{id} off"));
                 }
-                // palmline's weapons anywhere runs on a script thread
-                // like every native of theirs, and only re-enables the
-                // selection when the title disabled it — the main-thread
-                // call the trainer first made never bit.
+ // palmline's weapons anywhere runs on a script thread
+ // like every native of theirs, and only re-enables the
+ // selection when the title disabled it — the main-thread
+ // call the trainer first made never bit.
                 if id == "weapons.anywhere" && on {
                     if !scriptthread::open() {
                         return Err("needs the game's script threads, not hooked yet".into());
@@ -4733,42 +4733,42 @@ impl Game {
                         if disabled {
                             let _ = ctx.native(ENABLE_WEAPON_SELECTION, &[me[0], me[1], 0]);
                         }
-                        // palmline's ARMED half the trainer missed:
-                        // selection alone leaves the trigger locked in
-                        // restricted areas — firing is re-enabled too.
+ // palmline's ARMED half the trainer missed:
+ // selection alone leaves the trigger locked in
+ // restricted areas — firing is re-enabled too.
                         if let Some(p) = ctx.native(GET_PLAYER_INDEX, &[]) {
                             let _ = ctx.native(DISABLE_PLAYER_FIRING, &[p[0], 0]);
                         }
                     });
                     return Ok(format!("{id} on (script thread)"));
                 }
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.native_on(f.target, hash, args) }?;
-                // "Ignored by all" for invisible too — the wanted level
-                // is frozen so the law never answers, and the stars
-                // already up are cleared while it is on. Invisible is
-                // the ghost mode: unseen, ignored, unwanted. Noiseless
-                // is only its own flag — SET_EVERYONE_IGNORE_PLAYER —
-                // nobody reacts, but the law still can.
+ // "Ignored by all" for invisible too — the wanted level
+ // is frozen so the law never answers, and the stars
+ // already up are cleared while it is on. Invisible is
+ // the ghost mode: unseen, ignored, unwanted. Noiseless
+ // is only its own flag — SET_EVERYONE_IGNORE_PLAYER —
+ // nobody reacts, but the law still can.
                 if id == "player.invisible" {
                     let on_u = u64::from(on);
-                    // SAFETY: as above; it takes the ped's slots.
+ // SAFETY: as above; it takes the ped's slots.
                     let _ =
                         unsafe { self.native_on(f.target, SET_EVERYONE_IGNORE_PLAYER, &[on_u]) };
-                    // SAFETY: as above; it takes the ped's slots.
+ // SAFETY: as above; it takes the ped's slots.
                     let _ = unsafe {
                         self.native_on(f.target, SET_DISABLE_PLAYER_WANTED_LEVEL, &[on_u])
                     };
                     if on {
-                        // SAFETY: as above; CLEAR_PLAYER_WANTED_LEVEL takes
-                        // only the ped's slots.
+ // SAFETY: as above; CLEAR_PLAYER_WANTED_LEVEL takes
+ // only the ped's slots.
                         let _ = unsafe { self.native_on(f.target, CLEAR_PLAYER_WANTED_LEVEL, &[]) };
                     }
                 }
-                // vehicle.god marks the vehicle itself invincible and
-                // keeps its engine and body health topped up: the damage
-                // switch alone left the engine's life falling, and a
-                // vehicle made after the toggle got neither.
+ // vehicle.god marks the vehicle itself invincible and
+ // keeps its engine and body health topped up: the damage
+ // switch alone left the engine's life falling, and a
+ // vehicle made after the toggle got neither.
                 if id == "vehicle.god" {
                     let on_u = u64::from(on);
                     let no_u = u64::from(!on);
@@ -4778,7 +4778,7 @@ impl Game {
                         (SET_VEHICLE_PARTS_DAMAGE_ENABLED, vec![no_u]),
                         (SET_DISABLE_VEHICLE_PETROL_TANK_DAMAGE, vec![on_u]),
                     ] {
-                        // SAFETY: as above; each takes the vehicle's slots then its own.
+ // SAFETY: as above; each takes the vehicle's slots then its own.
                         let _ = unsafe { self.native_on(f.target, hash, &args) };
                     }
                     if on {
@@ -4787,7 +4787,7 @@ impl Game {
                             (SET_VEHICLE_BODY_HEALTH, F1000),
                             (SET_VEHICLE_PETROL_TANK_HEALTH, F1000),
                         ] {
-                            // SAFETY: as above; a float health.
+ // SAFETY: as above; a float health.
                             let _ = unsafe { self.native_on(f.target, hash, &[hp]) };
                         }
                     }
@@ -4803,31 +4803,31 @@ impl Game {
                 hash,
                 ref args,
             } => {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let out = unsafe { self.native_on(target, hash, args) }?;
                 Ok(format!(
                     "native {hash:#018x} on {target:?} {args:x?}: {out:x?}"
                 ))
             }
             Request::Vignette => {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.vignette_off() };
                 Ok("zeroed the animpostfx stacks' strength".into())
             }
             Request::RevealMap => {
-                // The whole fog at once first, for a build where the
-                // title registers SET_MINIMAP_HIDE_FOW: one call and
-                // the grid below is only the backup.
+ // The whole fog at once first, for a build where the
+ // title registers SET_MINIMAP_HIDE_FOW: one call and
+ // the grid below is only the backup.
                 let mut hid_all = false;
                 if self.natives.find(SET_MINIMAP_HIDE_FOW).is_some() {
-                    // SAFETY: forwarded from this function's contract;
-                    // the toggle on.
+ // SAFETY: forwarded from this function's contract;
+ // the toggle on.
                     hid_all = unsafe { self.native(SET_MINIMAP_HIDE_FOW, &[1]) }.is_ok();
                 }
-                // The CE table's fog reveal: the island's whole fog
-                // grid at once — 305×305 cells of 128 m from
-                // (-16384, -16384) on its single layer hash, at z = 0
-                // exactly as the table writes it (the fog is flat).
+ // The CE table's fog reveal: the island's whole fog
+ // grid at once — 305×305 cells of 128 m from
+ // (-16384, -16384) on its single layer hash, at z = 0
+ // exactly as the table writes it (the fog is flat).
                 let mut grid = Vec::with_capacity(305 * 305);
                 for gy in 0..305 {
                     for gx in 0..305 {
@@ -4848,8 +4848,8 @@ impl Game {
                     failed: 0,
                 }]
                 .into();
-                // The table's pace: 200 cells a tick, dripped 200 a
-                // frame through `work`.
+ // The table's pace: 200 cells a tick, dripped 200 a
+ // frame through `work`.
                 *REVEAL.lock().unwrap_or_else(|e| e.into_inner()) = Reveal { passes };
                 Ok(format!(
                     "map reveal{}: the CE grid's {} points on one layer, 200 a frame",
@@ -4863,7 +4863,7 @@ impl Game {
             }
             Request::AddCashTo(total) => {
                 self.ready(&[], true)?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.sync_cash(total, frame) }
             }
             Request::Noclip(on) => {
@@ -4874,7 +4874,7 @@ impl Game {
                     *NOCLIP_POS.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     Ok("noclip on".into())
                 } else {
-                    // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                     unsafe { self.noclip_restore(frame) }?;
                     *NOCLIP_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     *NOCLIP_POS.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -4891,7 +4891,7 @@ impl Game {
                 rank,
             } => {
                 self.ready(&[], true)?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.set_attribute(character, attribute, rank) }.map(|()| {
                     format!("attribute {attribute} set to {rank} for character {character}")
                 })
@@ -4910,18 +4910,18 @@ impl Game {
             }
             Request::CriminalStatus(mode) => {
                 self.ready(&[], true)?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.set_criminal_status(mode) }
             }
             Request::ClearArea => {
                 self.ready(&[], true)?;
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 unsafe { self.clear_area() }
             }
             Request::TimeScale(rate) => {
                 self.ready(&[], true)?;
-                // SAFETY: forwarded from this function's contract; the
-                // rate as f32 bits in the float's slot.
+ // SAFETY: forwarded from this function's contract; the
+ // rate as f32 bits in the float's slot.
                 unsafe { self.native(SET_TIME_SCALE, &[rate.to_bits() as u64]) }?;
                 Ok(format!("time scale set to {rate}"))
             }
@@ -4929,49 +4929,49 @@ impl Game {
         }
     }
 
-    /// The player's inventory owner, from the title's own function
-    /// (CptnTrainer's `inventory`, RVA 0x02EDE700).
+ /// The player's inventory owner, from the title's own function
+ /// (CptnTrainer's `inventory`, RVA 0x02EDE700).
     fn inventory(&self) -> Option<usize> {
         let f: unsafe extern "win64" fn() -> usize =
-            // SAFETY: the title's function at a verified offset of this build.
+ // SAFETY: the title's function at a verified offset of this build.
             unsafe { std::mem::transmute(self.base + 0x02EDE700) };
-        // SAFETY: as above; it takes nothing and gives the owner pointer.
+ // SAFETY: as above; it takes nothing and gives the owner pointer.
         let owner = unsafe { f() };
         (owner > 0x10000).then_some(owner)
     }
 
-    /// The cash balance of an inventory owner (CptnTrainer's
-    /// `cash_balance`, RVA 0x00B1EF00).
+ /// The cash balance of an inventory owner (CptnTrainer's
+ /// `cash_balance`, RVA 0x00B1EF00).
     fn cash_balance(&self, owner: usize) -> Option<i64> {
         self.currency_balance(owner, 0x96F2DE61)
     }
 
-    /// Any currency balance of an inventory owner: the same title
-    /// function `cash_balance` wraps, with the currency hash as the
-    /// third argument (0x545AA73A is the bank).
+ /// Any currency balance of an inventory owner: the same title
+ /// function `cash_balance` wraps, with the currency hash as the
+ /// third argument (0x545AA73A is the bank).
     fn currency_balance(&self, owner: usize, currency: u32) -> Option<i64> {
         let f: unsafe extern "win64" fn(usize, u32, u32) -> i64 =
-            // SAFETY: the title's function at a verified offset of this build.
+ // SAFETY: the title's function at a verified offset of this build.
             unsafe { std::mem::transmute(self.base + 0x00B1EF00) };
-        // SAFETY: as above; a negative result means the query failed.
+ // SAFETY: as above; a negative result means the query failed.
         let balance = unsafe { f(owner, 0x7C407083, currency) };
         (balance >= 0).then_some(balance)
     }
 
-    /// Writes a currency balance through the title's stat setter
-    /// (RVA 0x02EBFB70): the same descriptor table `cash_balance`
-    /// reads, op `0xF6468BC0` in the transaction dispatcher.
-    ///
-    /// NOTE: the first argument must be the *resolved* stat context
-    /// (what `0x144FA9690` produces from the inventory owner), not the
-    /// raw owner — passing the owner crashed the title. Kept for when
-    /// the resolution step is wired in.
+ /// Writes a currency balance through the title's stat setter
+ /// (RVA 0x02EBFB70): the same descriptor table `cash_balance`
+ /// reads, op `0xF6468BC0` in the transaction dispatcher.
+ ///
+ /// NOTE: the first argument must be the *resolved* stat context
+ /// (what `0x144FA9690` produces from the inventory owner), not the
+ /// raw owner — passing the owner crashed the title. Kept for when
+ /// the resolution step is wired in.
     #[allow(dead_code)]
     fn set_currency(&self, owner: usize, currency: u32, value: i64) -> bool {
         let f: unsafe extern "win64" fn(usize, i32, u32) -> u8 =
-            // SAFETY: the title's function at a verified offset of this build.
+ // SAFETY: the title's function at a verified offset of this build.
             unsafe { std::mem::transmute(self.base + 0x02EBFB70) };
-        // SAFETY: as above; returns whether the write was accepted.
+ // SAFETY: as above; returns whether the write was accepted.
         unsafe {
             f(
                 owner,
@@ -4981,8 +4981,8 @@ impl Game {
         }
     }
 
-    /// Grants `amount` of cash through the title's inventory reward path
-    /// (CptnTrainer's `grant_cash`, RVA 0x01BDFAB0).
+ /// Grants `amount` of cash through the title's inventory reward path
+ /// (CptnTrainer's `grant_cash`, RVA 0x01BDFAB0).
     fn grant_cash(&self, owner: usize, amount: i64, transaction: &mut u32) -> bool {
         let mut reward = CashReward {
             hash: 0x64C35A35,
@@ -5004,16 +5004,16 @@ impl Game {
             extra: core::ptr::null_mut(),
         };
         let f: unsafe extern "win64" fn(usize, *mut u32, *const RewardRequest, u8) =
-            // SAFETY: the title's function at a verified offset of this build.
+ // SAFETY: the title's function at a verified offset of this build.
             unsafe { std::mem::transmute(self.base + 0x01BDFAB0) };
-        // SAFETY: as above; the request and its reward live through the call.
+ // SAFETY: as above; the request and its reward live through the call.
         unsafe { f(owner, transaction, &request, 2) };
-        // A failed transaction is marked with the value at this global.
+ // A failed transaction is marked with the value at this global.
         let invalid = mem::read_u32(self.base + 0x0AB3CD80).unwrap_or(0);
         *transaction != invalid
     }
 
-    /// Submits the next batch of the cash grant in `cash`.
+ /// Submits the next batch of the cash grant in `cash`.
     fn submit_cash_batch(&self, cash: &mut Cash) -> bool {
         let Some(before) = self.cash_balance(cash.inventory) else {
             return false;
@@ -5035,20 +5035,20 @@ impl Game {
         true
     }
 
-    /// Dumps the title's hash→descriptor registries into the log: the
-    /// stat table (+0xb0/+0xb8) and the reward table (+0x98/+0xa0) of
-    /// the object the lookups share, for finding the bank write path.
-    /// Entries are 0x20 bytes: hash at +0, descriptor pointer at +8.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Dumps the title's hash→descriptor registries into the log: the
+ /// stat table (+0xb0/+0xb8) and the reward table (+0x98/+0xa0) of
+ /// the object the lookups share, for finding the bank write path.
+ /// Entries are 0x20 bytes: hash at +0, descriptor pointer at +8.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
 
-    /// Syncs the wallet's cash to `total`: grants only the difference
-    /// against the balance the title reports, so spending money and
-    /// asking the same figure again tops up what is missing.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Syncs the wallet's cash to `total`: grants only the difference
+ /// against the balance the title reports, so spending money and
+ /// asking the same figure again tops up what is missing.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn sync_cash(&self, total: i64, frame: u64) -> Result<String, String> {
         if !(0..=10_000_000).contains(&total) {
             return Err("cash: a total from 0 to 10000000".into());
@@ -5064,26 +5064,26 @@ impl Game {
         if delta <= 0 {
             return Ok(format!("cash already at {before} (target {total})"));
         }
-        // SAFETY: same contract as this function's.
+ // SAFETY: same contract as this function's.
         unsafe { self.start_cash(delta, frame) }
             .map(|msg| format!("cash {before} -> {total}: {msg}"))
     }
 
-    /// Reads the bank balance, then tries the wallet write —
-    /// whichever the title honours shows up in the after-read. The
-    /// stat setter itself needs the resolved transaction context, not
-    /// the raw inventory owner (calling it directly crashed the title).
-    /// Starts a cash grant of `amount` through the title's inventory
-    /// reward path (the CptnTrainer approach). The first batch is
-    /// submitted now; [`Game::cash_tick`] finishes the rest.
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Reads the bank balance, then tries the wallet write —
+ /// whichever the title honours shows up in the after-read. The
+ /// stat setter itself needs the resolved transaction context, not
+ /// the raw inventory owner (calling it directly crashed the title).
+ /// Starts a cash grant of `amount` through the title's inventory
+ /// reward path (the CptnTrainer approach). The first batch is
+ /// submitted now; [`Game::cash_tick`] finishes the rest.
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn start_cash(&self, amount: i64, _frame: u64) -> Result<String, String> {
         if !(1..=10_000_000).contains(&amount) {
             return Err("cash: an amount from 1 to 10000000".into());
         }
-        // CptnTrainer's `cash_transactions_available`: the three title
-        // functions must sit inside this image before they are called.
+ // CptnTrainer's `cash_transactions_available`: the three title
+ // functions must sit inside this image before they are called.
         if ![0x02EDE700usize, 0x00B1EF00, 0x01BDFAB0]
             .iter()
             .all(|&rva| (self.base..self.base + self.size).contains(&(self.base + rva)))
@@ -5093,7 +5093,7 @@ impl Game {
         if CASH.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Err("a cash grant is already running".into());
         }
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
         if me[0] == 0 {
             return Err("no player reference".into());
@@ -5116,14 +5116,14 @@ impl Game {
         Ok(format!("cash grant of {amount} started"))
     }
 
-    /// Advances the cash grant in flight, one batch at a time.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Advances the cash grant in flight, one batch at a time.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn cash_tick(&self, frame: u64) {
         let mut guard = CASH.lock().unwrap_or_else(|e| e.into_inner());
         let Some(cash) = guard.as_mut() else { return };
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let same_ped = unsafe { self.native(PLAYER_PED_ID, &[]) }
             .map(|me| me[0] == cash.ped[0] && me[1] == cash.ped[1])
             .unwrap_or(false);
@@ -5152,19 +5152,19 @@ impl Game {
         }
     }
 
-    /// The entity noclip moves: the player's vehicle when occupied, else
-    /// the ped (CptnTrainer's `current_vehicle` choice).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// The entity noclip moves: the player's vehicle when occupied, else
+ /// the ped (CptnTrainer's `current_vehicle` choice).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn noclip_target(&self) -> Option<[u64; 2]> {
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok()?;
         if me[0] == 0 {
             return None;
         }
         let ped = [me[0], me[1]];
-        // SAFETY: as above; GET_VEHICLE_PED_IS_IN takes the ped's reference and a flag.
+ // SAFETY: as above; GET_VEHICLE_PED_IS_IN takes the ped's reference and a flag.
         if let Ok(veh) = unsafe { self.native(GET_VEHICLE_PED_IS_IN, &[ped[0], ped[1], 0]) }
             && veh[0] != 0
         {
@@ -5173,10 +5173,10 @@ impl Game {
         Some(ped)
     }
 
-    /// Puts the noclip target back: unfrozen, collision on, no velocity.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Puts the noclip target back: unfrozen, collision on, no velocity.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn noclip_restore(&self, _frame: u64) -> Result<(), String> {
         let Some(target) = (unsafe { self.noclip_target() }) else {
             return Err("no player".into());
@@ -5186,17 +5186,17 @@ impl Game {
             (SET_ENTITY_COLLISION, &[target[0], target[1], 1, 1][..]),
             (SET_ENTITY_VELOCITY, &[target[0], target[1], F0, F0][..]),
         ] {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             let _ = unsafe { self.native(hash, args) };
         }
         Ok(())
     }
 
-    /// One noclip update: freeze, no collision, zero velocity, then move
-    /// by the camera where the keys say (CptnTrainer's `noclip_tick`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// One noclip update: freeze, no collision, zero velocity, then move
+ /// by the camera where the keys say (CptnTrainer's `noclip_tick`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn noclip_tick(&self, frame: u64) {
         if !NOCLIP.load(Ordering::Relaxed) {
             return;
@@ -5204,8 +5204,8 @@ impl Game {
         let Some(target) = (unsafe { self.noclip_target() }) else {
             return;
         };
-        // Entering or leaving a vehicle swaps the frozen entity: put
-        // the previous one back first or it hangs frozen in the air.
+ // Entering or leaving a vehicle swaps the frozen entity: put
+ // the previous one back first or it hangs frozen in the air.
         {
             let mut last = NOCLIP_TARGET.lock().unwrap_or_else(|e| e.into_inner());
             if *last != Some(target) {
@@ -5215,13 +5215,13 @@ impl Game {
                         (SET_ENTITY_COLLISION, &[old[0], old[1], 1, 1][..]),
                         (SET_ENTITY_VELOCITY, &[old[0], old[1], F0, F0][..]),
                     ] {
-                        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                         let _ = unsafe { self.native(hash, args) };
                     }
                 }
                 *last = Some(target);
-                // The new target has its own spot — the stored fly
-                // position belongs to the old one.
+ // The new target has its own spot — the stored fly
+ // position belongs to the old one.
                 *NOCLIP_POS.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
         }
@@ -5230,10 +5230,10 @@ impl Game {
             (SET_ENTITY_COLLISION, &[target[0], target[1], 0, 1][..]),
             (SET_ENTITY_VELOCITY, &[target[0], target[1], F0, F0][..]),
         ] {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             let _ = unsafe { self.native(hash, args) };
         }
-        // SAFETY: a Win32 call with no safety requirements.
+ // SAFETY: a Win32 call with no safety requirements.
         let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
         let last = NOCLIP_AT.swap(now, Ordering::Relaxed);
         let elapsed = if last == 0 {
@@ -5245,7 +5245,7 @@ impl Game {
             return;
         }
         let key = |vk: i32| -> f32 {
-            // SAFETY: a Win32 call with no safety requirements.
+ // SAFETY: a Win32 call with no safety requirements.
             if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) }
                 as u16
                 & 0x8000
@@ -5256,16 +5256,16 @@ impl Game {
                 0.0
             }
         };
-        // The pad's left stick adds to the keys: pushed up it goes
-        // forward (XInput reports stick-up as +Y, hence +ly), pushed
-        // sideways it strafes. The right stick stays camera-only — it
-        // is not read here at all. The triggers still climb and sink.
+ // The pad's left stick adds to the keys: pushed up it goes
+ // forward (XInput reports stick-up as +Y, hence +ly), pushed
+ // sideways it strafes. The right stick stays camera-only — it
+ // is not read here at all. The triggers still climb and sink.
         let mut pad_guard = NOCLIP_PAD
             .get_or_init(|| Mutex::new(crate::poll::Pads::default()))
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        // XInput buttons: A ×10, B ×20, X ×5 — the pad's boost keys,
-        // read on the same poll as the sticks.
+ // XInput buttons: A ×10, B ×20, X ×5 — the pad's boost keys,
+ // read on the same poll as the sticks.
         let buttons = pad_guard.buttons();
         let pad = pad_guard.sticks();
         let (lx, ly, _rx, _ry, lt, rt) = pad.unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
@@ -5273,15 +5273,15 @@ impl Game {
         let side = (key(0x44) - key(0x41) + lx).clamp(-1.0, 1.0); // D - A, stick right
         let up = (key(0x20) - key(0x11) + rt - lt).clamp(-1.0, 1.0); // Space - Ctrl, RT - LT
         let length = (forward * forward + side * side + up * up).sqrt();
-        // The fly spot is ours, not the game's: physics contact can
-        // still shove a frozen ped and the game falls back to gravity
-        // the moment nothing drives the position — so it is kept here
-        // and re-asserted every frame, idle included.
+ // The fly spot is ours, not the game's: physics contact can
+ // still shove a frozen ped and the game falls back to gravity
+ // the moment nothing drives the position — so it is kept here
+ // and re-asserted every frame, idle included.
         let mut pos_guard = NOCLIP_POS.lock().unwrap_or_else(|e| e.into_inner());
         let position = match *pos_guard {
             Some(p) => p,
             None => {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let Ok(pos) =
                     (unsafe { self.native(GET_ENTITY_COORDS, &[target[0], target[1], 1]) })
                 else {
@@ -5297,7 +5297,7 @@ impl Game {
         };
         let mut to = position;
         if length > 0.0 {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             let Ok(rot) = (unsafe { self.native(GET_GAMEPLAY_CAM_ROT, &[2]) }) else {
                 return;
             };
@@ -5307,8 +5307,8 @@ impl Game {
                 return;
             }
             let speed = f32::from_bits(NOCLIP_SPEED.load(Ordering::Relaxed) as u32);
-            // Boost: pad B ×20, A ×10, X ×5 (XInput_GAMEPAD_B 0x2000,
-            // _A 0x1000, _X 0x4000); Shift stays the keyboard's ×3.
+ // Boost: pad B ×20, A ×10, X ×5 (XInput_GAMEPAD_B 0x2000,
+ // _A 0x1000, _X 0x4000); Shift stays the keyboard's ×3.
             let boost = if buttons & 0x2000 != 0 {
                 20.0
             } else if buttons & 0x1000 != 0 {
@@ -5328,8 +5328,8 @@ impl Game {
         }
         let [x, y, z] = to.map(f32::to_bits);
         let place = [u64::from(x) | u64::from(y) << 32, u64::from(z)];
-        // SAFETY: as above; MOVE_ENTITY with its eight slots: the entity,
-        // the place, a zero rotation and its two flags (CptnTrainer).
+ // SAFETY: as above; MOVE_ENTITY with its eight slots: the entity,
+ // the place, a zero rotation and its two flags (CptnTrainer).
         let _ = unsafe {
             self.native(
                 MOVE_ENTITY,
@@ -5340,12 +5340,12 @@ impl Game {
         let _ = frame;
     }
 
-    /// Sets the four attribute ranks of one character (CptnTrainer's
-    /// `set_attributes`): the rank native twice (the second index is the
-    /// paired statistic) and the stat native for both kinds.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Sets the four attribute ranks of one character (CptnTrainer's
+ /// `set_attributes`): the rank native twice (the second index is the
+ /// paired statistic) and the stat native for both kinds.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn set_attributes(
         &self,
         character: usize,
@@ -5353,19 +5353,19 @@ impl Game {
         _frame: u64,
     ) -> Result<String, String> {
         for attribute in 0..4 {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             unsafe { self.set_attribute(character, attribute, ranks[attribute]) }?;
         }
         Ok(format!("attributes set for character {character}"))
     }
 
-    /// Sets one attribute rank of one character (CptnTrainer's
-    /// `set_attributes`, one attribute): the rank native twice (the
-    /// second index is the paired statistic) and the stat native for
-    /// both kinds.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Sets one attribute rank of one character (CptnTrainer's
+ /// `set_attributes`, one attribute): the rank native twice (the
+ /// second index is the paired statistic) and the stat native for
+ /// both kinds.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn set_attribute(
         &self,
         character: usize,
@@ -5376,9 +5376,9 @@ impl Game {
             return Err(format!("attribute {attribute} out of range"));
         }
         let value = rank.clamp(0, 100) as u64;
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         unsafe { self.native(RANK_SET, &[CHARACTERS[character], attribute as u64, value]) }?;
-        // SAFETY: as above; the paired statistic's index is +30.
+ // SAFETY: as above; the paired statistic's index is +30.
         unsafe {
             self.native(
                 RANK_SET,
@@ -5386,13 +5386,13 @@ impl Game {
             )
         }?;
         for kind in [0xE118_B47Eu32, 0x87F4_1B44u32] {
-            // StatId { kind, item, scope, index = -1 } as two slots.
+ // StatId { kind, item, scope, index = -1 } as two slots.
             let id = [
                 u64::from(kind) | u64::from(ATTRIBUTE_ITEMS[attribute]) << 32,
                 u64::from(SCOPES[character]) | 0xFFFF_FFFF_0000_0000,
             ];
             let ptr = std::ptr::from_ref(&id).cast::<u8>() as usize as u64;
-            // SAFETY: as above; stat_set takes the id's pointer and the value.
+ // SAFETY: as above; stat_set takes the id's pointer and the value.
             let out = unsafe { self.native(STAT_SET, &[ptr, value]) }?;
             if out[0] == 0 {
                 return Err(format!("stat_set refused attribute {attribute}"));
@@ -5401,20 +5401,20 @@ impl Game {
         Ok(())
     }
 
-    /// The relationship object the title's workers use (CptnTrainer's
-    /// `relationship`): a pointer at a fixed offset of the image.
+ /// The relationship object the title's workers use (CptnTrainer's
+ /// `relationship`): a pointer at a fixed offset of the image.
     fn relationship_object(&self) -> Option<usize> {
         mem::read_u64(self.base + 0x0A94_B7A8)
             .map(|p| p as usize)
             .filter(|p| *p > 0x10000)
     }
 
-    /// Writes the relationship points into the object and calls the
-    /// title's relation native, restoring the object's bounds after
-    /// (CptnTrainer's `submit_relationship`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Writes the relationship points into the object and calls the
+ /// title's relation native, restoring the object's bounds after
+ /// (CptnTrainer's `submit_relationship`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn submit_relationship(&self, points: i32, object: usize) -> bool {
         let read_i32 = |at: usize| mem::read_u32(at).map(|v| v as i32);
         let (Some(high), Some(low), Some(blocked)) = (
@@ -5428,7 +5428,7 @@ impl Game {
         write_i32(object + 0x188, high.max(points));
         write_i32(object + 0x18C, low.min(points));
         mem::write(object + 0x191, &[0]);
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let _ = unsafe { self.native(RELATION_SET, &[points as u64, 0]) };
         write_i32(object + 0x188, high);
         write_i32(object + 0x18C, low);
@@ -5436,27 +5436,27 @@ impl Game {
         true
     }
 
-    /// Sets the relationship grade through the title's native
-    /// (CptnTrainer's `submit_grade`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Sets the relationship grade through the title's native
+ /// (CptnTrainer's `submit_grade`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn submit_grade(&self, grade: i32, object: usize) -> bool {
         let Some(blocked) = mem::read_vec(object + 0x191, 1).map(|v| v[0]) else {
             return false;
         };
         mem::write(object + 0x191, &[0]);
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let _ = unsafe { self.native(RELATION_GRADE, &[grade as u64]) };
         mem::write(object + 0x191, &[blocked]);
         true
     }
 
-    /// Sets the relationship points and synchronizes the grade
-    /// (CptnTrainer's `set_relationship`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Sets the relationship points and synchronizes the grade
+ /// (CptnTrainer's `set_relationship`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn set_relationship(&self, points: i32, _frame: u64) -> Result<String, String> {
         let points = points.clamp(0, 100);
         let object = self
@@ -5477,7 +5477,7 @@ impl Game {
         if !unsafe { self.submit_grade(grade, object) } {
             return Err("the relationship grade was refused".into());
         }
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let actual = unsafe { self.native(RELATION_GET, &[]) }
             .map(|out| f32::from_bits(out[0] as u32))
             .unwrap_or(f32::NAN);
@@ -5488,12 +5488,12 @@ impl Game {
         }
     }
 
-    /// Starts a criminal record change (CptnTrainer's `set_criminal_record`).
-    /// The staged transitions run on the title's thread in
-    /// [`Game::criminal_tick`].
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Starts a criminal record change (CptnTrainer's `set_criminal_record`).
+ /// The staged transitions run on the title's thread in
+ /// [`Game::criminal_tick`].
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn set_criminal(
         &self,
         character: usize,
@@ -5516,11 +5516,11 @@ impl Game {
         ))
     }
 
-    /// Advances the criminal record changes in flight (CptnTrainer's
-    /// `tick` for records).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Advances the criminal record changes in flight (CptnTrainer's
+ /// `tick` for records).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn criminal_tick(&self, frame: u64) {
         let mut records = CRIMINAL_RECORDS.lock().unwrap_or_else(|e| e.into_inner());
         for character in 0..2 {
@@ -5530,11 +5530,11 @@ impl Game {
             if frame < record.due {
                 continue;
             }
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             let actual = unsafe { self.native(CRIMINAL_LEVEL, &[CHARACTERS[character]]) }
                 .map(|out| out[0] as u32 as i32)
                 .unwrap_or(-1);
-            // The menu maps game values 2,4,5,7 to its four record levels.
+ // The menu maps game values 2,4,5,7 to its four record levels.
             let mapped = match actual {
                 2 => 0,
                 4 => 1,
@@ -5555,16 +5555,16 @@ impl Game {
             } else if record.steps >= 6 {
                 let scores = [-85.0f32, -56.0, -26.0, 0.0];
                 let bits = scores[record.target as usize].to_bits() as u64;
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let _ = unsafe { self.native(CRIMINAL_SCORE, &[CHARACTERS[character], bits]) };
                 record.fallback = true;
                 record.due = frame + 90;
             } else {
-                // SAFETY: as above; the transition's action and an empty vector.
+ // SAFETY: as above; the transition's action and an empty vector.
                 if unsafe { self.native(CRIMINAL_STATE, &[CHARACTERS[character]]) }
                     .is_ok_and(|out| out[0] as u32 == 3)
                 {
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     let _ = unsafe { self.native(CRIMINAL_RESET, &[CHARACTERS[character], 0]) };
                 }
                 let action = if mapped < record.target {
@@ -5574,7 +5574,7 @@ impl Game {
                 } else {
                     0x5BF3_1C91u64
                 };
-                // SAFETY: as above; the vector's two slots are zero.
+ // SAFETY: as above; the vector's two slots are zero.
                 let _ = unsafe {
                     self.native(CRIMINAL_TRANSITION, &[CHARACTERS[character], action, 0, 0])
                 };
@@ -5584,17 +5584,17 @@ impl Game {
         }
     }
 
-    /// One protagonist's criminal status write (the CE table's
-    /// `st_apply_crim_one`): tier 6 means the hash is not a
-    /// protagonist. Modes 1 and 4 try the fixed scores first; modes
-    /// 2 and 3 bisect twice — the score is a step function of the
-    /// tier. A miss restores the score the character came in with.
-    /// Returns whether the hash is a protagonist.
-    ///
-    /// # Safety
-    /// On the title's thread.
+ /// One protagonist's criminal status write (the CE table's
+ /// `st_apply_crim_one`): tier 6 means the hash is not a
+ /// protagonist. Modes 1 and 4 try the fixed scores first; modes
+ /// 2 and 3 bisect twice — the score is a step function of the
+ /// tier. A miss restores the score the character came in with.
+ /// Returns whether the hash is a protagonist.
+ ///
+ /// # Safety
+ /// On the title's thread.
     unsafe fn crim_apply_one(&self, ch: u64, mode: usize) -> bool {
-        // SAFETY: forwarded from the caller's contract.
+ // SAFETY: forwarded from the caller's contract.
         let Ok(out) = (unsafe { self.native(CRIMINAL_LEVEL, &[ch]) }) else {
             return false;
         };
@@ -5602,31 +5602,31 @@ impl Game {
         if tier == 6 {
             return false;
         }
-        // The CE table's set_irredeemable (the same function hash as
-        // CRIMINAL_RESET): the hold off before any score write.
-        // SAFETY: as above; the character's hash and a zero flag.
+ // The CE table's set_irredeemable (the same function hash as
+ // CRIMINAL_RESET): the hold off before any score write.
+ // SAFETY: as above; the character's hash and a zero flag.
         let _ = unsafe { self.native(CRIMINAL_RESET, &[ch, 0]) };
         let target = [2u32, 4, 5, 7][mode - 1];
         if tier as u32 == target {
             return true;
         }
-        // SAFETY: as above; the score's f32 bits in the result slot.
+ // SAFETY: as above; the score's f32 bits in the result slot.
         let orig = unsafe { self.native(TEMPERAMENT_SCORE_GET, &[ch]) }
             .map(|out| out[0])
             .unwrap_or(0);
         let set_score = |bits: u32| {
-            // SAFETY: as above; the score as f32 bits.
+ // SAFETY: as above; the score as f32 bits.
             unsafe { self.native(CRIMINAL_SCORE, &[ch, u64::from(bits)]) }
         };
         let tier_now = || {
-            // SAFETY: as above.
+ // SAFETY: as above.
             unsafe { self.native(CRIMINAL_LEVEL, &[ch]) }
                 .map(|out| out[0] as u32)
                 .unwrap_or(u32::MAX)
         };
         let mut hit = false;
         match mode {
-            // Psycho: -100 then -1000.
+ // Psycho: -100 then -1000.
             1 => {
                 for bits in [(-100.0f32).to_bits(), (-1000.0f32).to_bits()] {
                     let _ = set_score(bits);
@@ -5636,7 +5636,7 @@ impl Game {
                     }
                 }
             }
-            // Professional: +100 then +1000.
+ // Professional: +100 then +1000.
             4 => {
                 for bits in [(100.0f32).to_bits(), (1000.0f32).to_bits()] {
                     let _ = set_score(bits);
@@ -5646,10 +5646,10 @@ impl Game {
                     }
                 }
             }
-            // Violent and Hardened: two bisect passes, as the CE
-            // table's st_aco_mid — the first finds the bracket's
-            // upper edge, the second refines inside it, then the
-            // midpoint is tried once.
+ // Violent and Hardened: two bisect passes, as the CE
+ // table's st_aco_mid — the first finds the bracket's
+ // upper edge, the second refines inside it, then the
+ // midpoint is tried once.
             _ => {
                 let (mut lo, mut hi) = (-1000.0f32, 1000.0f32);
                 for _ in 0..14 {
@@ -5683,12 +5683,12 @@ impl Game {
         true
     }
 
-    /// The CE table's criminal status (`st_apply_crim_all`): the asked
-    /// mode's record tier is reached on the protagonists; mode 0 is
-    /// "natural" and writes nothing, as the table's does.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// The CE table's criminal status (`st_apply_crim_all`): the asked
+ /// mode's record tier is reached on the protagonists; mode 0 is
+ /// "natural" and writes nothing, as the table's does.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn set_criminal_status(&self, mode: usize) -> Result<String, String> {
         if mode == 0 {
             return Ok("criminal status natural: nothing written".into());
@@ -5696,14 +5696,14 @@ impl Game {
         if mode > 4 {
             return Err(format!("criminal status mode {mode}: not 0-4"));
         }
-        // The CE table's st_apply_crim_all: the hashes come in pairs —
-        // the first protagonist of each pair takes the mode, the
-        // second is tried only when the first is not a protagonist.
+ // The CE table's st_apply_crim_all: the hashes come in pairs —
+ // the first protagonist of each pair takes the mode, the
+ // second is tried only when the first is not a protagonist.
         let mut touched = 0usize;
         for pair in [[0usize, 1usize], [2usize, 3usize]] {
             for &i in &pair {
                 let ch = PROTAGONISTS[i];
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 if unsafe { self.crim_apply_one(ch, mode) } {
                     touched += 1;
                     break;
@@ -5715,7 +5715,7 @@ impl Game {
         ))
     }
 
-    /// The table's clear area, ported call for call: the local ped's
+ /// The table's clear area, ported call for call: the local ped's
 
 /// palmline's freecam frame, exact — inside a script thread of the
 /// title, where the camera natives are safe: birth at the gameplay
@@ -5724,10 +5724,10 @@ impl Game {
 /// GPL-3.0-or-later.
 fn freecam_job(ctx: &scriptthread::Ctx) {
     FREECAM_QUEUED.store(false, Ordering::Relaxed);
-    // A queued tick outlives its welcome: the toggle off destroyed the
-    // camera already — running on would birth it again behind the
-    // teardown's back. (The race before this guard: off, then a stale
-    // tick, then a ghost scripted camera and a frozen player.)
+ // A queued tick outlives its welcome: the toggle off destroyed the
+ // camera already — running on would birth it again behind the
+ // teardown's back. (The race before this guard: off, then a stale
+ // tick, then a ghost scripted camera and a frozen player.)
     if !FREECAM_ON.load(Ordering::Relaxed) {
         return;
     }
@@ -5738,18 +5738,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     let me = [me[0], me[1]];
     let mut cam = FREECAM_CAM.load(Ordering::Relaxed);
     if cam == 0 {
-        // palmline's birth: at the gameplay camera, the entity frozen,
-        // scripted rendering on.
+ // palmline's birth: at the gameplay camera, the entity frozen,
+ // scripted rendering on.
         let Some(at) = nat(GET_GAMEPLAY_CAM_COORD, &[])
             .map(|r| [r[0] as u32, (r[0] >> 32) as u32, r[1] as u32].map(f32::from_bits))
             .filter(|at| at.iter().all(|c| c.is_finite() && c.abs() < 1.0e7))
         else {
             return;
         };
-        // Step logging: the activation crash's last line names the
-        // killing call. The raw return is logged whole — if the camera
-        // is a two-slot reference like every entity of the title, the
-        // second half is in r[1] and masking r[0] is the birth's bug.
+ // Step logging: the activation crash's last line names the
+ // killing call. The raw return is logged whole — if the camera
+ // is a two-slot reference like every entity of the title, the
+ // second half is in r[1] and masking r[0] is the birth's bug.
         log("freecam: creating the camera");
         let raw = nat(CREATE_CAMERA, &[DEFAULT_SCRIPTED_CAMERA, 0]);
         log(&format!("freecam: create answered {raw:?}"));
@@ -5789,18 +5789,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     if !rotation.iter().all(|c| c.is_finite()) {
         return;
     }
-    // No camera writes through the title's transitions: a cutscene or
-    // a black screen is where scripted cameras are torn down behind
-    // the trainer's back, and writing them then is what crashed. The
-    // check comes before EVERY write of the frame — rotation included,
-    // which the earlier order wrote through the transition.
+ // No camera writes through the title's transitions: a cutscene or
+ // a black screen is where scripted cameras are torn down behind
+ // the trainer's back, and writing them then is what crashed. The
+ // check comes before EVERY write of the frame — rotation included,
+ // which the earlier order wrote through the transition.
     let transitioning = nat(IS_CUTSCENE_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0)
         || nat(IS_SCREEN_FADED_OUT, &[]).is_some_and(|r| r[0] & 0xff != 0);
     if transitioning {
-        // Mark the camera for re-birth: when the transition ends the
-        // title has torn the scripted camera down, and writing the dead
-        // handle next frame is the crash. The re-birth at the gameplay
-        // camera is palmline's own recovery.
+ // Mark the camera for re-birth: when the transition ends the
+ // title has torn the scripted camera down, and writing the dead
+ // handle next frame is the crash. The re-birth at the gameplay
+ // camera is palmline's own recovery.
         if cam != 0 {
             FREECAM_CAM.store(0, Ordering::Relaxed);
             log("freecam: transition, the camera is reborn after it");
@@ -5818,7 +5818,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     let menu_open = crate::is_open();
     let mut at = FREECAM_AT.lock().unwrap_or_else(|x| x.into_inner());
     let key = |vk: i32| -> f32 {
-        // SAFETY: a Win32 call with no safety requirements.
+ // SAFETY: a Win32 call with no safety requirements.
         if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16
             & 0x8000
             != 0
@@ -5856,8 +5856,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         at.0[i] += step * (f3[i] * fwd + r3[i] * right + if i == 2 { up } else { 0.0 });
     }
     if !at.0.iter().all(|c| c.is_finite() && c.abs() < 1.0e7) {
-        // The fly math ran away — a non-finite camera place crashes the
-        // renderer. The flight is over rather than the game.
+ // The fly math ran away — a non-finite camera place crashes the
+ // renderer. The flight is over rather than the game.
         drop(at);
         FREECAM_ON.store(false, Ordering::Relaxed);
         log("freecam: non-finite camera place, turned off");
@@ -5865,18 +5865,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
     let xy = u64::from(at.0[0].to_bits()) | (u64::from(at.0[1].to_bits()) << 32);
     nat(SET_CAM_COORD, &[cam, xy, u64::from(at.0[2].to_bits()), 0]);
-    // palmline keeps the world streamed around the camera.
+ // palmline keeps the world streamed around the camera.
     nat(SET_FOCUS_POS_AND_VEL, &[xy, u64::from(at.0[2].to_bits()), 0, 0]);
 }
 
-    /// palmline's freecam off: the scripted rendering and the camera
-    /// destroyed, the focus cleared, the frozen entity released.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's freecam off: the scripted rendering and the camera
+ /// destroyed, the focus cleared, the frozen entity released.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn freecam_off(&self) {
-        // palmline runs every camera native on a script thread — the
-        // main-thread calls the trainer first made took the game down.
+ // palmline runs every camera native on a script thread — the
+ // main-thread calls the trainer first made took the game down.
         if scriptthread::open() {
             scriptthread::post(Want::Any, |ctx| {
                 let cam = FREECAM_CAM.swap(0, Ordering::Relaxed);
@@ -5901,17 +5901,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// palmline's freecam, exact: a scripted camera born at the
-    /// gameplay camera, following its rotation, moved with the fly
-    /// keys while the menu is closed; the player (or his vehicle) is
-    /// frozen for the flight.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's freecam, exact: a scripted camera born at the
+ /// gameplay camera, following its rotation, moved with the fly
+ /// keys while the menu is closed; the player (or his vehicle) is
+ /// frozen for the flight.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn freecam_tick(&self) {
         if !FREECAM_ON.load(Ordering::Relaxed) {
             if FREECAM_CAM.load(Ordering::Relaxed) != 0 {
-                // SAFETY: as above.
+ // SAFETY: as above.
                 unsafe { self.freecam_off() };
             }
             return;
@@ -5922,9 +5922,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             log("freecam: turned off, the script threads are not hooked");
             return;
         }
-        // palmline's architecture: every camera native inside a script
-        // thread. One job in the queue at a time — the moves are
-        // absolute, a skipped tick is no loss.
+ // palmline's architecture: every camera native inside a script
+ // thread. One job in the queue at a time — the moves are
+ // absolute, a skipped tick is no loss.
         if !FREECAM_QUEUED.swap(true, Ordering::Relaxed) {
             scriptthread::post(Want::Any, |ctx| Self::freecam_job(ctx));
         } else {
@@ -5933,21 +5933,21 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
 
-    /// palmline's story characters killable: the peds nearby that are
-    /// persistent characters get their protection flag lifted — the
-    /// toggle off puts it back for every character it turned. Their
-    /// exact chain: ped -> perschar index -> character hash -> flag.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's story characters killable: the peds nearby that are
+ /// persistent characters get their protection flag lifted — the
+ /// toggle off puts it back for every character it turned. Their
+ /// exact chain: ped -> perschar index -> character hash -> flag.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn killable_tick(&self) {
         if !KILLABLE_ON.load(Ordering::Relaxed) {
-            // palmline's restore: every character turned is protected
-            // again, once, when the toggle goes off.
+ // palmline's restore: every character turned is protected
+ // again, once, when the toggle goes off.
             let back =
                 std::mem::take(&mut *KILLABLE_LIST.lock().unwrap_or_else(|e| e.into_inner()));
             for h in back {
-                // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
                 let _ = unsafe { self.native(SET_PERSCHAR_CAN_BE_KILLED, &[h, 0]) };
             }
             return;
@@ -5967,22 +5967,22 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 continue;
             }
             let entity = storage + i * stride as usize;
-            // SAFETY: forwarded from this method's contract; the guid
-            // call on a live pool entity.
+ // SAFETY: forwarded from this method's contract; the guid
+ // call on a live pool entity.
             let h = unsafe { self.entity_guid(entity) };
             if h[0] == 0 {
                 continue;
             }
-            // palmline's chain: the perschar index behind the ped,
-            // then the character hash — zero means not a story ped.
-            // SAFETY: as above.
+ // palmline's chain: the perschar index behind the ped,
+ // then the character hash — zero means not a story ped.
+ // SAFETY: as above.
             let story = unsafe { self.native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &[h[0], h[1]]) }
                 .ok()
                 .filter(|r| r[0] != 0)
                 .and_then(|r| unsafe { self.native(GET_PERSCHAR_INFO_HASH, &[r[0], r[1]]) }.ok())
                 .map_or(0, |r| r[0] & 0xffff_ffff);
             if story != 0 && !made.contains(&story) {
-                // SAFETY: as above; palmline's flag lift.
+ // SAFETY: as above; palmline's flag lift.
                 let _ = unsafe { self.native(SET_PERSCHAR_CAN_BE_KILLED, &[story, 1]) };
                 made.push(story);
             }
@@ -5990,17 +5990,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         *KILLABLE_LIST.lock().unwrap_or_else(|e| e.into_inner()) = made;
     }
 
-    /// palmline's fly/jetpack, exact: gravity and ragdoll off while it
-    /// is on, the camera rotation steers the velocity, W/S forward,
-    /// D/A strafe, Space/Ctrl up and down, Shift a x3 boost — physics
-    /// and collisions stay live, unlike noclip. In a car or with
-    /// noclip on it stands down, as theirs does.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's fly/jetpack, exact: gravity and ragdoll off while it
+ /// is on, the camera rotation steers the velocity, W/S forward,
+ /// D/A strafe, Space/Ctrl up and down, Shift a x3 boost — physics
+ /// and collisions stay live, unlike noclip. In a car or with
+ /// noclip on it stands down, as theirs does.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn fly_tick(&self, _frame: u64) {
         let on = FLY_ON.load(Ordering::Relaxed);
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let me = match unsafe { self.native(PLAYER_PED_ID, &[]) } {
             Ok(me) if me[0] != 0 => [me[0], me[1]],
             _ => {
@@ -6009,9 +6009,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
         let restore = |pinned: bool| {
             if pinned {
-                // SAFETY: as above; palmline's jet_off.
+ // SAFETY: as above; palmline's jet_off.
                 let _ = unsafe { self.native(SET_PED_GRAVITY, &[me[0], me[1], 1]) };
-                // SAFETY: as above.
+ // SAFETY: as above.
                 let _ = unsafe { self.native(SET_PED_CAN_RAGDOLL, &[me[0], me[1], 1]) };
             }
         };
@@ -6019,8 +6019,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             restore(FLY_PINNED.swap(false, Ordering::Relaxed));
             return;
         }
-        // palmline's guard: not in a vehicle, not under noclip.
-        // SAFETY: as above.
+ // palmline's guard: not in a vehicle, not under noclip.
+ // SAFETY: as above.
         let in_car = unsafe { self.native(GET_VEHICLE_PED_IS_IN, &[me[0], me[1], 0]) }
             .is_ok_and(|v| v[0] != 0);
         if in_car || NOCLIP.load(Ordering::Relaxed) {
@@ -6028,12 +6028,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return;
         }
         if !FLY_PINNED.swap(true, Ordering::Relaxed) {
-            // SAFETY: as above; the sticky pin, once per flight.
+ // SAFETY: as above; the sticky pin, once per flight.
             let _ = unsafe { self.native(SET_PED_GRAVITY, &[me[0], me[1], 0]) };
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ = unsafe { self.native(SET_PED_CAN_RAGDOLL, &[me[0], me[1], 0]) };
         }
-        // SAFETY: as above; the camera rotation is a vector.
+ // SAFETY: as above; the camera rotation is a vector.
         let Ok(rot) = (unsafe { self.native(GET_GAMEPLAY_CAM_ROT, &[2]) }) else {
             return;
         };
@@ -6042,7 +6042,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return;
         }
         let key = |vk: i32| -> f32 {
-            // SAFETY: a Win32 call with no safety requirements.
+ // SAFETY: a Win32 call with no safety requirements.
             if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) }
                 as u16
                 & 0x8000
@@ -6075,7 +6075,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             speed * (f3[i] * fwd + r3[i] * right + if i == 2 { up } else { 0.0 })
         });
         if fwd != 0.0 {
-            // SAFETY: as above; palmline faces the flight.
+ // SAFETY: as above; palmline faces the flight.
             let _ = unsafe {
                 self.native(
                     SET_ENTITY_HEADING,
@@ -6083,9 +6083,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )
             };
         }
-        // palmline's vector packing: x/y in the low slot, z in the high.
+ // palmline's vector packing: x/y in the low slot, z in the high.
         let xy = u64::from(v[0].to_bits()) | (u64::from(v[1].to_bits()) << 32);
-        // SAFETY: as above; the velocity is a vector.
+ // SAFETY: as above; the velocity is a vector.
         let _ = unsafe {
             self.native(
                 SET_ENTITY_VELOCITY,
@@ -6094,14 +6094,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's spawn retirement, the spawn flow's own two-step:
-    /// the delete native guesses first, the drop under the map when
-    /// no guess is bound. True when the vehicle is as good as gone.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's spawn retirement, the spawn flow's own two-step:
+ /// the delete native guesses first, the drop under the map when
+ /// no guess is bound. True when the vehicle is as good as gone.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn retire_spawn(&self, veh: [u64; 2]) -> bool {
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[veh[0], veh[1]]) }
             .is_ok_and(|r| r[0] & 0xff != 0);
         if !alive {
@@ -6111,13 +6111,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if self.natives.find(hash).is_none() {
                 continue;
             }
-            // SAFETY: as above; a delete guess takes the two slots.
+ // SAFETY: as above; a delete guess takes the two slots.
             if unsafe { self.native(hash, &[veh[0], veh[1]]) }.is_ok() {
                 return true;
             }
         }
-        // SAFETY: as above; the drop retires it where the delete does
-        // not reach.
+ // SAFETY: as above; the drop retires it where the delete does
+ // not reach.
         let Some(pos) = unsafe { self.native(GET_ENTITY_COORDS, &[veh[0], veh[1], 1]) }.ok() else {
             return false;
         };
@@ -6128,7 +6128,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             u64::from(xb) | (u64::from(yb) << 32),
             u64::from(zf.to_bits()),
         ];
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe {
             self.native(
                 SET_ENTITY_COORDS,
@@ -6138,18 +6138,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         true
     }
 
-    /// palmline's continuous car care: the fix on a slow cadence, the
-    /// clean every frame — both on the car the player is using.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's continuous car care: the fix on a slow cadence, the
+ /// clean every frame — both on the car the player is using.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn car_care_tick(&self, frame: u64) {
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let me = match unsafe { self.native(PLAYER_PED_ID, &[]) } {
             Ok(me) if me[0] != 0 => me,
             _ => return,
         };
-        // SAFETY: as above; the reference is two slots.
+ // SAFETY: as above; the reference is two slots.
         let car = match unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1]]) } {
             Ok(v) if v[0] != 0 => v,
             _ => return,
@@ -6159,20 +6159,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .unwrap_or_else(|e| e.into_inner())
             .contains("vehicle.god");
         if (CAR_FIX_ON.load(Ordering::Relaxed) || god) && frame.is_multiple_of(60) {
-            // SAFETY: as above; palmline's repair, once a second.
+ // SAFETY: as above; palmline's repair, once a second.
             let _ = unsafe { self.native(SET_VEHICLE_FIXED, &[car[0], car[1]]) };
         }
         if god && frame.is_multiple_of(60) {
-            // Indestructible means showroom condition: the damage
-            // switch alone left the engine's life falling and the body
-            // denting, and a vehicle entered after the toggle never got
-            // the invincible marks. Once a second, all of it back.
+ // Indestructible means showroom condition: the damage
+ // switch alone left the engine's life falling and the body
+ // denting, and a vehicle entered after the toggle never got
+ // the invincible marks. Once a second, all of it back.
             for (hash, hp) in [
                 (SET_VEHICLE_ENGINE_HEALTH, F1000),
                 (SET_VEHICLE_BODY_HEALTH, F1000),
                 (SET_VEHICLE_PETROL_TANK_HEALTH, F1000),
             ] {
-                // SAFETY: as above; a float health.
+ // SAFETY: as above; a float health.
                 let _ = unsafe { self.native(hash, &[car[0], car[1], hp]) };
             }
             for (hash, arg) in [
@@ -6181,14 +6181,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 (SET_VEHICLE_PARTS_DAMAGE_ENABLED, 0),
                 (SET_DISABLE_VEHICLE_PETROL_TANK_DAMAGE, 1),
             ] {
-                // SAFETY: as above; each takes the vehicle's slots then its own.
+ // SAFETY: as above; each takes the vehicle's slots then its own.
                 let _ = unsafe { self.native(hash, &[car[0], car[1], arg]) };
             }
         }
         if CAR_CLEAN_ON.load(Ordering::Relaxed) || god {
-            // SAFETY: as above; palmline's sticky clean.
+ // SAFETY: as above; palmline's sticky clean.
             let _ = unsafe { self.native(RESET_ALL_VEHICLE_DIRT, &[car[0], car[1]]) };
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ = unsafe { self.native(REMOVE_DECALS_FROM_VEHICLE, &[car[0], car[1]]) };
             for id in [
                 SET_VEHICLE_DIRT_LEVEL,
@@ -6196,19 +6196,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 SET_INTERIOR_DIRT_LEVEL,
                 SET_VEHICLE_WET_LEVEL,
             ] {
-                // SAFETY: as above; the level natives take the float bits.
+ // SAFETY: as above; the level natives take the float bits.
                 let _ = unsafe { self.native(id, &[car[0], car[1], F0]) };
             }
         }
     }
 
-    /// palmline's scriptspawn machine, once a frame while jobs wait:
-    /// the submits and the polls themselves run inside the title's
-    /// script threads (posted with [`scriptthread::post`]) — this only
-    /// collects their answers and configures the landed peds.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's scriptspawn machine, once a frame while jobs wait:
+ /// the submits and the polls themselves run inside the title's
+ /// script threads (posted with [`scriptthread::post`]) — this only
+ /// collects their answers and configures the landed peds.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn spawn_poll(&self, frame: u64) {
         use std::sync::mpsc::TryRecvError;
         let mut jobs = SPAWN_JOBS.lock().unwrap_or_else(|e| e.into_inner());
@@ -6299,7 +6299,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             log(&format!("scriptspawn: ped {ped:x?} is in the world"));
                             match kind {
                                 1 => {
-                                    // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
                                     unsafe { self.setup_guard(ped) };
                                     GUARDS_LIST
                                         .lock()
@@ -6307,17 +6307,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                         .push(ped);
                                 }
                                 3 => {
-                                    // SAFETY: as above.
+ // SAFETY: as above.
                                     unsafe { self.setup_enemy(ped) };
                                 }
                                 4 => {
-                                    // The saved body: the player goes in, the
-                                    // protagonist kept for Back to yourself.
-                                    // SAFETY: as above.
+ // The saved body: the player goes in, the
+ // protagonist kept for Back to yourself.
+ // SAFETY: as above.
                                     let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
                                         .ok()
                                         .filter(|m| m[0] != 0);
-                                    // SAFETY: as above.
+ // SAFETY: as above.
                                     if let Some(me) = me
                                         && unsafe { self.swap_guard() }.is_ok()
                                         && unsafe { self.become_ped([me[0], me[1]], ped) }
@@ -6330,8 +6330,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                         save_body(Some(model));
                                         log("scriptspawn: the saved body is taken");
                                     } else {
-                                        // This ped was created only for the failed
-                                        // character switch; retire it before retrying.
+ // This ped was created only for the failed
+ // character switch; retire it before retrying.
                                         let _ = unsafe {
                                             self.native(
                                                 SET_ENTITY_AS_MISSION_ENTITY,
@@ -6356,7 +6356,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                     }
                                 }
                                 _ => {
-                                    // SAFETY: as above.
+ // SAFETY: as above.
                                     unsafe { self.setup_plain(ped) };
                                 }
                             }
@@ -6371,9 +6371,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         continue;
                     }
                     if waiting.is_none() {
-                        // palmline's poll, posted to the owning thread:
-                        // a done task (status 5) gives up its entity
-                        // after the pin is released in there.
+ // palmline's poll, posted to the owning thread:
+ // a done task (status 5) gives up its entity
+ // after the pin is released in there.
                         let (tx, rx) = std::sync::mpsc::channel();
                         scriptthread::post(Want::Thread(thread), move |ctx| {
                             let answer = (|| {
@@ -6384,12 +6384,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                     return Some(PollAnswer::NotYet);
                                 }
                                 let mut h = holder;
-                                // SAFETY: the title's own unpin at its
-                                // fixed place, palmline's exact use.
+ // SAFETY: the title's own unpin at its
+ // fixed place, palmline's exact use.
                                 let unpin: unsafe extern "win64" fn(*mut u64) = unsafe {
                                     std::mem::transmute(ctx.base() + TASK_UNPIN_RVA as usize)
                                 };
-                                // SAFETY: as above.
+ // SAFETY: as above.
                                 unsafe { unpin(h.as_mut_ptr()) };
                                 let err =
                                     u64::from_le_bytes(q[0x20..0x28].try_into().unwrap_or([0; 8]));
@@ -6421,11 +6421,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         *jobs = keep;
     }
 
-    /// palmline's ped creation, posted to a script thread whose
-    /// program owns the ped task type: the token walk, the create
-    /// command, the pin — nothing of it answers on the main thread,
-    /// so nothing of it runs here. The job's channel lands in
-    /// [`SPAWN_JOBS`] for the poll.
+ /// palmline's ped creation, posted to a script thread whose
+ /// program owns the ped task type: the token walk, the create
+ /// command, the pin — nothing of it answers on the main thread,
+ /// so nothing of it runs here. The job's channel lands in
+ /// [`SPAWN_JOBS`] for the poll.
     fn post_ped_spawn(model: u64, i: usize, p: [f32; 3], frame: u64, kind: u8, restore: bool) {
         let (tx, rx) = std::sync::mpsc::channel();
         scriptthread::post(Want::OwnsType(PED_TASK), move |ctx| {
@@ -6437,9 +6437,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     script_program(block).ok_or("the script program did not answer".to_string())?;
                 let token = task_token(prog, PED_TASK)
                     .ok_or("no ped task type in this script program".to_string())?;
-                // palmline's golden-angle ring around the player, the
-                // ground probed at the spot so the ped does not land
-                // under a slope or a not-yet-streamed floor.
+ // palmline's golden-angle ring around the player, the
+ // ground probed at the spot so the ped does not land
+ // under a slope or a not-yet-streamed floor.
                 let a = i as f32 * 2.399_963;
                 let r = 3.0 + (i as f32).sqrt();
                 let (x, y) = (p[0] + r * a.cos(), p[1] + r * a.sin());
@@ -6462,7 +6462,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 } else {
                     p[2] + 1.0
                 };
-                // palmline's exact cell list.
+ // palmline's exact cell list.
                 let cells = [
                     model,
                     xy,
@@ -6486,11 +6486,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     return Err("the create command gave no task".to_string());
                 }
                 let mut holder = [0u64; 4];
-                // SAFETY: the title's own pin at its fixed place,
-                // palmline's exact use; the holder outlives the call.
+ // SAFETY: the title's own pin at its fixed place,
+ // palmline's exact use; the holder outlives the call.
                 let pin: unsafe extern "win64" fn(*mut u64, u64) =
                     unsafe { std::mem::transmute(ctx.base() + TASK_PIN_RVA as usize) };
-                // SAFETY: as above.
+ // SAFETY: as above.
                 unsafe { pin(holder.as_mut_ptr(), task as u64) };
                 if holder[0] as u32 == 0 {
                     return Err("could not hold the task".to_string());
@@ -6515,8 +6515,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             });
     }
 
-    /// palmline's copy-nearest: the closest ped's model key, read from
-    /// its memory (the model is at the entity's +0x20, key at +0x60).
+ /// palmline's copy-nearest: the closest ped's model key, read from
+ /// its memory (the model is at the entity's +0x20, key at +0x60).
     fn nearest_ped_model(&self) -> Option<u64> {
         let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA).filter(|&p| p > 0x10000)? as usize;
         let at = self.entity_pos(ped_ptr)?;
@@ -6538,8 +6538,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if d >= 60.0 || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
-            // palmline's exact chain: the model pointer at +0x20, the
-            // key at its +0x60.
+ // palmline's exact chain: the model pointer at +0x20, the
+ // key at its +0x60.
             let Some(m) = mem::read_u64(entity + 0x20).filter(|&v| v > 0x10000) else {
                 continue;
             };
@@ -6551,20 +6551,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         best.map(|(_, k)| k)
     }
 
-    /// palmline's plain spawn: the ped stands its ground (kept on
-    /// task), a cop is armed — then let go, the world's own.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's plain spawn: the ped stands its ground (kept on
+ /// task), a cop is armed — then let go, the world's own.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn setup_plain(&self, ped: [u64; 2]) {
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let _ = unsafe { self.native(0x09FD_360B_8BF3_4B0C, &[ped[0], ped[1], 1]) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe { self.native(TASK_STAND_STILL, &[ped[0], ped[1], 0xffff_ffff]) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe { self.native(0xF043_FD10_68E2_C789, &[ped[0], ped[1], 1]) };
         let mut gone = ped;
-        // SAFETY: as above; the native takes the guid by pointer.
+ // SAFETY: as above; the native takes the guid by pointer.
         let _ = unsafe {
             self.native(
                 0xC9AB_631C_DA6A_22BD,
@@ -6573,18 +6573,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's enemy: the assault loadout, then combat against the
-    /// player — the arena improvised.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's enemy: the assault loadout, then combat against the
+ /// player — the arena improvised.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn setup_enemy(&self, ped: [u64; 2]) {
         let h = |s: &str| u64::from(joaat(s));
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.map_or([0, 0], |r| [r[0], r[1]]);
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe { self.native(0x09FD_360B_8BF3_4B0C, &[ped[0], ped[1], 1]) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe {
             self.native(
                 GIVE_WEAPON_COLLECTION,
@@ -6596,18 +6596,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 ],
             )
         };
-        // palmline's keep-task so the fight survives the spawn.
-        // SAFETY: as above.
+ // palmline's keep-task so the fight survives the spawn.
+ // SAFETY: as above.
         let _ = unsafe {
             self.native(
                 TASK_COMBAT_PED,
                 &[ped[0], ped[1], me[0], me[1], 0, 0, 0xffff_ffff, 0],
             )
         };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe { self.native(0xF043_FD10_68E2_C789, &[ped[0], ped[1], 1]) };
         let mut gone = ped;
-        // SAFETY: as above; the native takes the guid by pointer.
+ // SAFETY: as above; the native takes the guid by pointer.
         let _ = unsafe {
             self.native(
                 0xC9AB_631C_DA6A_22BD,
@@ -6616,25 +6616,25 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's bodyguard configuration, exact: mission entity, the
-    /// combat and accuracy strings, the player's own group joined —
-    /// the group is what makes them follow, on foot and into cars —
-    /// then armed with the assault loadout and let go.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's bodyguard configuration, exact: mission entity, the
+ /// combat and accuracy strings, the player's own group joined —
+ /// the group is what makes them follow, on foot and into cars —
+ /// then armed with the assault loadout and let go.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn setup_guard(&self, ped: [u64; 2]) {
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.map_or([0, 0], |r| [r[0], r[1]]);
         let e = |id: u64, rest: &[u64]| {
             let mut c = vec![ped[0], ped[1]];
             c.extend_from_slice(rest);
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ = unsafe { self.native(id, &c) };
         };
         let h = |s: &str| u64::from(joaat(s));
         let f = |x: f32| u64::from(x.to_bits());
-        // palmline's unfreeze first: no waiting on the collision.
+ // palmline's unfreeze first: no waiting on the collision.
         e(0x09FD_360B_8BF3_4B0C, &[1]);
         e(0xF7D1_A791_23E6_3D77, &[1, 1]);
         e(0x3AF3_ADE1_3DC2_D490, &[0]);
@@ -6646,7 +6646,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         e(0x6DD4_FCE4_5896_28AC, &[0, 0]);
         e(0xEE48_4EF5_2885_1B79, &[f(2.0)]);
         e(0x7D62_226D_37F5_8B53, &[h("rel_player_ally")]);
-        // palmline's combat attributes: can use cover, not defensive.
+ // palmline's combat attributes: can use cover, not defensive.
         e(0xF86A_1FE6_6088_6B8C, &[7, 1]);
         e(0xF86A_1FE6_6088_6B8C, &[8, 0]);
         e(0x9268_240B_6075_56B2, &[0]);
@@ -6654,29 +6654,29 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         for seg in 0..4u64 {
             e(0xEA8C_9C6A_E5A5_C392, &[seg, 1]);
         }
-        // SAFETY: as above; the see-through-walls link to the player.
+ // SAFETY: as above; the see-through-walls link to the player.
         let _ =
             unsafe { self.native(0xC753_288C_9B02_4633, &[me[0], me[1], ped[0], ped[1], 1, 0]) };
         e(0x5002_B783_FE5F_3AED, &[0xE0D2_835F]);
-        // SAFETY: as above; the player's group index.
+ // SAFETY: as above; the player's group index.
         let group = unsafe { self.native(0x4B18_598A_0E9D_1ECC, &[me[0], me[1]]) }
             .map_or([0, 0], |r| [r[0], r[1]]);
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe { self.native(0x4E6F_915D_5756_A313, &[group[0], group[1], 1]) };
         e(0x4C0D_B9B8_D1D0_BDBF, &[group[0], group[1], 1]);
         e(0xBF11_3FA5_B6CE_F325, &[1]);
-        // palmline's relationships: the player's allies hate the
-        // player's enemies, both ways.
+ // palmline's relationships: the player's allies hate the
+ // player's enemies, both ways.
         for enemy in ["rel_player_enemy", "hates_player"] {
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ =
                 unsafe { self.native(0xC8A5_C852_40DA_1476, &[5, h("rel_player_ally"), h(enemy)]) };
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ =
                 unsafe { self.native(0xC8A5_C852_40DA_1476, &[5, h(enemy), h("rel_player_ally")]) };
         }
-        // The armament: the assault loadout, the best weapon drawn.
-        // SAFETY: as above.
+ // The armament: the assault loadout, the best weapon drawn.
+ // SAFETY: as above.
         let _ = unsafe {
             self.native(
                 GIVE_WEAPON_COLLECTION,
@@ -6688,20 +6688,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 ],
             )
         };
-        // SAFETY: as above.
+ // SAFETY: as above.
         if let Some(w) = unsafe { self.native(0x7477_751D_7B7C_1671, &[ped[0], ped[1], 0, 1]) }
             .ok()
             .map(|r| r[0] & 0xffff_ffff)
             .filter(|&w| w != 0)
         {
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ =
                 unsafe { self.native(0xAB68_83F3_5209_6D4D, &[ped[0], ped[1], w, 1, 0, 0, 0, 4]) };
         }
-        // palmline's let-go: the ped is the world's now, the title
-        // cleans it up when it is far.
+ // palmline's let-go: the ped is the world's now, the title
+ // cleans it up when it is far.
         let mut gone = ped;
-        // SAFETY: as above; the native takes the guid by pointer.
+ // SAFETY: as above; the native takes the guid by pointer.
         let _ = unsafe {
             self.native(
                 0xC9AB_631C_DA6A_22BD,
@@ -6710,27 +6710,27 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's riot: every couple of seconds the people within 40 m
-    /// — never the player, never a mission entity — are armed and set
-    /// on each other, a dozen new rioters a pass; off, the turned ones
-    /// are calmed. Chaos without a spawn: the crowd is the city's own.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's riot: every couple of seconds the people within 40 m
+ /// — never the player, never a mission entity — are armed and set
+ /// on each other, a dozen new rioters a pass; off, the turned ones
+ /// are calmed. Chaos without a spawn: the crowd is the city's own.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn riot_tick(&self, frame: u64) {
         let on = RIOT_ON.load(Ordering::Relaxed);
         if !on {
-            // The calm-down: palmline clears the combat task of every
-            // ped it turned, once, when the toggle goes off.
+ // The calm-down: palmline clears the combat task of every
+ // ped it turned, once, when the toggle goes off.
             let calm = std::mem::take(&mut *RIOTERS.lock().unwrap_or_else(|e| e.into_inner()));
             for p in calm {
-                // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
                 if unsafe { self.native(DOES_ENTITY_EXIST, &[p[0], p[1]]) }
                     .is_ok_and(|r| r[0] & 0xff != 0)
                 {
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     let _ = unsafe { self.native(CLEAR_PED_TASKS, &[p[0], p[1], 1, 0]) };
-                    // SAFETY: as above.
+ // SAFETY: as above.
                     let _ = unsafe { self.native(SET_PED_KEEP_TASK, &[p[0], p[1], 0]) };
                 }
             }
@@ -6749,17 +6749,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let Some(slots) = self.pool_slots(capacity, slots_addr) else {
             return;
         };
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
             .ok()
             .filter(|r| r[0] != 0);
         let Some(me) = me else { return };
         let yes = |hash: u64, args: &[u64]| -> bool {
-            // SAFETY: as above.
+ // SAFETY: as above.
             unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
         };
-        // palmline's filter: exists, alive, human, not a player, within
-        // 40 m, not a mission entity — the crowd.
+ // palmline's filter: exists, alive, human, not a player, within
+ // 40 m, not a mission entity — the crowd.
         let mut crowd: Vec<[u64; 2]> = Vec::new();
         for (i, &slot) in slots.iter().enumerate() {
             if crowd.len() >= 64 {
@@ -6795,8 +6795,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if crowd.len() < 2 {
             return;
         }
-        // palmline's pairing: each new rioter fights another of the
-        // crowd, picked away from itself; a dozen new ones a pass.
+ // palmline's pairing: each new rioter fights another of the
+ // crowd, picked away from itself; a dozen new ones a pass.
         let old: Vec<[u64; 2]> = RIOTERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let turn = frame as usize;
         let mut made = Vec::new();
@@ -6808,36 +6808,36 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         {
             let t = crowd[(i + 1 + turn % (crowd.len() - 1)) % crowd.len()];
             let (lo, loadout) = (u64::from(joaat("lo_criminal")), u64::from(joaat("loadout")));
-            // SAFETY: as above; palmline's exact armament and task.
+ // SAFETY: as above; palmline's exact armament and task.
             let _ = unsafe { self.native(GIVE_WEAPON_COLLECTION, &[h[0], h[1], lo, loadout]) };
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ = unsafe {
                 self.native(
                     TASK_COMBAT_PED,
                     &[h[0], h[1], t[0], t[1], 0, 0, 0xffff_ffff, 0],
                 )
             };
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ = unsafe { self.native(SET_PED_KEEP_TASK, &[h[0], h[1], 1]) };
             made.push(h);
         }
         if !made.is_empty() {
             let mut all = RIOTERS.lock().unwrap_or_else(|e| e.into_inner());
             all.extend(made);
-            // palmline's cap: 200 tracked, the oldest forgotten.
+ // palmline's cap: 200 tracked, the oldest forgotten.
             let extra = all.len().saturating_sub(200);
             all.drain(..extra);
         }
     }
 
-    /// palmline's body-switch guards: no switch while one goes on, in
-    /// a cutscene, on a mission's GPS route or in a car.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's body-switch guards: no switch while one goes on, in
+ /// a cutscene, on a mission's GPS route or in a car.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn swap_guard(&self) -> Result<(), String> {
         let yes = |hash: u64, args: &[u64]| -> bool {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
         };
         if yes(IS_PLAYER_SWITCH_IN_PROGRESS, &[]) || yes(CHARACTER_IS_SWITCHING, &[]) {
@@ -6846,17 +6846,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if yes(IS_CUTSCENE_PLAYING, &[]) || yes(IS_SCREEN_FADED_OUT, &[]) {
             return Err("not during a cutscene".into());
         }
-        // palmline's mission slots: a route in one is a mission going on.
+ // palmline's mission slots: a route in one is a mission going on.
         if [1u64, 2, 3]
             .iter()
             .any(|&s| yes(HAS_ROUTE_IN_GPS_SLOT, &[s]))
         {
             return Err("not during a mission".into());
         }
-        // SAFETY: as above.
+ // SAFETY: as above.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
         if me[0] != 0 {
-            // SAFETY: as above.
+ // SAFETY: as above.
             if unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0]) }
                 .is_ok_and(|r| r[0] != 0)
             {
@@ -6866,18 +6866,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         Ok(())
     }
 
-    /// palmline's become: the target stepped aside of the player, then
-    /// the title's own player-to-ped switch; true when the ped answers
-    /// as the player afterwards.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
-    /// palmline's swap.rs busy(): every state in which a body change
-    /// corrupts the title. In a vehicle is the crash the user hit —
-    /// CHANGE_PLAYER_TO_PED while seated tears the possession state.
+ /// palmline's become: the target stepped aside of the player, then
+ /// the title's own player-to-ped switch; true when the ped answers
+ /// as the player afterwards.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
+ /// palmline's swap.rs busy(): every state in which a body change
+ /// corrupts the title. In a vehicle is the crash the user hit —
+ /// CHANGE_PLAYER_TO_PED while seated tears the possession state.
     unsafe fn swap_busy(&self, me: [u64; 2]) -> Option<&'static str> {
         let yes = |id: u64, args: &[u64]| {
-            // SAFETY: forwarded from the caller's contract.
+ // SAFETY: forwarded from the caller's contract.
             unsafe { self.native(id, args) }.is_ok_and(|r| r[0] & 0xff != 0)
         };
         if yes(IS_PLAYER_SWITCH_IN_PROGRESS, &[]) || yes(CHARACTER_IS_SWITCHING, &[]) {
@@ -6886,7 +6886,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if yes(IS_CUTSCENE_PLAYING, &[]) || yes(IS_SCREEN_FADED_OUT, &[]) {
             return Some("not during a cutscene");
         }
-        // SAFETY: as above; a nonzero first slot is a live vehicle.
+ // SAFETY: as above; a nonzero first slot is a live vehicle.
         let in_car = unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0]) }
             .is_ok_and(|r| r[0] != 0);
         if in_car {
@@ -6896,21 +6896,21 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
     unsafe fn become_ped(&self, me: [u64; 2], p: [u64; 2]) -> bool {
-        // SAFETY: same contract as the body below.
+ // SAFETY: same contract as the body below.
         if unsafe { self.swap_busy(me) }.is_some() {
             return false;
         }
-        // palmline's side step: 1.5 m off the player's own position,
-        // packed as the title's Vector3 slots are.
+ // palmline's side step: 1.5 m off the player's own position,
+ // packed as the title's Vector3 slots are.
         let side_xy = u64::from(1.5f32.to_bits());
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         if let Ok(w) = unsafe {
             self.native(
                 GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS,
                 &[me[0], me[1], side_xy, 0],
             )
         } {
-            // SAFETY: as above; palmline's exact slot list.
+ // SAFETY: as above; palmline's exact slot list.
             let _ = unsafe {
                 self.native(
                     SET_ENTITY_COORDS,
@@ -6928,31 +6928,31 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )
             };
         }
-        // menyoo's carry-over: the inventory leaves with the player.
-        // Every catalogued weapon the departing body holds is queued
-        // for the new one; the tick hands them over one by one.
+ // menyoo's carry-over: the inventory leaves with the player.
+ // Every catalogued weapon the departing body holds is queued
+ // for the new one; the tick hands them over one by one.
         let owned: Vec<u32> = WEAPONS
             .iter()
             .filter(|&&(h, _, _)| unsafe { self.owns_weapon(me, h) })
             .map(|&(h, _, _)| h)
             .collect();
         *WEAPON_CARRY.lock().unwrap_or_else(|e| e.into_inner()) = owned;
-        // SAFETY: as above; GET_PLAYER_INDEX takes no arguments.
+ // SAFETY: as above; GET_PLAYER_INDEX takes no arguments.
         let player = unsafe { self.native(GET_PLAYER_INDEX, &[]) }.map_or(0, |r| r[0]);
-        // SAFETY: as above.
+ // SAFETY: as above.
         let _ = unsafe { self.native(CHANGE_PLAYER_TO_PED, &[player, p[0], p[1], 0, 0, 0]) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let ok = unsafe { self.native(PLAYER_PED_ID, &[]) }.is_ok_and(|r| [r[0], r[1]] == p);
         if ok {
-            // The body just left kept the player's friendship — it
-            // followed its old owner around like a bodyguard. Back to
-            // plain-NPC life palmline-style: tasks cleared, blocking
-            // off, the civilian relationship group and a wander.
-            // A departed body whose model is Jason or Lucia is a
-            // catalogue clone: left wandering it would stand there as a
-            // double of the player's own lead. Clones are deleted —
-            // but never the ORIGINAL body, which Back to yourself
-            // still needs. Other bodies wander off as plain NPCs.
+ // The body just left kept the player's friendship — it
+ // followed its old owner around like a bodyguard. Back to
+ // plain-NPC life palmline-style: tasks cleared, blocking
+ // off, the civilian relationship group and a wander.
+ // A departed body whose model is Jason or Lucia is a
+ // catalogue clone: left wandering it would stand there as a
+ // double of the player's own lead. Clones are deleted —
+ // but never the ORIGINAL body, which Back to yourself
+ // still needs. Other bodies wander off as plain NPCs.
             let original = *SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner());
             let clone = CURRENT_BODY_KEY
                 .lock()
@@ -6960,7 +6960,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .is_some_and(|k| is_protagonist_model(k))
                 && original != Some(me);
             let v = u64::from(40000.0f32.to_bits());
-            // SAFETY: as above; each takes the ped's two slots first.
+ // SAFETY: as above; each takes the ped's two slots first.
             unsafe {
                 if clone {
                     let _ = self.native(CLEAR_PED_TASKS, &[me[0], me[1], 1, 0]);
@@ -6982,20 +6982,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         ok
     }
 
-    /// palmline's super strength: the melee target whose health drops
-    /// to the player's damage is ragdolled away at 18 m/s and up at 7.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's super strength: the melee target whose health drops
+ /// to the player's damage is ragdolled away at 18 m/s and up at 7.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn strength_tick(&self) {
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let Ok(me) = (unsafe { self.native(PLAYER_PED_ID, &[]) }) else {
             return;
         };
         if me[0] == 0 {
             return;
         }
-        // SAFETY: as above; the ped's melee lock-on target.
+ // SAFETY: as above; the ped's melee lock-on target.
         let Some(t) = unsafe { self.native(GET_MELEE_TARGET_FOR_PED, &[me[0], me[1]]) }
             .ok()
             .map(|r| [r[0], r[1]])
@@ -7003,7 +7003,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         else {
             return;
         };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let hp =
             unsafe { self.native(GET_ENTITY_HEALTH, &[t[0], t[1]]) }.map_or(0, |r| r[0] as u32);
         let hit = {
@@ -7012,7 +7012,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             *s = (t, hp);
             hit
         };
-        // SAFETY: as above.
+ // SAFETY: as above.
         if !hit
             || !unsafe {
                 self.native(
@@ -7024,9 +7024,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         {
             return;
         }
-        // The push's direction: from the player to the target in the
-        // plane, palmline's packing (x and y share a slot).
-        // SAFETY: as above.
+ // The push's direction: from the player to the target in the
+ // plane, palmline's packing (x and y share a slot).
+ // SAFETY: as above.
         let coords = |h: [u64; 2]| unsafe { self.native(GET_ENTITY_COORDS, &[h[0], h[1], 0]) }.ok();
         let (Some(a), Some(b)) = (coords([me[0], me[1]]), coords(t)) else {
             return;
@@ -7047,25 +7047,25 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 &[t[0], t[1], 1, xy, z, 0, 0, 1, 0][..],
             ),
         ] {
-            // SAFETY: as above.
+ // SAFETY: as above.
             let _ = unsafe { self.native(hash, args) };
         }
     }
 
-    /// palmline's ESP scan: the pools' entities in range, projected by
-    /// the camera matrix straight from the title's memory (their unpack
-    /// and projection math), classified by the title's natives — police
-    /// blue, hostile red, dead grey, vehicles amber, the rest white;
-    /// the vehicle the player sits in is not drawn. At most 40 of each
-    /// pool, nearest slots first.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// palmline's ESP scan: the pools' entities in range, projected by
+ /// the camera matrix straight from the title's memory (their unpack
+ /// and projection math), classified by the title's natives — police
+ /// blue, hostile red, dead grey, vehicles amber, the rest white;
+ /// the vehicle the player sits in is not drawn. At most 40 of each
+ /// pool, nearest slots first.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn esp_scan(&self, mode: usize) -> Vec<EspMark> {
         let mut out: Vec<EspMark> = Vec::new();
-        // The camera matrix and fov (palmline's layout: right, forward,
-        // up, the packed position, the fov at +0x50), the aspect from
-        // the render size.
+ // The camera matrix and fov (palmline's layout: right, forward,
+ // up, the packed position, the fov at +0x50), the aspect from
+ // the render size.
         let Some(cb) = mem::read_vec(self.base + ESP_CAMERA_RVA, 0x54) else {
             return out;
         };
@@ -7093,7 +7093,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )
             })
         };
-        // The local ped: its position centres the range; itself never drawn.
+ // The local ped: its position centres the range; itself never drawn.
         let Some(ped_ptr) = mem::read_u64(self.base + LOCAL_PED_RVA).filter(|&p| p > 0x10000)
         else {
             return out;
@@ -7102,7 +7102,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let Some(at) = self.entity_pos(ped_ptr) else {
             return out;
         };
-        // SAFETY: forwarded from this method's contract.
+ // SAFETY: forwarded from this method's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
             .ok()
             .filter(|r| r[0] != 0);
@@ -7141,8 +7141,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if dist2 > r2 {
                     continue;
                 }
-                // The archetype and the rotation rows, one read covering
-                // +0x20..+0x70; the bounding box is the archetype's.
+ // The archetype and the rotation rows, one read covering
+ // +0x20..+0x70; the bounding box is the archetype's.
                 let Some(head) = mem::read_vec(entity + 0x20, 0x50) else {
                     continue;
                 };
@@ -7163,9 +7163,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if !vehicle {
                     (lo[0], hi[0], lo[1], hi[1]) = (-0.3, 0.3, -0.25, 0.25);
                 }
-                // palmline's screen box: the eight corners through the
-                // entity's rotation, projected; one behind the camera
-                // drops the entity.
+ // palmline's screen box: the eight corners through the
+ // entity's rotation, projected; one behind the camera
+ // drops the entity.
                 let (mut l, mut tt, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
                 let mut projected = true;
                 for k in 0..8 {
@@ -7189,14 +7189,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if !projected || !(r > 0.0 && b > 0.0 && l < 1.0 && tt < 1.0 && r - l < 1.0) {
                     continue;
                 }
-                // The classification: the entity's guid for the natives,
-                // palmline's tags — a vehicle's police and mine, a ped's
-                // dead first, then hostile (in combat with the player or
-                // hate-level relationship) and cop.
+ // The classification: the entity's guid for the natives,
+ // palmline's tags — a vehicle's police and mine, a ped's
+ // dead first, then hostile (in combat with the player or
+ // hate-level relationship) and cop.
                 let h = unsafe { self.entity_guid(entity) };
                 let yes = |hash: u64, args: &[u64]| -> bool {
-                    // SAFETY: forwarded from this method's contract; the
-                    // natives take the entity references they read.
+ // SAFETY: forwarded from this method's contract; the
+ // natives take the entity references they read.
                     unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
                 let mut tag = 0u8;
@@ -7210,7 +7210,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     } else if yes(IS_PED_DEAD_OR_DYING, &[h[0], h[1], 1]) {
                         tag |= ESP_DEAD;
                     } else {
-                        // SAFETY: as above.
+ // SAFETY: as above.
                         let hostile = yes(IS_PED_IN_COMBAT, &[h[0], h[1], me[0], me[1]])
                             || unsafe {
                                 self.native(
@@ -7230,8 +7230,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if mine {
                     continue;
                 }
-                // palmline's colours: dead grey, police blue, hostile
-                // red, vehicles amber, the rest white.
+ // palmline's colours: dead grey, police blue, hostile
+ // red, vehicles amber, the rest white.
                 let colour = if tag & ESP_DEAD != 0 {
                     [0x8a, 0x8a, 0x8a]
                 } else if tag & ESP_POLICE != 0 {
@@ -7253,8 +7253,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         label += name;
                     }
                 }
-                // The vehicle's name under the distance when the model
-                // hash is the catalog's (palmline's second line).
+ // The vehicle's name under the distance when the model
+ // hash is the catalog's (palmline's second line).
                 let mut sub = String::new();
                 if vehicle {
                     static NAMES: OnceLock<std::collections::HashMap<u64, &'static str>> =
@@ -7286,40 +7286,40 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         out
     }
 
-    /// grid position is the centre; the vehicle pool gives up to 30
-    /// ambient cars and the ped pool up to 10 ambient peds inside the
-    /// radius — same +0xE8 nibble filter, same script-owner and
-    /// non-random-occupant checks, same delete functions. No native
-    /// is called per entity: positions come from the sector grid.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// grid position is the centre; the vehicle pool gives up to 30
+ /// ambient cars and the ped pool up to 10 ambient peds inside the
+ /// radius — same +0xE8 nibble filter, same script-owner and
+ /// non-random-occupant checks, same delete functions. No native
+ /// is called per entity: positions come from the sector grid.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn clear_area(&self) -> Result<String, String> {
         let radius = f32::from_bits(CLEAR_RADIUS.load(Ordering::Relaxed) as u32);
         let r2 = radius * radius;
-        // The local ped's entity pointer — the table's `[addr_local_ped]`
-        // dereference — and its grid position as the centre.
+ // The local ped's entity pointer — the table's `[addr_local_ped]`
+ // dereference — and its grid position as the centre.
         let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
             .filter(|&p| p > 0x10000)
             .ok_or("no local ped pointer")? as usize;
         let Some([x, y, z]) = self.entity_pos(ped_ptr) else {
             return Err("the local ped has no position".into());
         };
-        // The car the player sits in keeps its guid for the skip; the
-        // ped's own natives answer it (best effort: no vehicle, no skip).
+ // The car the player sits in keeps its guid for the skip; the
+ // ped's own natives answer it (best effort: no vehicle, no skip).
         let mut skip = [0u64; 2];
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         if let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) }
             && me[0] != 0
-            // SAFETY: as above; GET_VEHICLE_PED_IS_IN takes the ped's
-            // reference and a flag.
+ // SAFETY: as above; GET_VEHICLE_PED_IS_IN takes the ped's
+ // reference and a flag.
             && let Ok(v) = unsafe { self.native(GET_VEHICLE_PED_IS_IN, &[me[0], me[1], 0]) }
             && v[0] != 0
         {
             skip = [v[0], v[1]];
         }
-        // The table's own functions, at their table offsets — each is
-        // only called when its address lands inside the image.
+ // The table's own functions, at their table offsets — each is
+ // only called when its address lands inside the image.
         let in_image = |rva: usize| {
             let at = self.base + rva;
             at >= self.base && at < self.base + self.size
@@ -7338,8 +7338,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let ped_delete: Option<unsafe extern "win64" fn(usize, u64)> = in_image(PED_DELETE_RVA)
             .then(|| unsafe { std::mem::transmute(self.base + PED_DELETE_RVA) });
         const MASK: u32 = 0x1FFFF;
-        // The rejection counts per gate, logged at the end: a sweep that
-        // deletes nothing says exactly which filter ate every entity.
+ // The rejection counts per gate, logged at the end: a sweep that
+ // deletes nothing says exactly which filter ate every entity.
         let mut gate_flags = 0u32;
         let mut gate_owner = 0u32;
         let mut gate_candel = 0u32;
@@ -7367,8 +7367,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     continue;
                 }
                 let entity = storage + i * stride as usize;
-                // palmline's ambient filter: +0xE8 bits 18-21 in
-                // 1..=5 — script-owned or mission entities stay.
+ // palmline's ambient filter: +0xE8 bits 18-21 in
+ // 1..=5 — script-owned or mission entities stay.
                 let Some(flags) = mem::read_u32(entity + 0xE8) else {
                     continue;
                 };
@@ -7389,16 +7389,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if dx * dx + dy * dy + dz * dz > r2 {
                     continue;
                 }
-                // The slot must still hold the same value before the
-                // entity is used.
+ // The slot must still hold the same value before the
+ // entity is used.
                 if mem::read_u32(slots_addr + i * 4) != Some(slot) {
                     continue;
                 }
-                // No script owner, and for vehicles no non-random
-                // occupancy — the table's two guards.
+ // No script owner, and for vehicles no non-random
+ // occupancy — the table's two guards.
                 if let Some(f) = owner
-                    // SAFETY: the title's own function on a live pool
-                    // entity that passed every check above.
+ // SAFETY: the title's own function on a live pool
+ // entity that passed every check above.
                     && unsafe { f(entity) } != 0
                 {
                     *gate_owner += 1;
@@ -7406,36 +7406,36 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
                 if is_vehicle
                     && let (Some(f), Some(slot_id)) = (nonrand, mem::read_u32(entity + 0x9C))
-                    // SAFETY: as above; the occupancy word's reader.
+ // SAFETY: as above; the occupancy word's reader.
                     && (unsafe { f(slot_id) } & 0xFF) != 0
                 {
                     continue;
                 }
                 if is_vehicle {
-                    // The player's own car is found by guid — the one
-                    // native pair it takes, only for survivors.
+ // The player's own car is found by guid — the one
+ // native pair it takes, only for survivors.
                     if skip[0] != 0 {
-                        // SAFETY: as above; the guid call on a live
-                        // pool entity.
+ // SAFETY: as above; the guid call on a live
+ // pool entity.
                         let guid = unsafe { self.entity_guid(entity) };
                         if guid == skip {
                             continue;
                         }
                     }
                     if let Some(f) = veh_delete {
-                        // SAFETY: as above; the table's delete(entity, 0).
+ // SAFETY: as above; the table's delete(entity, 0).
                         unsafe { f(entity, 0) };
                         done += 1;
                     }
                 } else {
-                    // palmline's smart sweep: our own bodyguards are
-                    // spared — the conversion made them mission-free,
-                    // so the table's own filters would not save them.
+ // palmline's smart sweep: our own bodyguards are
+ // spared — the conversion made them mission-free,
+ // so the table's own filters would not save them.
                     {
                         let guards = GUARDS_LIST.lock().unwrap_or_else(|e| e.into_inner());
                         if !guards.is_empty() {
-                            // SAFETY: as above; the guid call on a live
-                            // pool entity.
+ // SAFETY: as above; the guid call on a live
+ // pool entity.
                             let guid = unsafe { self.entity_guid(entity) };
                             if guards.contains(&guid) {
                                 continue;
@@ -7444,8 +7444,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                     let ok = match can_delete {
                         Some(f) => {
-                            // SAFETY: as above; the table's
-                            // can_delete(entity, 0, 0, 0, 0, 0, 0).
+ // SAFETY: as above; the table's
+ // can_delete(entity, 0, 0, 0, 0, 0, 0).
                             (unsafe { f(entity, 0, 0, 0, 0, 0, 0) } & 0xFF) != 0
                         }
                         None => true,
@@ -7455,7 +7455,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         continue;
                     }
                     if let Some(f) = ped_delete {
-                        // SAFETY: as above; the table's delete(entity, 0).
+ // SAFETY: as above; the table's delete(entity, 0).
                         unsafe { f(entity, 0) };
                         done += 1;
                     }
@@ -7481,8 +7481,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             &mut gate_candel,
             &mut gate_seen,
         );
-        // The table never calls CLEAR_AREA — kept as a best-effort
-        // extra only (it may not even be registered on this build).
+ // The table never calls CLEAR_AREA — kept as a best-effort
+ // extra only (it may not even be registered on this build).
         let xy = u64::from(x.to_bits()) | (u64::from(y.to_bits()) << 32);
         let _ = unsafe {
             self.native(
@@ -7498,13 +7498,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         ))
     }
 
-    /// The weapon damage multiplier's kept-up state (the CE table's):
-    /// every 30 frames the weapon in hand is read; a change restores
-    /// the previous weapon's modifier to 1.0 and sets the new one's to
-    /// the asked multiplier. Off restores the last weapon once.
-    ///
-    /// # Safety
-    /// On the title's thread, from `work`.
+ /// The weapon damage multiplier's kept-up state (the CE table's):
+ /// every 30 frames the weapon in hand is read; a change restores
+ /// the previous weapon's modifier to 1.0 and sets the new one's to
+ /// the asked multiplier. Off restores the last weapon once.
+ ///
+ /// # Safety
+ /// On the title's thread, from `work`.
     unsafe fn weapon_dmg_tick(&self, frame: u64) {
         let last = WPN_DMG_LAST.load(Ordering::Relaxed);
         if !WPN_DMG_ON.load(Ordering::Relaxed) {
@@ -7512,8 +7512,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 return;
             }
             WPN_DMG_LAST.store(0, Ordering::Relaxed);
-            // SAFETY: forwarded from this function's contract; the
-            // weapon's own modifier back to the title's 1.0.
+ // SAFETY: forwarded from this function's contract; the
+ // weapon's own modifier back to the title's 1.0.
             if let Ok(me) = (unsafe { self.native(PLAYER_PED_ID, &[]) })
                 && me[0] != 0
             {
@@ -7525,16 +7525,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if !frame.is_multiple_of(30) {
             return;
         }
-        // SAFETY: as above; PLAYER_PED_ID's reference.
+ // SAFETY: as above; PLAYER_PED_ID's reference.
         let Ok(me) = (unsafe { self.native(PLAYER_PED_ID, &[]) }) else {
             return;
         };
         if me[0] == 0 {
             return;
         }
-        // SAFETY: as above; the weapon hash lands in WPN_HASH_OUT
-        // through the pointer slot, slot index 0, dead check on — the
-        // CE table's own argument layout.
+ // SAFETY: as above; the weapon hash lands in WPN_HASH_OUT
+ // through the pointer slot, slot index 0, dead check on — the
+ // CE table's own argument layout.
         let out = unsafe {
             self.native(
                 GET_CURRENT_PED_WEAPON,
@@ -7556,11 +7556,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return;
         }
         if last != 0 {
-            // SAFETY: as above; the previous weapon back to 1.0.
+ // SAFETY: as above; the previous weapon back to 1.0.
             let _ = unsafe { self.native(SET_WEAPON_DAMAGE_MODIFIER, &[me[0], me[1], last, F1]) };
         }
         let mult = f32::from_bits(WPN_DMG_MULT.load(Ordering::Relaxed) as u32);
-        // SAFETY: as above; the weapon in hand at the asked multiplier.
+ // SAFETY: as above; the weapon in hand at the asked multiplier.
         let _ = unsafe {
             self.native(
                 SET_WEAPON_DAMAGE_MODIFIER,
@@ -7570,12 +7570,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         WPN_DMG_LAST.store(cur, Ordering::Relaxed);
     }
 
-    /// Whether the ped has the weapon (CptnTrainer's `owns_weapon`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Whether the ped has the weapon (CptnTrainer's `owns_weapon`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn owns_weapon(&self, ped: [u64; 2], weapon: u32) -> bool {
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         unsafe {
             self.native(
                 HAS_PED_GOT_WEAPON,
@@ -7586,22 +7586,22 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         .unwrap_or(false)
     }
 
-    /// Submits the weapon inventory request (CptnTrainer's
-    /// `submit_weapon_acquisition`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Submits the weapon inventory request (CptnTrainer's
+ /// `submit_weapon_acquisition`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn submit_weapon_acquisition(&self, ped: [u64; 2], weapon: u32, slot_id: u32) -> bool {
         let Some(invalid) = mem::read_u32(self.base + 0x0AB3_CD80) else {
             return false;
         };
         let resolve_ped: unsafe extern "win64" fn(*const u64) -> usize =
-            // SAFETY: the title's function at a verified offset of this build.
+ // SAFETY: the title's function at a verified offset of this build.
             unsafe { std::mem::transmute(self.base + 0x0526_E340) };
         let get_inventory: unsafe extern "win64" fn(u32) -> usize =
-            // SAFETY: as above.
+ // SAFETY: as above.
             unsafe { std::mem::transmute(self.base + 0x004D_D470) };
-        // SAFETY: as above; the ped's reference is two slots.
+ // SAFETY: as above; the ped's reference is two slots.
         let entity = unsafe { resolve_ped(ped.as_ptr()) };
         if entity == 0 {
             return false;
@@ -7609,19 +7609,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let Some(entity_id) = mem::read_u32(entity + 0x9C) else {
             return false;
         };
-        // SAFETY: as above.
+ // SAFETY: as above.
         let inventory = unsafe { get_inventory(entity_id) };
         if inventory == 0 {
             return false;
         }
         let mut request = WeaponInventoryRequest {
             reserved: [0; 0x28],
-            // Flag byte at +0x28, slot id at +0x2c: the disassembly of
-            // the submit reads the low byte as the override's on-switch
-            // and the high dword as the slot the item is forced into —
-            // what the PS5 menu calls rewriting the inventory id. A
-            // slot id of 0 turns the override off: the title picks the
-            // slot itself, a request form the forced slots cannot be.
+ // Flag byte at +0x28, slot id at +0x2c: the disassembly of
+ // the submit reads the low byte as the override's on-switch
+ // and the high dword as the slot the item is forced into —
+ // what the PS5 menu calls rewriting the inventory id. A
+ // slot id of 0 turns the override off: the title picks the
+ // slot itself, a request form the forced slots cannot be.
             inventory_slot_override: if slot_id == 0 {
                 0
             } else {
@@ -7632,10 +7632,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             source_context: 0,
             source_inventory: 0,
             reason: 0xE519_1663,
-            // A zero quantity handed the weapon over empty — the
-            // body-switch carry-over in particular arrived with no
-            // rounds at all. 9999 is the title-side clamp's problem,
-            // not ours.
+ // A zero quantity handed the weapon over empty — the
+ // body-switch carry-over in particular arrived with no
+ // rounds at all. 9999 is the title-side clamp's problem,
+ // not ours.
             ammo_quantity: 9999,
             slot_key: 0xA121_2100,
             reserved_after_slot: 0,
@@ -7644,9 +7644,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let mut callback = WeaponCallbacks { slots: [0; 13] };
         let mut transaction = invalid;
         let submit: unsafe extern "win64" fn(usize, *mut u32, *mut WeaponInventoryRequest, *mut u64) =
-            // SAFETY: as above.
+ // SAFETY: as above.
             unsafe { std::mem::transmute(self.base + 0x02EE_4C60) };
-        // SAFETY: as above; the request and callback live through the call.
+ // SAFETY: as above; the request and callback live through the call.
         unsafe {
             submit(
                 inventory + 0x190,
@@ -7658,15 +7658,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         transaction != invalid
     }
 
-    /// Starts a weapon grant (CptnTrainer's `acquire_weapon`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Starts a weapon grant (CptnTrainer's `acquire_weapon`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn start_weapon(&self, weapon: u32, frame: u64) -> Result<String, String> {
-        // No queue: a new pick supersedes the grant still in flight —
-        // the latest choice wins. Asking for the weapon already on its
-        // way is a no-op: owns_weapon cannot see the pending request,
-        // so a second grant would file a duplicate.
+ // No queue: a new pick supersedes the grant still in flight —
+ // the latest choice wins. Asking for the weapon already on its
+ // way is a no-op: owns_weapon cannot see the pending request,
+ // so a second grant would file a duplicate.
         let (superseded, stale) = {
             let slot = WEAPON_ACQ.lock().unwrap_or_else(|e| e.into_inner());
             match slot.as_ref() {
@@ -7680,37 +7680,37 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if superseded {
             log(&format!("update {frame}: previous weapon grant superseded"));
         }
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
         if me[0] == 0 {
             return Err("no player reference".into());
         }
         let ped = [me[0], me[1]];
-        // SAFETY: as above; IS_WEAPON_VALID takes the weapon's hash.
+ // SAFETY: as above; IS_WEAPON_VALID takes the weapon's hash.
         if unsafe { self.native(IS_WEAPON_VALID, &[u64::from(weapon)]) }
             .map(|out| out[0] == 0)
             .unwrap_or(true)
         {
             return Err("not a valid weapon".into());
         }
-        // SAFETY: as above; HAS_PED_GOT_WEAPON's ped, weapon hash and
-        // three slots. Already holding it means no request at all —
-        // the title would file a second copy in another slot.
+ // SAFETY: as above; HAS_PED_GOT_WEAPON's ped, weapon hash and
+ // three slots. Already holding it means no request at all —
+ // the title would file a second copy in another slot.
         if unsafe { self.owns_weapon(ped, weapon) } {
             return Ok(format!("weapon {weapon:#010x} already held"));
         }
-        // The title's weapon slots are per loadout group — two
-        // sidearms, two long guns, one melee — and a full group makes
-        // the request refused. Only the target's group is trimmed, one
-        // slot made room; the other groups' weapons stay.
+ // The title's weapon slots are per loadout group — two
+ // sidearms, two long guns, one melee — and a full group makes
+ // the request refused. Only the target's group is trimmed, one
+ // slot made room; the other groups' weapons stay.
         if let Some((group, cap)) = weapon_loadout(weapon) {
             let held: Vec<u32> = WEAPONS
                 .iter()
                 .filter(|&&(h, _, _)| {
                     h != weapon
                         && weapon_loadout(h).is_some_and(|(g, _)| g == group)
-                        // SAFETY: as above; HAS_PED_GOT_WEAPON's ped,
-                        // weapon hash and three slots.
+ // SAFETY: as above; HAS_PED_GOT_WEAPON's ped,
+ // weapon hash and three slots.
                         && unsafe { self.owns_weapon(ped, h) }
                 })
                 .map(|&(h, _, _)| h)
@@ -7718,9 +7718,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let after = held.len() + 1;
             let excess = after.saturating_sub(cap);
             for owned in held.into_iter().take(excess) {
-                // SAFETY: as above; REMOVE_WEAPON_FROM_PED's ped (two
-                // slots), the weapon's hash and a flag. A form the
-                // title does not know is logged, not fatal.
+ // SAFETY: as above; REMOVE_WEAPON_FROM_PED's ped (two
+ // slots), the weapon's hash and a flag. A form the
+ // title does not know is logged, not fatal.
                 match unsafe {
                     self.native(
                         REMOVE_WEAPON_FROM_PED,
@@ -7736,8 +7736,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             ped,
             weapon,
             deadline: frame + 120,
-            // The title frees a removed weapon's slot on its own
-            // update: give it a few ticks before the request goes out.
+ // The title frees a removed weapon's slot on its own
+ // update: give it a few ticks before the request goes out.
             submit_at: frame + 8,
             last_try: 0,
             submitted: false,
@@ -7746,22 +7746,22 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         Ok(format!("weapon {weapon:#010x} requested"))
     }
 
-    /// Advances the weapon grant in flight (CptnTrainer's
-    /// `tick_weapon_acquisition`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Advances the weapon grant in flight (CptnTrainer's
+ /// `tick_weapon_acquisition`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn weapon_tick(&self, frame: u64) {
         let mut guard = WEAPON_ACQ.lock().unwrap_or_else(|e| e.into_inner());
         let Some(acq) = guard.as_mut() else { return };
         let ped = acq.ped;
         let weapon = acq.weapon;
         let deadline = acq.deadline;
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let same_ped = unsafe { self.native(PLAYER_PED_ID, &[]) }
             .map(|me| me[0] == ped[0] && me[1] == ped[1])
             .unwrap_or(false);
-        // SAFETY: as above.
+ // SAFETY: as above.
         let exists = unsafe { self.native(DOES_ENTITY_EXIST, &[ped[0], ped[1]]) }
             .map(|out| out[0] != 0)
             .unwrap_or(false);
@@ -7778,28 +7778,28 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 return;
             }
             acq.last_try = frame;
-            // SAFETY: as above; the inventory request's slots were all
-            // answered when the grant started. Slot 1 is the override
-            // the title's own equip flow passes.
+ // SAFETY: as above; the inventory request's slots were all
+ // answered when the grant started. Slot 1 is the override
+ // the title's own equip flow passes.
             if unsafe { self.submit_weapon_acquisition(ped, weapon, 1) } {
                 acq.submitted = true;
             } else {
-                // The title refused the request outright — no room in
-                // the loadout. Fail now and say so; the user drops a
-                // weapon and asks again.
+ // The title refused the request outright — no room in
+ // the loadout. Fail now and say so; the user drops a
+ // weapon and asks again.
                 *guard = None;
                 log(&format!("update {frame}: weapon {weapon:#010x} refused"));
                 crate::knobs::show_notice("Drop a Weapon first and try again.");
                 return;
             }
         }
-        // A superseded grant's request may still land: the weapon it
-        // asked for is not wanted — take it back off if it appears.
+ // A superseded grant's request may still land: the weapon it
+ // asked for is not wanted — take it back off if it appears.
         if let Some(stale) = acq.stale
-            // SAFETY: as above; HAS_PED_GOT_WEAPON's slots.
+ // SAFETY: as above; HAS_PED_GOT_WEAPON's slots.
             && unsafe { self.owns_weapon(ped, stale) }
         {
-            // SAFETY: as above; REMOVE_WEAPON_FROM_PED's slots.
+ // SAFETY: as above; REMOVE_WEAPON_FROM_PED's slots.
             let _ = unsafe {
                 self.native(
                     REMOVE_WEAPON_FROM_PED,
@@ -7821,11 +7821,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             ));
             crate::knobs::show_notice("Drop a Weapon first and try again.");
         } else if frame >= acq.last_try + 40 {
-            // Accepted but never confirmed: the request may have been
-            // swallowed — submit it again. The wait is generous: a
-            // title-side queue slower than this would already have
-            // landed the first request, and a second one files a
-            // duplicate.
+ // Accepted but never confirmed: the request may have been
+ // swallowed — submit it again. The wait is generous: a
+ // title-side queue slower than this would already have
+ // landed the first request, and a second one files a
+ // duplicate.
             acq.submitted = false;
             log(&format!(
                 "update {frame}: weapon {weapon:#010x} unconfirmed, resubmitting"
@@ -7833,18 +7833,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// The player's place in the world ([`GET_ENTITY_COORDS`] on
-    /// PLAYER_PED_ID's reference).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// The player's place in the world ([`GET_ENTITY_COORDS`] on
+ /// PLAYER_PED_ID's reference).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn world_position(&self) -> Option<[f32; 3]> {
-        // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
+ // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok()?;
         if me[0] == 0 {
             return None;
         }
-        // SAFETY: as above; GET_ENTITY_COORDS with the reference's two slots and its flag.
+ // SAFETY: as above; GET_ENTITY_COORDS with the reference's two slots and its flag.
         let out = unsafe { self.native(GET_ENTITY_COORDS, &[me[0], me[1], 1]) }.ok()?;
         let place = [out[0] as u32, (out[0] >> 32) as u32, out[1] as u32].map(f32::from_bits);
         place
@@ -7853,33 +7853,33 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .then_some(place)
     }
 
-    /// Zeroes the strength of every animpostfx stack the title lists (the
-    /// "no vignette" experiment): the stacks by index, each non-zero hash
-    /// set to strength 0.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Zeroes the strength of every animpostfx stack the title lists (the
+ /// "no vignette" experiment): the stacks by index, each non-zero hash
+ /// set to strength 0.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn vignette_off(&self) {
         for i in 0..128u64 {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             let Ok(out) = (unsafe { self.native(ANIMPOSTFX_GET_STACKHASH, &[i]) }) else {
                 return;
             };
             if out[0] == 0 {
                 continue;
             }
-            // SAFETY: as above; the stack's hash and a strength of 0.
+ // SAFETY: as above; the stack's hash and a strength of 0.
             let _ = unsafe { self.native(SET_ANIMPOSTFX_STRENGTH, &[out[0], F0]) };
         }
     }
 
-    /// Calls the native `hash` on `target` with `args` after the target's
-    /// own slots: the ped's or the vehicle's reference (two slots), the
-    /// player's index (one), or nothing.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call, with the arguments
-    /// that native takes.
+ /// Calls the native `hash` on `target` with `args` after the target's
+ /// own slots: the ped's or the vehicle's reference (two slots), the
+ /// player's index (one), or nothing.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call, with the arguments
+ /// that native takes.
     unsafe fn native_on(
         &self,
         target: NativeTarget,
@@ -7889,7 +7889,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let mut full = Vec::with_capacity(args.len() + 2);
         match target {
             NativeTarget::Ped => {
-                // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
+ // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player reference".into());
@@ -7897,16 +7897,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 full.extend_from_slice(&[me[0], me[1]]);
             }
             NativeTarget::Player => {
-                // SAFETY: as above; GET_PLAYER_INDEX — palmline's exact
-                // native for these slots, the one every player-indexed
-                // call there reads. (The PLAYER_ID hash once used here
-                // is in none of the references; an index it misread
-                // crashed the player-targeted setters.)
+ // SAFETY: as above; GET_PLAYER_INDEX — palmline's exact
+ // native for these slots, the one every player-indexed
+ // call there reads. (The PLAYER_ID hash once used here
+ // is in none of the references; an index it misread
+ // crashed the player-targeted setters.)
                 let index = unsafe { self.native(GET_PLAYER_INDEX, &[]) }?;
                 full.push(index[0]);
             }
             NativeTarget::Vehicle => {
-                // SAFETY: as above; GET_PLAYERS_LAST_VEHICLE takes no arguments.
+ // SAFETY: as above; GET_PLAYERS_LAST_VEHICLE takes no arguments.
                 let vehicle = unsafe { self.native(GET_PLAYERS_LAST_VEHICLE, &[]) }?;
                 if vehicle[0] == 0 {
                     return Err("the player is not in or near a vehicle".into());
@@ -7916,16 +7916,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             NativeTarget::Global => {}
         }
         full.extend_from_slice(args);
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         unsafe { self.native(hash, &full) }
     }
 
-    /// Clear a live vehicle's locks, stolen/wanted state and map markers.
-    /// The saved garage record's installed anti-theft tracker is separate.
-    /// `veh` and `ped` are entity references (two slots each).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Clear a live vehicle's locks, stolen/wanted state and map markers.
+ /// The saved garage record's installed anti-theft tracker is separate.
+ /// `veh` and `ped` are entity references (two slots each).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn strip_vehicle(&self, veh: [u64; 2], ped: [u64; 2]) -> Result<String, String> {
         for (hash, args) in [
             (SET_VEHICLE_DOORS_LOCKED, [veh[0], veh[1], 1].as_slice()),
@@ -7943,54 +7943,54 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             ),
             (SET_VEHICLE_IS_STOLEN, [veh[0], veh[1], 0].as_slice()),
         ] {
-            // Logged before the call: these are guessed hashes, and a
-            // wrong one can take the game down — the log's last line
-            // names the culprit.
+ // Logged before the call: these are guessed hashes, and a
+ // wrong one can take the game down — the log's last line
+ // names the culprit.
             log(&format!(
                 "spawn strip: trying {hash:#018x} ({} args)",
                 args.len()
             ));
-            // SAFETY: forwarded from this function's contract; a failed
-            // guess (a form the title does not know) is logged, not fatal.
+ // SAFETY: forwarded from this function's contract; a failed
+ // guess (a form the title does not know) is logged, not fatal.
             if let Err(why) = unsafe { self.native(hash, args) } {
                 log(&format!("strip {hash:#018x}: {why}"));
             }
         }
-        // The vehicle's own blip, when it has one.
-        // SAFETY: as above; GET_BLIP_FROM_ENTITY with a zero hash asks
-        // for whatever blip the entity carries.
+ // The vehicle's own blip, when it has one.
+ // SAFETY: as above; GET_BLIP_FROM_ENTITY with a zero hash asks
+ // for whatever blip the entity carries.
         log("spawn strip: blip probes");
         if let Ok(blip) = unsafe { self.native(GET_BLIP_FROM_ENTITY, &[veh[0], veh[1], 0]) }
             && blip[0] != 0
         {
             log(&format!("spawn strip: blip {:#x} — removing", blip[0]));
-            // SAFETY: as above; REMOVE_BLIP takes the blip's handle.
+ // SAFETY: as above; REMOVE_BLIP takes the blip's handle.
             let _ = unsafe { self.native(REMOVE_BLIP, &[blip[0]]) };
         }
-        // SAFETY: as above; _REMOVE_COP_BLIP_FROM_PED takes the ped.
+ // SAFETY: as above; _REMOVE_COP_BLIP_FROM_PED takes the ped.
         let _ = unsafe { self.native(REMOVE_COP_BLIP_FROM_PED, &[ped[0], ped[1]]) };
         log("spawn strip: cop blip done");
         log("spawn strip: done");
         Ok(format!("live vehicle {:#x} {:#x} cleaned", veh[0], veh[1]))
     }
 
-    /// The vehicle the player is in, else the one it last drove, else
-    /// the closest within 40 m — the reference (two slots) the vehicle
-    /// calls take. `me` is PLAYER_PED_ID's answer.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// The vehicle the player is in, else the one it last drove, else
+ /// the closest within 40 m — the reference (two slots) the vehicle
+ /// calls take. `me` is PLAYER_PED_ID's answer.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn player_vehicle(&self, me: &[u64; 4]) -> Result<[u64; 2], String> {
-        // SAFETY: forwarded from this function's contract; the vehicle
-        // the ped sits in answers first — "last vehicle" would keep
-        // naming an earlier car while the player is inside another.
+ // SAFETY: forwarded from this function's contract; the vehicle
+ // the ped sits in answers first — "last vehicle" would keep
+ // naming an earlier car while the player is inside another.
         if let Ok(in_it) = unsafe { self.native(GET_VEHICLE_PED_IS_IN, &[me[0], me[1], 0]) }
             && in_it[0] != 0
         {
             return Ok([in_it[0], in_it[1]]);
         }
-        // SAFETY: as above; GET_ENTITY_COORDS takes the ped's slots and
-        // a flag, answering a Vector3 in two result slots.
+ // SAFETY: as above; GET_ENTITY_COORDS takes the ped's slots and
+ // a flag, answering a Vector3 in two result slots.
         let here = unsafe { self.native(GET_ENTITY_COORDS, &[me[0], me[1], 1]) }?;
         let (x, y) = (
             f32::from_bits(here[0] as u32),
@@ -7999,10 +7999,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let z = f32::from_bits(here[1] as u32);
         let [xb, yb, zb] = [x, y, z].map(f32::to_bits);
         let pos = [u64::from(xb) | u64::from(yb) << 32, u64::from(zb)];
-        // SAFETY: as above; GET_CLOSEST_VEHICLE takes the position's
-        // two slots, a radius and two flags. The nearest car wins over
-        // "last vehicle": the one under the player's eyes is the one
-        // a dump or a strip means.
+ // SAFETY: as above; GET_CLOSEST_VEHICLE takes the position's
+ // two slots, a radius and two flags. The nearest car wins over
+ // "last vehicle": the one under the player's eyes is the one
+ // a dump or a strip means.
         let near = unsafe {
             self.native(
                 GET_CLOSEST_VEHICLE,
@@ -8012,7 +8012,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if near[0] != 0 {
             return Ok([near[0], near[1]]);
         }
-        // SAFETY: as above; GET_PLAYERS_LAST_VEHICLE takes no slots.
+ // SAFETY: as above; GET_PLAYERS_LAST_VEHICLE takes no slots.
         let last = unsafe { self.native(GET_PLAYERS_LAST_VEHICLE, &[])? };
         if last[0] != 0 {
             return Ok([last[0], last[1]]);
@@ -8020,9 +8020,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         Err("no vehicle near the player".into())
     }
 
-    /// Remembers a spawned vehicle's reference, place and reach: a
-    /// later spawn at the same spot retires it
-    /// ([`Self::retire_spawned`]).
+ /// Remembers a spawned vehicle's reference, place and reach: a
+ /// later spawn at the same spot retires it
+ /// ([`Self::retire_spawned`]).
     fn note_spawned(&self, veh: [u64; 2], at: [f32; 3], reach: f32) {
         let Ok(mut spawned) = SPAWNED.lock() else {
             return;
@@ -8034,16 +8034,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// Retires the tracked spawns sitting where `at` is, `keep` aside:
-    /// the earlier spawn at the same spot disappears when a new one
-    /// lands. Only a vehicle still within reach of the new spot is
-    /// touched — one driven off, or a recycled reference, stays — and
-    /// a spawn never retires one much bigger than itself: a car landing
-    /// near a parked plane does not delete the plane.
-    ///
-    /// # Safety
-    /// On the title's thread; each native called is one this image
-    /// answered before.
+ /// Retires the tracked spawns sitting where `at` is, `keep` aside:
+ /// the earlier spawn at the same spot disappears when a new one
+ /// lands. Only a vehicle still within reach of the new spot is
+ /// touched — one driven off, or a recycled reference, stays — and
+ /// a spawn never retires one much bigger than itself: a car landing
+ /// near a parked plane does not delete the plane.
+ ///
+ /// # Safety
+ /// On the title's thread; each native called is one this image
+ /// answered before.
     unsafe fn retire_spawned(&self, keep: [u64; 2], at: [f32; 3], reach: f32) {
         let mut victims = Vec::new();
         {
@@ -8057,9 +8057,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     let dx = p[0] - at[0];
                     let dy = p[1] - at[1];
                     let dz = p[2] - at[2];
-                    // The fan of candidate spots spreads further
-                    // than the drop distance: a spawn counts as
-                    // "the same place" out to the fan's reach.
+ // The fan of candidate spots spreads further
+ // than the drop distance: a spawn counts as
+ // "the same place" out to the fan's reach.
                     dx * dx + dy * dy + dz * dz < 400.0
                 };
                 if near {
@@ -8070,9 +8070,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         }
         for (veh, home, _) in victims {
-            // Still there and still where it spawned — a driven-off or
-            // recycled reference is not ours to retire.
-            // SAFETY: as above; DOES_ENTITY_EXIST takes the two slots.
+ // Still there and still where it spawned — a driven-off or
+ // recycled reference is not ours to retire.
+ // SAFETY: as above; DOES_ENTITY_EXIST takes the two slots.
             let there = unsafe { self.native(DOES_ENTITY_EXIST, &[veh[0], veh[1]]) }
                 .map(|out| out.first().copied().unwrap_or(0) != 0)
                 .unwrap_or(false);
@@ -8083,8 +8083,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 ));
                 continue;
             }
-            // SAFETY: as above; GET_ENTITY_COORDS takes the two slots
-            // and a flag, answering the place as two packed floats.
+ // SAFETY: as above; GET_ENTITY_COORDS takes the two slots
+ // and a flag, answering the place as two packed floats.
             let near = unsafe { self.native(GET_ENTITY_COORDS, &[veh[0], veh[1], 1]) }
                 .map(|c| {
                     let (cx, cy, cz) = (
@@ -8092,10 +8092,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         f32::from_bits((c[0] >> 32) as u32),
                         f32::from_bits(c[1] as u32),
                     );
-                    // Still where it spawned — its own drop place, not
-                    // the new spawn's: a vehicle parked at the fan's
-                    // edge is still ours to retire, one driven off is
-                    // not.
+ // Still where it spawned — its own drop place, not
+ // the new spawn's: a vehicle parked at the fan's
+ // edge is still ours to retire, one driven off is
+ // not.
                     let dx = cx - home[0];
                     let dy = cy - home[1];
                     let dz = cz - home[2];
@@ -8121,15 +8121,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     "spawn retire: {:#x} {:#x} trying delete {hash:#018x}",
                     veh[0], veh[1]
                 ));
-                // SAFETY: as above; a delete guess takes the two slots.
+ // SAFETY: as above; a delete guess takes the two slots.
                 if unsafe { self.native(hash, &[veh[0], veh[1]]) }.is_ok() {
                     gone = true;
                     break;
                 }
             }
             if !gone {
-                // SAFETY: as above; SET_ENTITY_COORDS takes the place as
-                // two packed floats, like the settle's drops.
+ // SAFETY: as above; SET_ENTITY_COORDS takes the place as
+ // two packed floats, like the settle's drops.
                 let [xb, yb, zb] = [at[0], at[1], at[2] - 500.0].map(f32::to_bits);
                 let place = [u64::from(xb) | (u64::from(yb) << 32), u64::from(zb)];
                 let _ = unsafe {
@@ -8152,20 +8152,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// Wakes a freshly placed vehicle's physics: collision on and a
-    /// small downward velocity, so a spawned or settled vehicle drops
-    /// onto the ground instead of hanging where it was put until the
-    /// player bumps it.
-    ///
-    /// # Safety
-    /// On the title's thread; both natives were answered before on
-    /// this image.
+ /// Wakes a freshly placed vehicle's physics: collision on and a
+ /// small downward velocity, so a spawned or settled vehicle drops
+ /// onto the ground instead of hanging where it was put until the
+ /// player bumps it.
+ ///
+ /// # Safety
+ /// On the title's thread; both natives were answered before on
+ /// this image.
     unsafe fn wake_vehicle(&self, veh: [u64; 2]) {
-        // The creation worker can leave a fresh vehicle frozen or
-        // asleep: unfreeze it, collision on, a small downward velocity
-        // so it drops the last metre onto the ground. Each candidate
-        // native that this image knows is tried; the ones it does not
-        // have answer an error, ignored.
+ // The creation worker can leave a fresh vehicle frozen or
+ // asleep: unfreeze it, collision on, a small downward velocity
+ // so it drops the last metre onto the ground. Each candidate
+ // native that this image knows is tried; the ones it does not
+ // have answer an error, ignored.
         let mut woke = Vec::new();
         for (hash, args) in [
             (FREEZE_ENTITY_POSITION, [veh[0], veh[1], 0].as_slice()),
@@ -8179,8 +8179,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 "spawn: waking {:#x} {:#x} trying {hash:#018x}",
                 veh[0], veh[1]
             ));
-            // SAFETY: forwarded from this function's contract; a form
-            // the title does not know changes nothing.
+ // SAFETY: forwarded from this function's contract; a form
+ // the title does not know changes nothing.
             if unsafe { self.native(hash, args) }.is_ok() {
                 woke.push(hash);
             }
@@ -8193,30 +8193,30 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// Freezes a freshly placed vehicle where it is and queues its
-    /// physics wake ~15 frames on. The dense-area crash this prevents:
-    /// the drop, the collision on and the physics activation all in the
-    /// one frame the area is still streaming the fresh model in — the
-    /// freeze keeps the vehicle inert while the title catches up, and
-    /// the wake then drops it onto the ground once it has.
-    ///
-    /// # Safety
-    /// On the title's thread; the freeze native was answered before on
-    /// this image.
+ /// Freezes a freshly placed vehicle where it is and queues its
+ /// physics wake ~15 frames on. The dense-area crash this prevents:
+ /// the drop, the collision on and the physics activation all in the
+ /// one frame the area is still streaming the fresh model in — the
+ /// freeze keeps the vehicle inert while the title catches up, and
+ /// the wake then drops it onto the ground once it has.
+ ///
+ /// # Safety
+ /// On the title's thread; the freeze native was answered before on
+ /// this image.
     unsafe fn defer_wake(&self, veh: [u64; 2], frame: u64) {
-        // SAFETY: forwarded from this function's contract; the freeze
-        // on the vehicle's reference.
+ // SAFETY: forwarded from this function's contract; the freeze
+ // on the vehicle's reference.
         let _ = unsafe { self.native(FREEZE_ENTITY_POSITION, &[veh[0], veh[1], 1]) };
         let mut wakes = SPAWN_WAKE.lock().unwrap_or_else(|e| e.into_inner());
-        // One wake per vehicle: a re-settled spawn does not pile them.
+ // One wake per vehicle: a re-settled spawn does not pile them.
         wakes.retain(|(_, v)| *v != veh);
         wakes.push((frame + 15, veh));
     }
 
-    /// Whether this executable has the vehicle creation request's
-    /// pieces (CptnTrainer's `vehicle_spawn::available`): the natives it
-    /// asks and the two code addresses it calls directly, each checked
-    /// to be committed executable memory of the image.
+ /// Whether this executable has the vehicle creation request's
+ /// pieces (CptnTrainer's `vehicle_spawn::available`): the natives it
+ /// asks and the two code addresses it calls directly, each checked
+ /// to be committed executable memory of the image.
     fn vehicle_spawn_ready(&self) -> bool {
         const NEEDED: &[u64] = &[
             PLAYER_PED_ID,
@@ -8235,9 +8235,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             && self.executable_code(ENTITY_GUID_RVA)
     }
 
-    /// Whether `rva` into the image is committed executable memory —
-    /// CptnTrainer's `executable`: a fixed offset only counts when this
-    /// build really has code there.
+ /// Whether `rva` into the image is committed executable memory —
+ /// CptnTrainer's `executable`: a fixed offset only counts when this
+ /// build really has code there.
     fn executable_code(&self, rva: usize) -> bool {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
@@ -8245,8 +8245,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             VirtualQuery,
         };
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is a valid out-buffer of its own size; the
-        // queried address need not be valid (the call answers 0 then).
+ // SAFETY: `info` is a valid out-buffer of its own size; the
+ // queried address need not be valid (the call answers 0 then).
         let got = unsafe {
             VirtualQuery(
                 (self.base + rva) as *const _,
@@ -8266,16 +8266,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 != 0
     }
 
-    /// Starts the creation request for the model `key` (CptnTrainer's
-    /// `vehicle_spawn::spawn`): the model is asked for now, and
-    /// [`Self::vehicle_spawn_tick`] submits the request once it is
-    /// loaded and watches the pool for the vehicle it makes. `Ok(None)`
-    /// when this executable lacks the request's pieces or the attempt
-    /// fails — the caller falls back to the title's own spawn; `Err`
-    /// only when a spawn is already on its way.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Starts the creation request for the model `key` (CptnTrainer's
+ /// `vehicle_spawn::spawn`): the model is asked for now, and
+ /// [`Self::vehicle_spawn_tick`] submits the request once it is
+ /// loaded and watches the pool for the vehicle it makes. `Ok(None)`
+ /// when this executable lacks the request's pieces or the attempt
+ /// fails — the caller falls back to the title's own spawn; `Err`
+ /// only when a spawn is already on its way.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn vehicle_spawn_begin(&self, key: u64, frame: u64) -> Result<Option<String>, String> {
         if !self.vehicle_spawn_ready() {
             return Ok(None);
@@ -8287,8 +8287,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         {
             return Err("a vehicle spawn is already on its way".into());
         }
-        // SAFETY: as above; any failure inside falls back to the title's
-        // own spawn, which reports its own errors.
+ // SAFETY: as above; any failure inside falls back to the title's
+ // own spawn, which reports its own errors.
         match unsafe { self.vehicle_spawn_begin_inner(key, frame) } {
             Ok(line) => Ok(Some(line)),
             Err(why) => {
@@ -8300,21 +8300,21 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// [`Self::vehicle_spawn_begin`]'s attempt itself.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// [`Self::vehicle_spawn_begin`]'s attempt itself.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn vehicle_spawn_begin_inner(&self, key: u64, frame: u64) -> Result<String, String> {
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
         if me[0] == 0 {
             return Err("no player reference".into());
         }
         let ped = [me[0], me[1]];
-        // The key must name a vehicle model, or the request is refused
-        // later anyway — the title's own spawn is the fallback.
+ // The key must name a vehicle model, or the request is refused
+ // later anyway — the title's own spawn is the fallback.
         for hash in [MODEL_IS_VALID, MODEL_IS_VEHICLE] {
-            // SAFETY: as above; the model gates take the key alone.
+ // SAFETY: as above; the model gates take the key alone.
             let ok = unsafe { self.native(hash, &[key]) }?;
             if ok[0] == 0 {
                 return Err(format!(
@@ -8322,7 +8322,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 ));
             }
         }
-        // SAFETY: as above; the player's place and heading.
+ // SAFETY: as above; the player's place and heading.
         let here = unsafe { self.native(GET_ENTITY_COORDS, &[ped[0], ped[1], 1]) }?;
         let (x, y, z) = (
             f32::from_bits(here[0] as u32),
@@ -8332,17 +8332,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return Err("the player's place is not a place".into());
         }
-        // SAFETY: as above; the ped's heading for the request.
+ // SAFETY: as above; the ped's heading for the request.
         let heading = unsafe { self.entity_heading(ped) };
-        // Straight ahead at the kind's reach, one metre up: the
-        // creation worker settles it on the ground itself.
+ // Straight ahead at the kind's reach, one metre up: the
+ // creation worker settles it on the ground itself.
         let reach = self.spawn_reach(key);
         let target = [
             x - heading.sin() * reach,
             y + heading.cos() * reach,
             z + 1.0,
         ];
-        // SAFETY: as above; MODEL_REQUEST takes the key alone.
+ // SAFETY: as above; MODEL_REQUEST takes the key alone.
         unsafe { self.native(MODEL_REQUEST, &[key]) }?;
         *VEHICLE_SPAWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(SpawnJob {
             ped,
@@ -8363,22 +8363,22 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         ))
     }
 
-    /// The ped's heading in radians for the request: the heading native
-    /// when this build has it, else derived from the forward vector
-    /// (`forward = (-sin h, cos h)`).
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// The ped's heading in radians for the request: the heading native
+ /// when this build has it, else derived from the forward vector
+ /// (`forward = (-sin h, cos h)`).
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn entity_heading(&self, ped: [u64; 2]) -> f32 {
-        // SAFETY: forwarded from this function's contract; a missing or
-        // failing native only means the fallback below is used.
+ // SAFETY: forwarded from this function's contract; a missing or
+ // failing native only means the fallback below is used.
         if self.natives.find(ENTITY_HEADING).is_some()
             && let Ok(out) = unsafe { self.native(ENTITY_HEADING, &[ped[0], ped[1]]) }
         {
             let h = f32::from_bits(out[0] as u32);
             if h.is_finite() {
-                // The request's heading is radians; a build answering
-                // degrees is turned, a radians answer kept.
+ // The request's heading is radians; a build answering
+ // degrees is turned, a radians answer kept.
                 return if h.abs() > std::f32::consts::TAU {
                     h.to_radians()
                 } else {
@@ -8386,7 +8386,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 };
             }
         }
-        // SAFETY: as above; the forward vector is a Vector3 in two slots.
+ // SAFETY: as above; the forward vector is a Vector3 in two slots.
         if let Ok(fwd) = unsafe { self.native(GET_ENTITY_FORWARD_VECTOR, &[ped[0], ped[1]]) } {
             let (fx, fy) = (
                 f32::from_bits(fwd[0] as u32),
@@ -8399,10 +8399,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         0.0
     }
 
-    /// How far ahead of the player a spawn of this model drops, by the
-    /// roster's kind: cars and bikes close, the bigger classes further
-    /// — a truck or a plane 4 m out sits inside the player and inside
-    /// the spawn before it.
+ /// How far ahead of the player a spawn of this model drops, by the
+ /// roster's kind: cars and bikes close, the bigger classes further
+ /// — a truck or a plane 4 m out sits inside the player and inside
+ /// the spawn before it.
     fn spawn_reach(&self, key: u64) -> f32 {
         let kind = crate::vehicles::VEHICLES
             .iter()
@@ -8416,13 +8416,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// The creation request's state machine, one frame of it
-    /// (CptnTrainer's `vehicle_spawn::tick`): waits for the model, submits
-    /// the request once, then watches the pool for the vehicle it made —
-    /// which is then stripped like every spawn.
-    ///
-    /// # Safety
-    /// On the title's thread, from `work`.
+ /// The creation request's state machine, one frame of it
+ /// (CptnTrainer's `vehicle_spawn::tick`): waits for the model, submits
+ /// the request once, then watches the pool for the vehicle it made —
+ /// which is then stripped like every spawn.
+ ///
+ /// # Safety
+ /// On the title's thread, from `work`.
     unsafe fn vehicle_spawn_tick(&self, frame: u64) {
         let mut slot = VEHICLE_SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let Some(job) = slot.take() else { return };
@@ -8432,36 +8432,36 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// One frame of [`Self::vehicle_spawn_tick`].
-    ///
-    /// # Safety
-    /// On the title's thread, from `work`.
+ /// One frame of [`Self::vehicle_spawn_tick`].
+ ///
+ /// # Safety
+ /// On the title's thread, from `work`.
     unsafe fn vehicle_spawn_step(&self, mut job: SpawnJob, frame: u64) -> SpawnStep {
-        /// CptnTrainer's limits: twenty seconds overall, a poll every
-        /// ~100 ms of updates, a submit retry every ~250 ms. The poll
-        /// is tighter than CptnTrainer's: the pool diff is one 64 KiB
-        /// read, and halving the wait is what makes the spawn feel
-        /// instant instead of a beat late.
+ /// CptnTrainer's limits: twenty seconds overall, a poll every
+ /// ~100 ms of updates, a submit retry every ~250 ms. The poll
+ /// is tighter than CptnTrainer's: the pool diff is one 64 KiB
+ /// read, and halving the wait is what makes the spawn feel
+ /// instant instead of a beat late.
         const TIMEOUT: u64 = 1200;
         const POLL: u64 = 3;
         const RETRY: u64 = 15;
         macro_rules! finish {
             ($why:expr) => {{
-                // SAFETY: as above; MODEL_RELEASE takes the key alone.
+ // SAFETY: as above; MODEL_RELEASE takes the key alone.
                 let _ = unsafe { self.native(MODEL_RELEASE, &[job.model]) };
                 log(&format!("update {frame}: vehicle spawn: {}", $why));
                 return SpawnStep::Done;
             }};
         }
-        // The player the request was made for must still be there.
-        // SAFETY: as above; PLAYER_PED_ID takes nothing.
+ // The player the request was made for must still be there.
+ // SAFETY: as above; PLAYER_PED_ID takes nothing.
         match unsafe { self.native(PLAYER_PED_ID, &[]) } {
             Ok(me) if me[0] != 0 && me[0] == job.ped[0] && me[1] == job.ped[1] => {}
             _ => finish!("the player is gone, request dropped"),
         }
         if frame >= job.started + TIMEOUT {
-            // A submitted request may still have made its vehicle:
-            // the clean-up covers it even though the watch ended.
+ // A submitted request may still have made its vehicle:
+ // the clean-up covers it even though the watch ended.
             if job.submitted != 0 {
                 SPAWN_CLEAN
                     .lock()
@@ -8471,15 +8471,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             finish!("timed out");
         }
         if job.submitted == 0 {
-            // SAFETY: as above; MODEL_LOADED takes the key alone. It is
-            // checked every frame so the request goes out the frame the
-            // model lands, not up to POLL frames later.
+ // SAFETY: as above; MODEL_LOADED takes the key alone. It is
+ // checked every frame so the request goes out the frame the
+ // model lands, not up to POLL frames later.
             let loaded = unsafe { self.native(MODEL_LOADED, &[job.model]) }
                 .map(|out| out[0] != 0)
                 .unwrap_or(false);
             if !loaded {
-                // The spot's collision, asked for ahead of the drop on
-                // the poll cadence while the model streams in.
+ // The spot's collision, asked for ahead of the drop on
+ // the poll cadence while the model streams in.
                 if frame >= job.next_poll {
                     job.next_poll = frame + POLL;
                     let [x, y, z] = job.target;
@@ -8487,12 +8487,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     let yb = y.to_bits() as u64;
                     let zb = z.to_bits() as u64;
                     let pos = [xb | (yb << 32), zb];
-                    // SAFETY: as above; COLLISION_REQUEST takes the place's two slots.
+ // SAFETY: as above; COLLISION_REQUEST takes the place's two slots.
                     let _ = unsafe { self.native(COLLISION_REQUEST, &pos) };
                 }
                 return SpawnStep::Active(job);
             }
-            // A refused submit cools down on next_poll.
+ // A refused submit cools down on next_poll.
             if frame < job.next_poll {
                 return SpawnStep::Active(job);
             }
@@ -8503,7 +8503,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 let yb = y.to_bits() as u64;
                 let zb = z.to_bits() as u64;
                 let pos = [xb | (yb << 32), zb];
-                // SAFETY: as above; COLLISION_REQUEST takes the place's two slots.
+ // SAFETY: as above; COLLISION_REQUEST takes the place's two slots.
                 let _ = unsafe { self.native(COLLISION_REQUEST, &pos) };
             }
             let Some((storage, _stride, slots_addr, capacity)) = self.vehicle_pool() else {
@@ -8516,7 +8516,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             job.pool_slots = slots_addr;
             job.pool_capacity = capacity;
             job.before = before;
-            // The request, as the title's worker reads it.
+ // The request, as the title's worker reads it.
             let mut request = SpawnRequest {
                 model: job.model,
                 random_type: 0,
@@ -8542,21 +8542,21 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 extra_tuning: 0.0,
                 reserved3: 0,
             };
-            // SAFETY: `request` is a live local; the pointer names its
-            // own inline mods, as the worker expects even empty.
+ // SAFETY: `request` is a live local; the pointer names its
+ // own inline mods, as the worker expects even empty.
             request.mods = std::ptr::addr_of!(request.inline_mods) as u64;
             request.flags[0x3A - 0x38] = 1;
             request.flags[0x45 - 0x38] = 1;
             request.heading = job.heading;
-            // The submit: (request, callbacks, status) -> request id.
-            // SAFETY: `request` outlives the call; the callbacks are
-            // optional and left zeroed, as CptnTrainer leaves them.
+ // The submit: (request, callbacks, status) -> request id.
+ // SAFETY: `request` outlives the call; the callbacks are
+ // optional and left zeroed, as CptnTrainer leaves them.
             #[repr(align(16))]
             struct Callbacks([usize; 12]);
             let callbacks = Callbacks([0; 12]);
             let mut status = 0i32;
             let submit: unsafe extern "win64" fn(*mut SpawnRequest, *const usize, *mut i32) -> u32 =
-                // SAFETY: checked executable by `vehicle_spawn_ready`.
+ // SAFETY: checked executable by `vehicle_spawn_ready`.
                 unsafe { std::mem::transmute(self.base + VEHICLE_SPAWN_SUBMIT_RVA) };
             let id = unsafe { submit(&mut request, callbacks.0.as_ptr(), &mut status) };
             if status == 1 && id == u32::MAX {
@@ -8575,16 +8575,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             ));
             return SpawnStep::Active(job);
         }
-        // Submitted: the pool's diff names the vehicle it made, on the
-        // poll cadence.
+ // Submitted: the pool's diff names the vehicle it made, on the
+ // poll cadence.
         if frame < job.next_poll {
             return SpawnStep::Active(job);
         }
         job.next_poll = frame + POLL;
         let (found, guid) = self.vehicle_spawn_find(&job);
         match found {
-            // The request was accepted: whatever the watch concluded,
-            // the vehicle it made still gets the clean-up.
+ // The request was accepted: whatever the watch concluded,
+ // the vehicle it made still gets the clean-up.
             -1 | 2 => {
                 SPAWN_CLEAN
                     .lock()
@@ -8596,24 +8596,24 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 });
             }
             1 => {
-                // The fresh vehicle, by its GUID: cleaned like every
-                // spawn — doors unlocked, stolen/wanted flag cleared — and stood on
-                // the ground properly.
-                // SAFETY: as above; the strip's natives take the two slots.
+ // The fresh vehicle, by its GUID: cleaned like every
+ // spawn — doors unlocked, stolen/wanted flag cleared — and stood on
+ // the ground properly.
+ // SAFETY: as above; the strip's natives take the two slots.
                 match unsafe { self.strip_vehicle(guid, job.ped) } {
                     Ok(line) => log(&format!("update {frame}: spawn clean-up: {line}")),
                     Err(why) => log(&format!("update {frame}: spawn clean-up: {why}")),
                 }
-                // SAFETY: as above; PLACE_ENTITY_ON_GROUND_PROPERLY takes
-                // the reference's two slots and a flag.
+ // SAFETY: as above; PLACE_ENTITY_ON_GROUND_PROPERLY takes
+ // the reference's two slots and a flag.
                 let _ =
                     unsafe { self.native(PLACE_ENTITY_ON_GROUND_PROPERLY, &[guid[0], guid[1], 1]) };
                 self.note_spawned(guid, job.target, job.reach);
-                // SAFETY: as above; every native it calls was answered
-                // before on this image.
+ // SAFETY: as above; every native it calls was answered
+ // before on this image.
                 unsafe { self.retire_spawned(guid, job.target, job.reach) };
                 unsafe { self.defer_wake(guid, frame) };
-                // SAFETY: as above; MODEL_RELEASE takes the key alone.
+ // SAFETY: as above; MODEL_RELEASE takes the key alone.
                 let _ = unsafe { self.native(MODEL_RELEASE, &[job.model]) };
                 log(&format!(
                     "update {frame}: vehicle spawn: {:#x} made at {:?} (guid {:#x} {:#x})",
@@ -8625,14 +8625,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// The vehicle pool's (storage, stride, slots address, capacity),
-    /// checked as CptnTrainer's `pool()` checks it.
+ /// The vehicle pool's (storage, stride, slots address, capacity),
+ /// checked as CptnTrainer's `pool()` checks it.
     fn vehicle_pool(&self) -> Option<(usize, u32, usize, u32)> {
         self.pool_at(VEHICLE_POOL_RVA)
     }
 
-    /// A pool owner's (storage, stride, slots address, capacity) at the
-    /// table's offset — the vehicle and ped pools share the layout.
+ /// A pool owner's (storage, stride, slots address, capacity) at the
+ /// table's offset — the vehicle and ped pools share the layout.
     fn pool_at(&self, rva: usize) -> Option<(usize, u32, usize, u32)> {
         let owner = mem::read_u64(self.base + rva)? as usize;
         if owner == 0 {
@@ -8652,7 +8652,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .then_some((storage, stride, slots, capacity))
     }
 
-    /// The pool's slot values, one `u32` each.
+ /// The pool's slot values, one `u32` each.
     fn pool_slots(&self, capacity: u32, slots: usize) -> Option<Vec<u32>> {
         let mut buf = vec![0u8; capacity as usize * 4];
         if !mem::read(slots, &mut buf) {
@@ -8665,30 +8665,30 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         )
     }
 
-    /// The entity's script GUID (Low, High) — the reference the natives
-    /// take — from its pool address (CptnTrainer's `guid`, RVA
-    /// [`ENTITY_GUID_RVA`]).
-    ///
-    /// # Safety
-    /// On the title's thread; `entity` is a pool slot the caller just
-    /// validated.
+ /// The entity's script GUID (Low, High) — the reference the natives
+ /// take — from its pool address (CptnTrainer's `guid`, RVA
+ /// [`ENTITY_GUID_RVA`]).
+ ///
+ /// # Safety
+ /// On the title's thread; `entity` is a pool slot the caller just
+ /// validated.
     unsafe fn entity_guid(&self, entity: usize) -> [u64; 2] {
-        /// The GUID out-buffer, 16-byte aligned as the title's `scrGuid`.
+ /// The GUID out-buffer, 16-byte aligned as the title's `scrGuid`.
         #[repr(align(16))]
         struct Out([u64; 2]);
         let mut out = Out([0; 2]);
         let guid: unsafe extern "win64" fn(usize, *mut u64, i32) =
-            // SAFETY: checked executable by `vehicle_spawn_ready`.
+ // SAFETY: checked executable by `vehicle_spawn_ready`.
             unsafe { std::mem::transmute(self.base + ENTITY_GUID_RVA) };
-        // SAFETY: the title's own function on a live pool entity.
+ // SAFETY: the title's own function on a live pool entity.
         unsafe { guid(entity, out.0.as_mut_ptr(), 2) };
         out.0
     }
 
-    /// The entity's world position the table's way (`veh_get_pos`):
-    /// the sector cells at +0x7C/+0x7E scaled by 32 over the origins
-    /// at +0x70/+0x74, the height at +0x78 — one 16-byte read, no
-    /// native call.
+ /// The entity's world position the table's way (`veh_get_pos`):
+ /// the sector cells at +0x7C/+0x7E scaled by 32 over the origins
+ /// at +0x70/+0x74, the height at +0x78 — one 16-byte read, no
+ /// native call.
     fn entity_pos(&self, entity: usize) -> Option<[f32; 3]> {
         let b = mem::read_vec(entity + 0x70, 16)?;
         let f = |o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
@@ -8700,10 +8700,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         ])
     }
 
-    /// The pool diff for the submitted request (CptnTrainer's
-    /// `find_result`): -1 the pool changed under us, 0 still waiting, 1
-    /// one new vehicle of the model near the spot (its GUID in the
-    /// answer), 2 ambiguous.
+ /// The pool diff for the submitted request (CptnTrainer's
+ /// `find_result`): -1 the pool changed under us, 0 still waiting, 1
+ /// one new vehicle of the model near the spot (its GUID in the
+ /// answer), 2 ambiguous.
     fn vehicle_spawn_find(&self, job: &SpawnJob) -> (i32, [u64; 2]) {
         let Some((storage, stride, slots_addr, capacity)) = self.vehicle_pool() else {
             return (-1, [0; 2]);
@@ -8725,8 +8725,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 continue;
             }
             let entity = storage + i * stride as usize;
-            // A vehicle's pool entry: type 2 at +0x30, its archetype at
-            // +0x20, the model's key at archetype +0x60.
+ // A vehicle's pool entry: type 2 at +0x30, its archetype at
+ // +0x20, the model's key at archetype +0x60.
             let mut kind = [0u8; 1];
             if !mem::read(entity + 0x30, &mut kind) || kind[0] != 2 {
                 continue;
@@ -8741,27 +8741,27 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if model != job.model {
                 continue;
             }
-            // The slot must still hold the same value: the entity was
-            // not recycled since the snapshot — checked before the guid
-            // call, which dereferences the entity.
+ // The slot must still hold the same value: the entity was
+ // not recycled since the snapshot — checked before the guid
+ // call, which dereferences the entity.
             if mem::read_u32(slots_addr + i * 4) != Some(slot) {
                 continue;
             }
-            // SAFETY: on the title's thread; the entity passed every
-            // check above and its slot was just read stable.
+ // SAFETY: on the title's thread; the entity passed every
+ // check above and its slot was just read stable.
             let guid = unsafe { self.entity_guid(entity) };
             if guid == [0, 0] {
                 continue;
             }
-            // SAFETY: as above; DOES_ENTITY_EXIST takes the two slots.
+ // SAFETY: as above; DOES_ENTITY_EXIST takes the two slots.
             let exists = unsafe { self.native(DOES_ENTITY_EXIST, &[guid[0], guid[1]]) }
                 .map(|out| out[0] != 0)
                 .unwrap_or(false);
             if !exists {
                 continue;
             }
-            // SAFETY: as above; GET_ENTITY_COORDS takes the two slots
-            // and a flag, answering a Vector3 in two result slots.
+ // SAFETY: as above; GET_ENTITY_COORDS takes the two slots
+ // and a flag, answering a Vector3 in two result slots.
             let Ok(at) = (unsafe { self.native(GET_ENTITY_COORDS, &[guid[0], guid[1], 1]) }) else {
                 continue;
             };
@@ -8777,8 +8777,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if dx * dx + dy * dy + dz * dz > 20.0 * 20.0 {
                 continue;
             }
-            // And still the same slot after the native calls: the
-            // entity was not recycled meanwhile (CptnTrainer's check).
+ // And still the same slot after the native calls: the
+ // entity was not recycled meanwhile (CptnTrainer's check).
             if mem::read_u32(slots_addr + i * 4) != Some(slot) {
                 continue;
             }
@@ -8791,17 +8791,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         (found, result)
     }
 
-    /// The vehicle a title spawn call just made, found by the pool
-    /// diff the creation worker uses ([`Self::vehicle_spawn_find`]):
-    /// a slot that was free in `snap` and holds a vehicle of `model`
-    /// now. The settle's last resort — it sees the spawn at any
-    /// distance and past identical models the closest-vehicle search
-    /// cannot tell apart. Of several new matches the one nearest the
-    /// player is taken; `ignore` (the closest of the model remembered
-    /// before the call) is never it.
-    ///
-    /// # Safety
-    /// On the title's thread, from `work`.
+ /// The vehicle a title spawn call just made, found by the pool
+ /// diff the creation worker uses ([`Self::vehicle_spawn_find`]):
+ /// a slot that was free in `snap` and holds a vehicle of `model`
+ /// now. The settle's last resort — it sees the spawn at any
+ /// distance and past identical models the closest-vehicle search
+ /// cannot tell apart. Of several new matches the one nearest the
+ /// player is taken; `ignore` (the closest of the model remembered
+ /// before the call) is never it.
+ ///
+ /// # Safety
+ /// On the title's thread, from `work`.
     fn spawn_pool_find(
         &self,
         snap: &SpawnSnap,
@@ -8830,8 +8830,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 continue;
             }
             let entity = storage + i * stride as usize;
-            // A vehicle's pool entry: type 2 at +0x30, its archetype at
-            // +0x20, the model's key at archetype +0x60.
+ // A vehicle's pool entry: type 2 at +0x30, its archetype at
+ // +0x20, the model's key at archetype +0x60.
             let mut kind = [0u8; 1];
             if !mem::read(entity + 0x30, &mut kind) || kind[0] != 2 {
                 continue;
@@ -8842,26 +8842,26 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if archetype == 0 || mem::read_u64(archetype as usize + 0x60).unwrap_or(0) != model {
                 continue;
             }
-            // The slot must still hold the same value before the guid
-            // call dereferences the entity.
+ // The slot must still hold the same value before the guid
+ // call dereferences the entity.
             if mem::read_u32(slots_addr + i * 4) != Some(slot) {
                 continue;
             }
-            // SAFETY: on the title's thread; the entity passed every
-            // check above and its slot was just read stable.
+ // SAFETY: on the title's thread; the entity passed every
+ // check above and its slot was just read stable.
             let guid = unsafe { self.entity_guid(entity) };
             if guid == [0, 0] || guid[0] == ignore {
                 continue;
             }
-            // SAFETY: as above; DOES_ENTITY_EXIST takes the two slots.
+ // SAFETY: as above; DOES_ENTITY_EXIST takes the two slots.
             let exists = unsafe { self.native(DOES_ENTITY_EXIST, &[guid[0], guid[1]]) }
                 .map(|out| out[0] != 0)
                 .unwrap_or(false);
             if !exists {
                 continue;
             }
-            // SAFETY: as above; GET_ENTITY_COORDS takes the two slots
-            // and a flag, answering a Vector3 in two result slots.
+ // SAFETY: as above; GET_ENTITY_COORDS takes the two slots
+ // and a flag, answering a Vector3 in two result slots.
             let Ok(at) = (unsafe { self.native(GET_ENTITY_COORDS, &[guid[0], guid[1], 1]) }) else {
                 continue;
             };
@@ -8873,7 +8873,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if !(ex.is_finite() && ey.is_finite() && ez.is_finite()) {
                 continue;
             }
-            // And still the same slot after the native calls.
+ // And still the same slot after the native calls.
             if mem::read_u32(slots_addr + i * 4) != Some(slot) {
                 continue;
             }
@@ -8885,12 +8885,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         best.map(|(v0, v1, _)| (v0, v1))
     }
 
-    /// Calls the native with `hash` ([`call_native`]); its first four
-    /// result slots.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call, with the arguments
-    /// that native takes.
+ /// Calls the native with `hash` ([`call_native`]); its first four
+ /// result slots.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call, with the arguments
+ /// that native takes.
     unsafe fn native(&self, hash: u64, args: &[u64]) -> Result<[u64; 4], String> {
         let rva = self
             .natives
@@ -8901,15 +8901,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 "native {hash:#018x}: at most {NATIVE_SLOTS} arguments"
             ));
         }
-        // SAFETY: a handler the scan found in the image; the rest is the caller's contract.
+ // SAFETY: a handler the scan found in the image; the rest is the caller's contract.
         Ok(unsafe { call_native(self.base + rva as usize, args) })
     }
 
-    /// The title's vehicle spawn: the function its vehicle cheats call with
-    /// their model's key, read from their code through the cheat table
-    /// ([`spawn_call_target`]). Every handler of that form must call the
-    /// same function, inside the image, and there must be two or more of
-    /// them, or the table is not what it was taken for.
+ /// The title's vehicle spawn: the function its vehicle cheats call with
+ /// their model's key, read from their code through the cheat table
+ /// ([`spawn_call_target`]). Every handler of that form must call the
+ /// same function, inside the image, and there must be two or more of
+ /// them, or the table is not what it was taken for.
     fn spawn_function(&self) -> Result<usize, String> {
         let table = self
             .at(Site::CheatTable)
@@ -8943,10 +8943,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// What the runtime sees of the title now.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// What the runtime sees of the title now.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn info(&self, frame: u64) -> String {
         use std::fmt::Write as _;
         let mut s = format!(
@@ -8957,7 +8957,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             RAN_LATER.load(Ordering::Relaxed),
         );
         let ped = self.ped();
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let world = unsafe { self.world_position() };
         let _ = writeln!(
             s,
@@ -8965,10 +8965,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             self.position(),
             self.forward()
         );
-        // The global the player hook reads: the vehicle the player is in, null on foot.
+ // The global the player hook reads: the vehicle the player is in, null on foot.
         let vehicle = self.at(Site::PlayerVehicle).and_then(mem::read_u64);
         let _ = writeln!(s, "  player's vehicle {vehicle:x?}");
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         let wanted = ped.and_then(|ped| unsafe { self.wanted_level(ped) });
         let _ = writeln!(s, "  wanted level {wanted:?}, clock {:?}", self.clock());
         match self.weather() {
@@ -9008,18 +9008,18 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         s
     }
 
-    /// Our work on the title's thread: what was asked, then what is kept
-    /// up.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
+ /// Our work on the title's thread: what was asked, then what is kept
+ /// up.
+ ///
+ /// # Safety
+ /// On the title's thread, from the deferred call.
     unsafe fn work(&self) {
         let frame = FRAMES.load(Ordering::Relaxed);
-        // The shutdown's drain, ahead of everything else — even of the
-        // trainer's switch: `quit` asked for every kept-up cheat to be
-        // turned off through the title before the hook comes down, so
-        // god mode, invisibility and the rest do not stay on in a game
-        // the trainer left. FLAGS_DRAINED lets `quit` go on once done.
+ // The shutdown's drain, ahead of everything else — even of the
+ // trainer's switch: `quit` asked for every kept-up cheat to be
+ // turned off through the title before the hook comes down, so
+ // god mode, invisibility and the rest do not stay on in a game
+ // the trainer left. FLAGS_DRAINED lets `quit` go on once done.
         if FLAGS_DRAIN.swap(false, Ordering::Relaxed) {
             let on: Vec<&'static str> =
                 std::mem::take(&mut *FLAGS_ON.lock().unwrap_or_else(|e| e.into_inner()))
@@ -9027,16 +9027,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     .collect();
             FLAGS_ANY.store(false, Ordering::Relaxed);
             for id in on {
-                // SAFETY: forwarded from this function's contract; the id
-                // is no longer in FLAGS_ON, so the flag's off calls run.
+ // SAFETY: forwarded from this function's contract; the id
+ // is no longer in FLAGS_ON, so the flag's off calls run.
                 match unsafe { self.perform(&Request::Flag { id }, frame) } {
                     Ok(_) => log(&format!("update {frame}: {id} turned off for the shutdown")),
                     Err(why) => log(&format!("update {frame}: {id} off for the shutdown: {why}")),
                 }
             }
-            // God mode and the kept-up switches the flags do not cover.
+ // God mode and the kept-up switches the flags do not cover.
             if GOD.swap(false, Ordering::Relaxed)
-                // SAFETY: as above; Request::God takes the off directly.
+ // SAFETY: as above; Request::God takes the off directly.
                 && let Err(why) = unsafe { self.perform(&Request::God(false), frame) }
             {
                 log(&format!(
@@ -9047,24 +9047,24 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             VIGNETTE_OFF.store(false, Ordering::Relaxed);
             FUEL_KEEP.store(false, Ordering::Relaxed);
             NEVER_WANTED.store(false, Ordering::Relaxed);
-            // The kept-up states the flags do not cover: the weapon
-            // damage multiplier's last weapon back to 1.0, the time
-            // scale back to the title's own.
+ // The kept-up states the flags do not cover: the weapon
+ // damage multiplier's last weapon back to 1.0, the time
+ // scale back to the title's own.
             WPN_DMG_ON.store(false, Ordering::Relaxed);
             SLOWMO_ON.store(false, Ordering::Relaxed);
-            // SAFETY: as above; SET_TIME_SCALE's 1.0, then the weapon
-            // tick's off path restores the modifier it set.
+ // SAFETY: as above; SET_TIME_SCALE's 1.0, then the weapon
+ // tick's off path restores the modifier it set.
             let _ = unsafe { self.native(SET_TIME_SCALE, &[F1]) };
             unsafe { self.weapon_dmg_tick(frame) };
-            // Vehicle spawn cleanup is one-shot and only changes live state.
+ // Vehicle spawn cleanup is one-shot and only changes live state.
             *CLOCK_FREEZE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            // A creation request still on its way gives its model back.
+ // A creation request still on its way gives its model back.
             if let Some(job) = VEHICLE_SPAWN
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take()
             {
-                // SAFETY: as above; MODEL_RELEASE takes the key alone.
+ // SAFETY: as above; MODEL_RELEASE takes the key alone.
                 let _ = unsafe { self.native(MODEL_RELEASE, &[job.model]) };
                 log(&format!(
                     "update {frame}: vehicle spawn dropped for the shutdown"
@@ -9073,8 +9073,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             FLAGS_DRAINED.store(true, Ordering::Relaxed);
             log(&format!("update {frame}: shutdown drain done"));
         }
-        // The trainer's switch off: drop what was queued and keep nothing
-        // up (god mode, never wanted, the clock sync).
+ // The trainer's switch off: drop what was queued and keep nothing
+ // up (god mode, never wanted, the clock sync).
         if !crate::trainer_enabled() {
             QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
             return;
@@ -9085,23 +9085,23 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .drain(..)
             .collect();
         for request in asked {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             match unsafe { self.perform(&request, frame) } {
                 Ok(line) => log(&format!("update {frame}: {line}")),
                 Err(why) => log(&format!("update {frame}: {request:?} not done: {why}")),
             }
         }
-        // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
         unsafe { self.cash_tick(frame) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         unsafe { self.noclip_tick(frame) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         unsafe { self.criminal_tick(frame) };
-        // SAFETY: as above.
+ // SAFETY: as above.
         unsafe { self.weapon_tick(frame) };
-        // The body-switch carry-over's pump: no grant in flight, a
-        // queue waiting — start the next weapon on the current body.
-        // One acquisition at a time, the machinery's own pacing.
+ // The body-switch carry-over's pump: no grant in flight, a
+ // queue waiting — start the next weapon on the current body.
+ // One acquisition at a time, the machinery's own pacing.
         if WEAPON_ACQ
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -9116,14 +9116,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             };
             if let Some(weapon) = next {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
                     .ok()
                     .filter(|m| m[0] != 0)
                     .map(|m| [m[0], m[1]]);
                 if let Some(ped) = me {
-                    // Already holding it — a body the player returned
-                    // to — costs nothing, just skip.
+ // Already holding it — a body the player returned
+ // to — costs nothing, just skip.
                     if unsafe { self.owns_weapon(ped, weapon) } {
                         log(&format!("carry-over: {weapon:#010x} already held, skipped"));
                     } else {
@@ -9140,8 +9140,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             });
                     }
                 } else {
-                    // No player ped this frame: put the weapon back and
-                    // wait for the next tick.
+ // No player ped this frame: put the weapon back and
+ // wait for the next tick.
                     WEAPON_CARRY
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -9149,21 +9149,21 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
         }
-        // SAFETY: as above; the weapon damage multiplier's kept-up
-        // state (the CE table's), ahead of the creation machine.
+ // SAFETY: as above; the weapon damage multiplier's kept-up
+ // state (the CE table's), ahead of the creation machine.
         unsafe { self.weapon_dmg_tick(frame) };
-        // SAFETY: as above; slow motion re-asserted while on — the
-        // title's own scripts can reset the time scale.
+ // SAFETY: as above; slow motion re-asserted while on — the
+ // title's own scripts can reset the time scale.
         if SLOWMO_ON.load(Ordering::Relaxed) && frame.is_multiple_of(60) {
             let rate = f32::from_bits(SLOWMO_RATE.load(Ordering::Relaxed) as u32);
-            // SAFETY: as above; SET_TIME_SCALE's float slot.
+ // SAFETY: as above; SET_TIME_SCALE's float slot.
             let _ = unsafe { self.native(SET_TIME_SCALE, &[rate.to_bits() as u64]) };
         }
         if FAST_RUN.load(Ordering::Relaxed) || RUN_HELD.try_lock().is_ok_and(|h| h.is_some()) {
             if frame.is_multiple_of(60) {
-                // palmline's fast run: the component's multiplier slot
-                // held at x1.5 once a second, the title's own value put
-                // back when the toggle goes off. Another build no-ops.
+ // palmline's fast run: the component's multiplier slot
+ // held at x1.5 once a second, the title's own value put
+ // back when the toggle goes off. Another build no-ops.
                 static RUN_OK: OnceLock<bool> = OnceLock::new();
                 let ok = *RUN_OK.get_or_init(|| {
                     let mut code = [0u8; 8];
@@ -9175,8 +9175,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         let mut idb = [0u8; 4];
                         mem::read(ped + 0x9C, &mut idb);
                         let id = u32::from_le_bytes(idb);
-                        // SAFETY: the verified component resolver of the
-                        // title, called on its own thread with the ped id.
+ // SAFETY: the verified component resolver of the
+ // title, called on its own thread with the ped id.
                         let comp = unsafe {
                             let f: unsafe extern "win64" fn(u32) -> usize =
                                 std::mem::transmute(self.base + PED_COMPONENT_51);
@@ -9211,13 +9211,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         }
         if SPAWN_JOBS.try_lock().is_ok_and(|j| !j.is_empty()) {
-            // SAFETY: as above; the spawn tasks' completion poll.
+ // SAFETY: as above; the spawn tasks' completion poll.
             unsafe { self.spawn_poll(frame) };
         }
         if (RIOT_ON.load(Ordering::Relaxed) || RIOTERS.try_lock().is_ok_and(|r| !r.is_empty()))
             && frame.is_multiple_of(120)
         {
-            // SAFETY: as above; palmline's chaos pass, every two seconds.
+ // SAFETY: as above; palmline's chaos pass, every two seconds.
             unsafe { self.riot_tick(frame) };
         }
         if (CAR_FIX_ON.load(Ordering::Relaxed)
@@ -9228,11 +9228,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .contains("vehicle.god"))
             && frame.is_multiple_of(4)
         {
-            // SAFETY: as above; palmline's continuous car care.
+ // SAFETY: as above; palmline's continuous car care.
             unsafe { self.car_care_tick(frame) };
         }
-        // The saved body at start: once, ~10 s after the work loop is up
-        // and the script threads are hooked.
+ // The saved body at start: once, ~10 s after the work loop is up
+ // and the script threads are hooked.
         if frame.is_multiple_of(60)
             && RESTORE_AT.load(Ordering::Relaxed) != u64::MAX
             && BODY_SAVED.lock().is_ok_and(|b| b.is_some())
@@ -9241,19 +9241,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if at == 0 {
                 RESTORE_AT.store(frame + 600, Ordering::Relaxed);
             } else if at != u64::MAX && frame >= at && scriptthread::open() {
-                // Readiness first: hooked script threads alone do not mean
-                // the player is in the world — scripts start long before
-                // the loading screens end, and spawning into a half-built
-                // world takes the title down. Postpone (without spending a
-                // retry) until every sign says in-game: a live ped with a
-                // real position, no cutscene rolling, no fade-out black.
+ // Readiness first: hooked script threads alone do not mean
+ // the player is in the world — scripts start long before
+ // the loading screens end, and spawning into a half-built
+ // world takes the title down. Postpone (without spending a
+ // retry) until every sign says in-game: a live ped with a
+ // real position, no cutscene rolling, no fade-out black.
                 let yes = |id: u64| {
-                    // SAFETY: both are zero-argument title predicates.
+ // SAFETY: both are zero-argument title predicates.
                     unsafe { self.native(id, &[]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
-                // In a car or mid-switch the possession change tears
-                // the title down (the crash palmline's busy() exists
-                // for) — that is a postponement, never a retry.
+ // In a car or mid-switch the possession change tears
+ // the title down (the crash palmline's busy() exists
+ // for) — that is a postponement, never a retry.
                 let in_car_or_switching = unsafe { self.native(PLAYER_PED_ID, &[]) }
                     .ok()
                     .filter(|r| r[0] != 0)
@@ -9274,7 +9274,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     RESTORE_AT.store(frame + 120, Ordering::Relaxed);
                 } else {
                     RESTORE_AT.store(u64::MAX, Ordering::Relaxed);
-                    // SAFETY: as above; the deferred call's own request.
+ // SAFETY: as above; the deferred call's own request.
                     match unsafe { self.perform(&Request::PlaySaved, frame) } {
                         Ok(line) => log(&format!("restore body: {line}")),
                         Err(why) => {
@@ -9288,26 +9288,26 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if (FLY_ON.load(Ordering::Relaxed) || FLY_PINNED.load(Ordering::Relaxed))
             && frame.is_multiple_of(2)
         {
-            // SAFETY: as above; palmline's fly.
+ // SAFETY: as above; palmline's fly.
             unsafe { self.fly_tick(frame) };
         }
         if FREECAM_ON.load(Ordering::Relaxed) || FREECAM_CAM.load(Ordering::Relaxed) != 0 {
-            // SAFETY: as above; palmline's freecam.
+ // SAFETY: as above; palmline's freecam.
             unsafe { self.freecam_tick() };
         }
         if (KILLABLE_ON.load(Ordering::Relaxed)
             || KILLABLE_LIST.try_lock().is_ok_and(|k| !k.is_empty()))
             && frame.is_multiple_of(120)
         {
-            // SAFETY: as above; palmline's story-killable pass.
+ // SAFETY: as above; palmline's story-killable pass.
             unsafe { self.killable_tick() };
         }
         if FAIL_SKIP.load(Ordering::Relaxed) {
-            // palmline's auto-skip: the player down or arrested arms
-            // the window; once the fail fade is black, the menu-option
-            // input is pulsed — the game's own skip (offered from the
-            // third fail) takes it.
-            // SAFETY: as above.
+ // palmline's auto-skip: the player down or arrested arms
+ // the window; once the fail fade is black, the menu-option
+ // input is pulsed — the game's own skip (offered from the
+ // third fail) takes it.
+ // SAFETY: as above.
             let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
                 .ok()
                 .filter(|r| r[0] != 0);
@@ -9332,8 +9332,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
                 if f & FAIL_FADED != 0 {
-                    // palmline's pulse, at the frame rate: the option
-                    // held 12 frames in 30, the slot alternating.
+ // palmline's pulse, at the frame rate: the option
+ // held 12 frames in 30, the slot alternating.
                     let t = frame.wrapping_sub(f & !FAIL_FADED) % 60;
                     if t % 30 < 12 {
                         let slot = if t < 30 { 0 } else { 2 };
@@ -9349,22 +9349,22 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             FAIL_ARMED.store(f, Ordering::Relaxed);
         }
         if SUPER_STRENGTH.load(Ordering::Relaxed) {
-            // SAFETY: as above; palmline's melee hit watch, every update.
+ // SAFETY: as above; palmline's melee hit watch, every update.
             unsafe { self.strength_tick() };
         }
         if ESP_MODE.load(Ordering::Relaxed) != 0 && frame.is_multiple_of(6) {
-            // palmline's ESP: the scan's snapshot for the hud thread,
-            // ten times a second.
-            // SAFETY: as above.
+ // palmline's ESP: the scan's snapshot for the hud thread,
+ // ten times a second.
+ // SAFETY: as above.
             let marks = unsafe { self.esp_scan(ESP_MODE.load(Ordering::Relaxed)) };
             *ESP_MARKS.lock().unwrap_or_else(|e| e.into_inner()) = marks;
         }
         if SPEEDO_ON.load(Ordering::Relaxed) {
-            // palmline's speedometer: the entity-speed native on the
-            // vehicle the player is using, every update; the dial's top
-            // and the first-person check once a second.
-            // SAFETY: as above; the natives take the entity references
-            // they read and nothing outlives the call.
+ // palmline's speedometer: the entity-speed native on the
+ // vehicle the player is using, every update; the dial's top
+ // and the first-person check once a second.
+ // SAFETY: as above; the natives take the entity references
+ // they read and nothing outlives the call.
             let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
                 .ok()
                 .filter(|r| r[0] != 0);
@@ -9394,8 +9394,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         }
         if NO_BARS.load(Ordering::Relaxed) {
-            // palmline's verification, once: the kill switch's write in
-            // the title's own letterbox-off routine proves both RVAs.
+ // palmline's verification, once: the kill switch's write in
+ // the title's own letterbox-off routine proves both RVAs.
             static NO_BARS_OK: OnceLock<bool> = OnceLock::new();
             let ok = *NO_BARS_OK.get_or_init(|| {
                 let mut code = [0u8; 8];
@@ -9412,13 +9412,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         }
         if HIDE_HUD.load(Ordering::Relaxed) {
-            // SAFETY: as above; a this-frame native, given every update.
+ // SAFETY: as above; a this-frame native, given every update.
             let _ = unsafe { self.native(PHOTO_MODE_THIS_FRAME, &[]) };
         }
         if SKIP_CUTSCENES.load(Ordering::Relaxed) {
-            // palmline's skip: hold the skip input while a cutscene plays,
-            // 120 frames on and 30 off, never behind a black screen, and
-            // give up on one that will not go after 600 frames.
+ // palmline's skip: hold the skip input while a cutscene plays,
+ // 120 frames on and 30 off, never behind a black screen, and
+ // give up on one that will not go after 600 frames.
             let playing =
                 unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) }.is_ok_and(|r| r[0] & 0xff != 0);
             if !playing {
@@ -9447,28 +9447,28 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
         }
-        // SAFETY: as above; the creation request's state machine.
+ // SAFETY: as above; the creation request's state machine.
         unsafe { self.vehicle_spawn_tick(frame) };
         let never = NEVER_WANTED.load(Ordering::Relaxed);
         if (SAMPLE.swap(false, Ordering::Relaxed) || never)
             && self.sites.has(WANTED_SITES)
             && let Some(ped) = self.ped()
         {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             let level = unsafe { self.wanted_level(ped) }.unwrap_or(-1);
             WANTED.store(level, Ordering::Relaxed);
             if never && level > 0 {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 if let Err(why) = unsafe { self.perform(&Request::Wanted(0), frame) } {
                     log(&format!("update {frame}: never wanted: {why}"));
                 }
             }
         }
-        // The wanted ceiling, kept up palmline-fashion: never wanted
-        // pins it at 0, the slider's sixth star at 6, and the title's
-        // own re-asserts are overwritten — the cap does not survive a
-        // wanted-state change otherwise. Handed back once when the
-        // enforcement ends.
+ // The wanted ceiling, kept up palmline-fashion: never wanted
+ // pins it at 0, the slider's sixth star at 6, and the title's
+ // own re-asserts are overwritten — the cap does not survive a
+ // wanted-state change otherwise. Handed back once when the
+ // enforcement ends.
         if frame.is_multiple_of(30)
             && self.natives.find(SET_MAX_WANTED_LEVEL).is_some()
         {
@@ -9479,8 +9479,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             };
             let was = CAP_WAS.load(Ordering::Relaxed);
             if want >= 0 {
-                // SAFETY: forwarded from this function's contract; one
-                // global write twice a second, as palmline's tick does.
+ // SAFETY: forwarded from this function's contract; one
+ // global write twice a second, as palmline's tick does.
                 let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[want as u64]) };
                 let _ = mem::write(
                     self.base + MAX_WANTED_GLOBAL_RVA,
@@ -9488,9 +9488,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 );
                 CAP_WAS.store(want, Ordering::Relaxed);
             } else if want < 0 && was == 0 {
-                // Never wanted is off: hand the ceiling back at once
-                // (palmline's own restore), or the level can never rise.
-                // SAFETY: as above.
+ // Never wanted is off: hand the ceiling back at once
+ // (palmline's own restore), or the level can never rise.
+ // SAFETY: as above.
                 let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[6]) };
                 CAP_WAS.store(-1, Ordering::Relaxed);
             } else if want < 0 && was != -1 {
@@ -9504,73 +9504,73 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         {
             MONEY.store(i64::from(out[0] as u32 as i32), Ordering::Relaxed);
         }
-        // The bank balance from the title's stat engine, read on this
-        // thread when the menu asks for `player.bank`'s value.
+ // The bank balance from the title's stat engine, read on this
+ // thread when the menu asks for `player.bank`'s value.
         if BANK_SAMPLE.swap(false, Ordering::Relaxed)
             && let Some(owner) = self.inventory()
             && let Some(bank) = self.currency_balance(owner, 0x545AA73A)
         {
             BANK.store(bank, Ordering::Relaxed);
         }
-        // Same for the cash on hand (hash 0x96F2DE61), for `player.cash`.
+ // Same for the cash on hand (hash 0x96F2DE61), for `player.cash`.
         if CASH_SAMPLE.swap(false, Ordering::Relaxed)
             && let Some(owner) = self.inventory()
             && let Some(cash) = self.cash_balance(owner)
         {
             CASH_BAL.store(cash, Ordering::Relaxed);
         }
-        // Infinite fuel and nitro: the tank's fraction, its floor and the
-        // nitro level are set back to full, so neither runs out.
+ // Infinite fuel and nitro: the tank's fraction, its floor and the
+ // nitro level are set back to full, so neither runs out.
         if FUEL_KEEP.load(Ordering::Relaxed) && frame.is_multiple_of(30) {
             for (hash, args) in [
                 (SET_MIN_FUEL_LEVEL, &[F1][..]),
                 (SET_PETROL_LEVEL_FRACTION, &[F1][..]),
                 (SET_NITROUS_LEVEL, &[F1][..]),
             ] {
-                // SAFETY: forwarded from this function's contract; on foot
-                // the vehicle lookup fails and the call is skipped.
+ // SAFETY: forwarded from this function's contract; on foot
+ // the vehicle lookup fails and the call is skipped.
                 let _ = unsafe { self.native_on(NativeTarget::Vehicle, hash, args) };
             }
         }
-        // Nitro: the mod part goes on the vehicle the player is in —
-        // again whenever the vehicle changes, so a freshly spawned or
-        // entered one gets it — and the nitro is kept charged while the
-        // toggle is on. Off does nothing: the vehicle keeps its own.
+ // Nitro: the mod part goes on the vehicle the player is in —
+ // again whenever the vehicle changes, so a freshly spawned or
+ // entered one gets it — and the nitro is kept charged while the
+ // toggle is on. Off does nothing: the vehicle keeps its own.
         if NITRO.load(Ordering::Relaxed)
             && let Ok(veh) = unsafe { self.native(GET_PLAYERS_LAST_VEHICLE, &[]) }
             && veh[0] != 0
         {
             let pair = [veh[0], veh[1]];
             if *NITRO_VEH.lock().unwrap_or_else(|e| e.into_inner()) != Some(pair) {
-                // SAFETY: forwarded from this function's contract; the
-                // mod part on the vehicle's two-slot reference.
+ // SAFETY: forwarded from this function's contract; the
+ // mod part on the vehicle's two-slot reference.
                 let _ = unsafe { self.native(VEHICLE_MOD_ADD, &[veh[0], veh[1], NITRO_PART]) };
                 *NITRO_VEH.lock().unwrap_or_else(|e| e.into_inner()) = Some(pair);
                 log(&format!("update {frame}: nitro mod installed"));
             }
-            // SAFETY: as above; the nitro level on the same reference.
+ // SAFETY: as above; the nitro level on the same reference.
             let _ = unsafe { self.native(SET_NITROUS_LEVEL, &[veh[0], veh[1], F1]) };
         }
-        // The player's place in the world is kept fresh only while the
-        // menu is open: nothing runs for it before the trainer is used.
+ // The player's place in the world is kept fresh only while the
+ // menu is open: nothing runs for it before the trainer is used.
         if WORLD_ON.load(Ordering::Relaxed)
             && crate::is_open()
             && frame >= WORLD_AT.load(Ordering::Relaxed) + WORLD_EVERY
         {
             WORLD_AT.store(frame, Ordering::Relaxed);
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             if let Some(place) = unsafe { self.world_position() } {
                 *WORLD.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
             }
         }
         if GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             if let Err(why) = unsafe { self.perform(&Request::God(true), frame) } {
                 log(&format!("update {frame}: god mode kept up: {why}"));
             }
         }
-        // The menu's flags that ask to be kept up: given to the title
-        // again, so a ped or vehicle made anew gets them.
+ // The menu's flags that ask to be kept up: given to the title
+ // again, so a ped or vehicle made anew gets them.
         if FLAGS_ANY.load(Ordering::Relaxed)
             && frame >= FLAGS_AT.load(Ordering::Relaxed) + GOD_EVERY
         {
@@ -9582,49 +9582,49 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .filter(|id| flag(id).is_some_and(|f| f.keep))
                 .collect();
             for id in on {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 if let Err(why) = unsafe { self.perform(&Request::Flag { id }, frame) } {
                     log(&format!("update {frame}: {id} kept up: {why}"));
                 }
             }
-            // Stored after the calls, as the world's own place is: until
-            // then the condition above stays true and the calls would run
-            // every update.
+ // Stored after the calls, as the world's own place is: until
+ // then the condition above stays true and the calls would run
+ // every update.
             FLAGS_AT.store(frame, Ordering::Relaxed);
         }
-        // No traffic: the "this frame" densities at zero, every update.
+ // No traffic: the "this frame" densities at zero, every update.
         if NO_TRAFFIC.load(Ordering::Relaxed) {
             for hash in [
                 SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME,
                 SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME,
                 SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME,
             ] {
-                // SAFETY: forwarded from this function's contract; a float multiplier of 0.
+ // SAFETY: forwarded from this function's contract; a float multiplier of 0.
                 if let Err(why) = unsafe { self.native(hash, &[F0]) } {
                     log(&format!("update {frame}: no traffic: {why}"));
                 }
             }
         }
-        // No vignette: the stacks' strengths are zeroed again now and then,
-        // as the title may play them back.
+ // No vignette: the stacks' strengths are zeroed again now and then,
+ // as the title may play them back.
         if VIGNETTE_OFF.load(Ordering::Relaxed) && frame.is_multiple_of(240) {
-            // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
             unsafe { self.vignette_off() };
         }
-        // The clock pause: the frozen time of day written back through
-        // the title's own setter, so the game clock loops on that hour.
+ // The clock pause: the frozen time of day written back through
+ // the title's own setter, so the game clock loops on that hour.
         if let Some((hour, minute, second)) =
             *CLOCK_FREEZE.lock().unwrap_or_else(|e| e.into_inner())
             && let Some(set) = self.at(Site::ClockSet)
         {
             let set: unsafe extern "win64" fn(i32, i32, i32) =
-                // SAFETY: the address of the title's function, found by its pattern.
+ // SAFETY: the address of the title's function, found by its pattern.
                 unsafe { std::mem::transmute(set) };
-            // SAFETY: the title's own setter of the time of day.
+ // SAFETY: the title's own setter of the time of day.
             unsafe { set(hour, minute, second) };
         }
-        // Spawns' live-state clean-up, a few seconds on each: the vehicle
-        // the spawn made (the closest one) has its locks and wanted state cleared.
+ // Spawns' live-state clean-up, a few seconds on each: the vehicle
+ // the spawn made (the closest one) has its locks and wanted state cleared.
         let due: Vec<u64> = {
             let mut pending = SPAWN_CLEAN.lock().unwrap_or_else(|e| e.into_inner());
             let (ready, keep): (Vec<_>, Vec<_>) = pending.drain(..).partition(|at| frame >= *at);
@@ -9633,8 +9633,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
         for _ in due {
             let cleaned = (|| -> Result<Option<String>, String> {
-                // SAFETY: as above; the player's place, the closest
-                // vehicle within 40 m of it, then the strip.
+ // SAFETY: as above; the player's place, the closest
+ // vehicle within 40 m of it, then the strip.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player".into());
@@ -9656,8 +9656,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if veh[0] == 0 {
                     return Ok(None);
                 }
-                // SAFETY: as above; the strip's natives take the two
-                // references' slots.
+ // SAFETY: as above; the strip's natives take the two
+ // references' slots.
                 unsafe { self.strip_vehicle([veh[0], veh[1]], [me[0], me[1]]) }.map(Some)
             })();
             match cleaned {
@@ -9666,13 +9666,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 Err(why) => log(&format!("update {frame}: spawn clean-up: {why}")),
             }
         }
-        // A spawn's settle: the vehicle the title dropped is found again
-        // and put down in front of the player, at the player's own
-        // height + 0.1 m — the ground query kept answering the void's
-        // z 0.0 and the car flew forever. The spawn call's own answer
-        // is tried as the fresh vehicle's handle first; else the
-        // closest vehicle within 150 m, never the one remembered before
-        // the spawn.
+ // A spawn's settle: the vehicle the title dropped is found again
+ // and put down in front of the player, at the player's own
+ // height + 0.1 m — the ground query kept answering the void's
+ // z 0.0 and the car flew forever. The spawn call's own answer
+ // is tried as the fresh vehicle's handle first; else the
+ // closest vehicle within 150 m, never the one remembered before
+ // the spawn.
         let settle: Vec<(u64, u8, u64, u64, u64, Option<SpawnSnap>)> = {
             let mut pending = SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
             let (ready, keep): (Vec<_>, Vec<_>) = pending
@@ -9683,7 +9683,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
         for (_, tries, ignore, answer, model, snap) in settle {
             let snapped = (|| -> Result<Option<String>, String> {
-                // SAFETY: as above; the player's place and way forward.
+ // SAFETY: as above; the player's place and way forward.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
                 if me[0] == 0 {
                     return Err("no player".into());
@@ -9699,32 +9699,32 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     f32::from_bits(fwd[0] as u32),
                     f32::from_bits((fwd[0] >> 32) as u32),
                 );
-                // A free spot ahead — the same fan the creation request
-                // uses, so a settled spawn never lands on the one before
-                // it — at the player's height + 0.1 m.
-                // Straight ahead at the kind's reach — no spot search:
-                // the vehicle lands where the player faces and the
-                // wake drops it onto the ground.
+ // A free spot ahead — the same fan the creation request
+ // uses, so a settled spawn never lands on the one before
+ // it — at the player's height + 0.1 m.
+ // Straight ahead at the kind's reach — no spot search:
+ // the vehicle lands where the player faces and the
+ // wake drops it onto the ground.
                 let reach = self.spawn_reach(model);
                 let [tx, ty, tz] = [px + fx * reach, py + fy * reach, pz + 1.0];
                 log(&format!(
                     "update {frame}: spawn settle: spot {tx:.1} {ty:.1} {tz:.1}"
                 ));
-                // The fresh vehicle: the spawn's answer when it names a
-                // live entity near the player, else the closest within
-                // 150 m that is not the one remembered before the spawn.
+ // The fresh vehicle: the spawn's answer when it names a
+ // live entity near the player, else the closest within
+ // 150 m that is not the one remembered before the spawn.
                 let mut veh: Option<(u64, u64, &'static str)> = None;
                 if answer != 0 {
                     log(&format!(
                         "update {frame}: spawn settle: trying the answer {answer:#x}"
                     ));
-                    // SAFETY: as above; the answer tried as a reference.
+ // SAFETY: as above; the answer tried as a reference.
                     if let Ok(exists) =
                         unsafe { self.native(DOES_ENTITY_EXIST, &[answer, 0]) }
                         && exists[0] != 0
-                        // A stale or foreign answer can name anything:
-                        // only a place near the player is taken, else
-                        // the closest vehicle is tried instead.
+ // A stale or foreign answer can name anything:
+ // only a place near the player is taken, else
+ // the closest vehicle is tried instead.
                         && let Ok(at) =
                             unsafe { self.native(GET_ENTITY_COORDS, &[answer, 0, 1]) }
                     {
@@ -9743,20 +9743,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if veh.is_none() {
                     let [xb, yb, zb] = [px, py, pz].map(f32::to_bits);
                     let pos = [u64::from(xb) | u64::from(yb) << 32, u64::from(zb)];
-                    // SAFETY: as above; GET_CLOSEST_VEHICLE's place two
-                    // slots, a radius, a model hash and flags. The model's
-                    // key filters the search first (its Hash64 is the
-                    // same murmur key the spawn cheats use); when that
-                    // finds nothing — a hash-domain miss — the closest of
-                    // any model is tried and proven by GET_ENTITY_MODEL,
-                    // so traffic can still never be taken for the spawn.
+ // SAFETY: as above; GET_CLOSEST_VEHICLE's place two
+ // slots, a radius, a model hash and flags. The model's
+ // key filters the search first (its Hash64 is the
+ // same murmur key the spawn cheats use); when that
+ // finds nothing — a hash-domain miss — the closest of
+ // any model is tried and proven by GET_ENTITY_MODEL,
+ // so traffic can still never be taken for the spawn.
                     for (filter, which) in
                         [(model, "the closest"), (0, "the closest, model proven")]
                     {
                         log(&format!(
                             "update {frame}: spawn settle: closest search ({which})"
                         ));
-                        // SAFETY: as above.
+ // SAFETY: as above.
                         let near = unsafe {
                             self.native(
                                 GET_CLOSEST_VEHICLE,
@@ -9770,8 +9770,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             "update {frame}: spawn settle: closest gave {:#x} {:#x}, proving model",
                             near[0], near[1]
                         ));
-                        // SAFETY: as above; GET_ENTITY_MODEL's reference
-                        // two slots, answering the model's key.
+ // SAFETY: as above; GET_ENTITY_MODEL's reference
+ // two slots, answering the model's key.
                         let proven = unsafe { self.native(ENTITY_MODEL, &[near[0], near[1]]) }?;
                         if proven[0] != model {
                             continue;
@@ -9779,14 +9779,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         veh = Some((near[0], near[1], which));
                         break;
                     }
-                    // The pool diff, last resort: the vehicle the call
-                    // made is the slot that was free before it — found
-                    // at any distance, past identical models the
-                    // closest search cannot tell apart. It sees the
-                    // slot the moment it fills — before the title has
-                    // finished standing the entity up — so a fresh
-                    // find waits a few frames: teleporting a
-                    // half-made entity is what crashes the game.
+ // The pool diff, last resort: the vehicle the call
+ // made is the slot that was free before it — found
+ // at any distance, past identical models the
+ // closest search cannot tell apart. It sees the
+ // slot the moment it fills — before the title has
+ // finished standing the entity up — so a fresh
+ // find waits a few frames: teleporting a
+ // half-made entity is what crashes the game.
                     if veh.is_none()
                         && let Some(s) = snap.as_ref()
                     {
@@ -9806,10 +9806,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 log(&format!(
                     "update {frame}: spawn settle: vehicle {v0:#x} {v1:#x} ({which}) found"
                 ));
-                // The search proved the entity a moment ago, but the
-                // title can retire it in between: a coord read or a
-                // teleport on a dead reference is what takes the game
-                // down — check it is still there first.
+ // The search proved the entity a moment ago, but the
+ // title can retire it in between: a coord read or a
+ // teleport on a dead reference is what takes the game
+ // down — check it is still there first.
                 let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[v0, v1]) }
                     .map(|out| out[0] != 0)
                     .unwrap_or(false);
@@ -9831,8 +9831,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         "update {frame}: spawn settle: already in place — retiring old spawns"
                     ));
                     self.note_spawned([v0, v1], [tx, ty, tz], reach);
-                    // SAFETY: as above; every native it calls was
-                    // answered before on this image.
+ // SAFETY: as above; every native it calls was
+ // answered before on this image.
                     unsafe { self.retire_spawned([v0, v1], [tx, ty, tz], reach) };
                     unsafe { self.defer_wake([v0, v1], frame) };
                     return Ok(Some(format!(
@@ -9844,16 +9844,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 log(&format!(
                     "update {frame}: spawn settle: teleporting {v0:#x} {v1:#x} to {tx:.1} {ty:.1} {tz:.1}"
                 ));
-                // Retire the earlier spawns BEFORE the drop: the new
-                // vehicle lands on the same spot — teleporting onto a
-                // car still parked there is a physics explosion, the
-                // crash this ordering prevents.
-                // SAFETY: as above; every native it calls was answered
-                // before on this image.
+ // Retire the earlier spawns BEFORE the drop: the new
+ // vehicle lands on the same spot — teleporting onto a
+ // car still parked there is a physics explosion, the
+ // crash this ordering prevents.
+ // SAFETY: as above; every native it calls was answered
+ // before on this image.
                 unsafe { self.retire_spawned([v0, v1], [tx, ty, tz], reach) };
                 log(&format!("update {frame}: spawn settle: old spawns retired"));
-                // SAFETY: as above; SET_ENTITY_COORDS' nine slots on the
-                // vehicle's reference.
+ // SAFETY: as above; SET_ENTITY_COORDS' nine slots on the
+ // vehicle's reference.
                 unsafe {
                     self.native(
                         SET_ENTITY_COORDS,
@@ -9873,8 +9873,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 Ok(Some(line)) => log(&format!("update {frame}: spawn settle: {line}")),
                 Ok(None) => {}
                 Err(why) => {
-                    // No vehicle found yet: a few more tries, then the
-                    // spawn is left as the title dropped it.
+ // No vehicle found yet: a few more tries, then the
+ // spawn is left as the title dropped it.
                     if tries > 1 {
                         SPAWN_SETTLE
                             .lock()
@@ -9886,10 +9886,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
         }
-        // The deferred physics wakes: a vehicle settled frozen some 15
-        // frames ago is unfrozen now the area has streamed it in — a
-        // dead reference (the title retired it in between) is dropped,
-        // never woken.
+ // The deferred physics wakes: a vehicle settled frozen some 15
+ // frames ago is unfrozen now the area has streamed it in — a
+ // dead reference (the title retired it in between) is dropped,
+ // never woken.
         {
             let due: Vec<[u64; 2]> = {
                 let mut wakes = SPAWN_WAKE.lock().unwrap_or_else(|e| e.into_inner());
@@ -9899,36 +9899,36 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 ready.into_iter().map(|(_, veh)| veh).collect()
             };
             for veh in due {
-                // SAFETY: as above; DOES_ENTITY_EXIST before the wake's
-                // natives touch the reference.
+ // SAFETY: as above; DOES_ENTITY_EXIST before the wake's
+ // natives touch the reference.
                 let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[veh[0], veh[1]]) }
                     .map(|out| out[0] != 0)
                     .unwrap_or(false);
                 if alive {
-                    // SAFETY: as above; the wake's natives were answered
-                    // before on this image.
+ // SAFETY: as above; the wake's natives were answered
+ // before on this image.
                     unsafe { self.wake_vehicle(veh) };
                 }
             }
         }
-        // The fog reveal's drip: the table's 200 cells a tick, sent
-        // as batches until the queued grid is all asked — one FoW
-        // layer's pass at a time, the updates gate kept open for the
-        // whole drip.
+ // The fog reveal's drip: the table's 200 cells a tick, sent
+ // as batches until the queued grid is all asked — one FoW
+ // layer's pass at a time, the updates gate kept open for the
+ // whole drip.
         {
             let mut reveal = REVEAL.lock().unwrap_or_else(|e| e.into_inner());
             let mut finished = None;
             if let Some(pass) = reveal.passes.front_mut() {
-                // The updates gate opens once per pass, not every
-                // frame: `done` is still 0 only before the first
-                // batch lands.
+ // The updates gate opens once per pass, not every
+ // frame: `done` is still 0 only before the first
+ // batch lands.
                 if pass.done == 0 {
-                    // SAFETY: forwarded from this function's contract;
-                    // the toggle and this pass's layer hash.
+ // SAFETY: forwarded from this function's contract;
+ // the toggle and this pass's layer hash.
                     let _ = unsafe { self.native(SET_MINIMAP_FOW_SHOULD_UPDATE, &[1, pass.layer]) };
                 }
-                // The table's pace: 200 cells a tick — the drip goes
-                // the same count a frame.
+ // The table's pace: 200 cells a tick — the drip goes
+ // the same count a frame.
                 let mut batch = Vec::with_capacity(200);
                 for _ in 0..200 {
                     match pass.points.pop_front() {
@@ -9937,13 +9937,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
                 for (pos, z) in batch {
-                    // The table's skip: a cell the fog already shows
-                    // is not asked again — most of the grid is open
-                    // on a repeat reveal, and the skip is what keeps
-                    // those fast.
+ // The table's skip: a cell the fog already shows
+ // is not asked again — most of the grid is open
+ // on a repeat reveal, and the skip is what keeps
+ // those fast.
                     if self.natives.find(GET_MINIMAP_IS_FOW_REVEALED).is_some() {
-                        // SAFETY: forwarded from this function's
-                        // contract; same argument shape as the reveal.
+ // SAFETY: forwarded from this function's
+ // contract; same argument shape as the reveal.
                         let open = unsafe {
                             self.native(GET_MINIMAP_IS_FOW_REVEALED, &[pos, z, pass.layer])
                         }
@@ -9954,8 +9954,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             continue;
                         }
                     }
-                    // SAFETY: forwarded from this function's contract;
-                    // the reveal's pos two slots and the FoW layer hash.
+ // SAFETY: forwarded from this function's contract;
+ // the reveal's pos two slots and the FoW layer hash.
                     match unsafe {
                         self.native(SET_MINIMAP_FOW_REVEAL_COORDINATE, &[pos, z, pass.layer])
                     } {
@@ -9985,7 +9985,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .clock()
                 .is_some_and(|(h, m, _)| (h, m) != (hour, minute))
             {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 let _ = unsafe {
                     self.perform(
                         &Request::Time {
@@ -9998,9 +9998,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 };
             }
         }
-        // A teleport whose spot gave no height (z = 0): set the ped back
-        // on the ground once the area has had time to stream in; the
-        // ground takes a few tries when the spot is far off.
+ // A teleport whose spot gave no height (z = 0): set the ped back
+ // on the ground once the area has had time to stream in; the
+ // ground takes a few tries when the spot is far off.
         let snap = SNAP_AT.load(Ordering::Relaxed);
         if snap != 0 && frame >= snap {
             SNAP_AT.store(0, Ordering::Relaxed);
@@ -10009,19 +10009,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 SNAP_LEFT.store(left - 1, Ordering::Relaxed);
                 SNAP_AT.store(frame + 45, Ordering::Relaxed);
             }
-            // The ground again: the spot's collision has had time to
-            // stream in, so the query that failed at teleport time can
-            // hit now and set the ped down exactly.
+ // The ground again: the spot's collision has had time to
+ // stream in, so the query that failed at teleport time can
+ // hit now and set the ped down exactly.
             let xy = *SNAP_XY.lock().unwrap_or_else(|e| e.into_inner());
             let mut landed = false;
             if let Some((x, y)) = xy {
-                // The area keeps streaming in while the retries run:
-                // the collision and a scene sphere are asked for again
-                // at every attempt, not only once at teleport time.
+ // The area keeps streaming in while the retries run:
+ // the collision and a scene sphere are asked for again
+ // at every attempt, not only once at teleport time.
                 let [xb0, yb0, zb0] = [x, y, 0.0].map(f32::to_bits);
                 let spot = [u64::from(xb0) | u64::from(yb0) << 32, u64::from(zb0)];
-                // SAFETY: forwarded from this function's contract; both
-                // take the place's two slots.
+ // SAFETY: forwarded from this function's contract; both
+ // take the place's two slots.
                 let _ = unsafe { self.native(REQUEST_COLLISION_AT_COORD, &spot) };
                 let _ = unsafe {
                     self.native(
@@ -10038,24 +10038,24 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     std::ptr::from_mut(&mut ground).cast::<u8>() as usize as u64,
                     std::ptr::from_mut(&mut normal).cast::<u8>() as usize as u64,
                 ];
-                // SAFETY: forwarded from this function's contract; the
-                // native writes two Vector3s through the two pointers.
+ // SAFETY: forwarded from this function's contract; the
+ // native writes two Vector3s through the two pointers.
                 let gz = unsafe { self.native(GET_GROUND_Z_AND_NORMAL, &args) }
                     .ok()
                     .filter(|out| out[0] != 0)
                     .map(|_| f32::from_bits(ground[1] as u32))
-                    // Exact 0.0 is the failed query's leftover, never a
-                    // ground — the retry keeps going instead.
+ // Exact 0.0 is the failed query's leftover, never a
+ // ground — the retry keeps going instead.
                     .filter(|g| g.is_finite() && g.abs() > 0.01 && g.abs() < 1.0e5);
                 if let Some(gz) = gz {
-                    // SAFETY: as above; the ped's two slots and the
-                    // place's, as the teleport writes them.
+ // SAFETY: as above; the ped's two slots and the
+ // place's, as the teleport writes them.
                     if let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) }
                         && me[0] != 0
                     {
                         let [xa, ya, za] = [x, y, gz + 0.5].map(f32::to_bits);
                         let place = [u64::from(xa) | u64::from(ya) << 32, u64::from(za)];
-                        // SAFETY: as above; SET_ENTITY_COORDS' nine slots.
+ // SAFETY: as above; SET_ENTITY_COORDS' nine slots.
                         let _ = unsafe {
                             self.native(
                                 SET_ENTITY_COORDS,
@@ -10070,7 +10070,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
             if !landed {
-                // SAFETY: forwarded from this function's contract.
+ // SAFETY: forwarded from this function's contract.
                 if let Err(why) = unsafe {
                     self.perform(
                         &Request::NativeOn {
@@ -10086,7 +10086,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
             if left <= 1 {
                 *SNAP_XY.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                // SAFETY: as above; the scene load is let go.
+ // SAFETY: as above; the scene load is let go.
                 let _ = unsafe { self.native(LOAD_SCENE_STOP, &[]) };
             }
         }
@@ -10119,40 +10119,40 @@ fn warp_allowed() -> bool {
 
 /// Whether the title's thread has something of ours to do this frame.
 fn work_waits(frame: u64) -> bool {
-    // The shutdown's drain outranks the trainer's switch: uninject turns
-    // the switch off before it asks, and the kept-up cheats still owe the
-    // title their off calls.
+ // The shutdown's drain outranks the trainer's switch: uninject turns
+ // the switch off before it asks, and the kept-up cheats still owe the
+ // title their off calls.
     if FLAGS_DRAIN.load(Ordering::Relaxed) {
         return true;
     }
-    // The trainer's switch off: nothing is deferred, so the title pays
-    // nothing for us.
+ // The trainer's switch off: nothing is deferred, so the title pays
+ // nothing for us.
     if !crate::trainer_enabled() {
         return false;
     }
-    // Never waits for the menu's thread: a queue it holds now is looked at
-    // next frame.
+ // Never waits for the menu's thread: a queue it holds now is looked at
+ // next frame.
     let asked = QUEUE.try_lock().is_ok_and(|q| !q.is_empty());
     asked
-        // The shutdown's drain must run even with nothing else pending.
+ // The shutdown's drain must run even with nothing else pending.
         || FLAGS_DRAIN.load(Ordering::Relaxed)
         || SAMPLE.load(Ordering::Relaxed)
         || WARP.try_lock().is_ok_and(|w| w.is_some())
-        // What is kept up is looked at twice a second or so.
+ // What is kept up is looked at twice a second or so.
         || (frame.is_multiple_of(30) && (NEVER_WANTED.load(Ordering::Relaxed) || CLOCK_SYNC.load(Ordering::Relaxed) || WANTED_CAP.load(Ordering::Relaxed) >= 0 || CAP_WAS.load(Ordering::Relaxed) >= 0))
         || (GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY)
         || SNAP_AT.load(Ordering::Relaxed) != 0
         || (FLAGS_ANY.load(Ordering::Relaxed) && frame >= FLAGS_AT.load(Ordering::Relaxed) + GOD_EVERY)
-        // No traffic's densities are "this frame" natives: every update.
+ // No traffic's densities are "this frame" natives: every update.
         || NO_TRAFFIC.load(Ordering::Relaxed)
         || (WORLD_ON.load(Ordering::Relaxed) && crate::is_open() && frame >= WORLD_AT.load(Ordering::Relaxed) + WORLD_EVERY)
-        // A spawn's clean-up is due, or the clock is frozen on its hour.
+ // A spawn's clean-up is due, or the clock is frozen on its hour.
         || SPAWN_CLEAN.try_lock().is_ok_and(|c| !c.is_empty())
         || SPAWN_SETTLE.try_lock().is_ok_and(|c| !c.is_empty())
         || SPAWN_WAKE.try_lock().is_ok_and(|c| !c.is_empty())
         || REVEAL.try_lock().is_ok_and(|r| !r.passes.is_empty())
-        // The CE ports' kept-up states: the weapon damage multiplier
-        // polls the weapon in hand, slow motion re-asserts the scale.
+ // The CE ports' kept-up states: the weapon damage multiplier
+ // polls the weapon in hand, slow motion re-asserts the scale.
         || WPN_DMG_ON.load(Ordering::Relaxed)
         || WPN_DMG_LAST.load(Ordering::Relaxed) != 0
         || SLOWMO_ON.load(Ordering::Relaxed)
@@ -10170,15 +10170,15 @@ fn work_waits(frame: u64) -> bool {
         || SPAWN_JOBS.try_lock().is_ok_and(|j| !j.is_empty())
         || NITRO.load(Ordering::Relaxed)
         || CLOCK_FREEZE.try_lock().is_ok_and(|c| c.is_some())
-        // The CptnTrainer ports' asynchronous work: noclip moves every
-        // update, and the cash/weapon/criminal grants advance per frame.
+ // The CptnTrainer ports' asynchronous work: noclip moves every
+ // update, and the cash/weapon/criminal grants advance per frame.
         || NOCLIP.load(Ordering::Relaxed)
         || CASH.try_lock().is_ok_and(|c| c.is_some())
         || VEHICLE_SPAWN.try_lock().is_ok_and(|s| s.is_some())
         || WEAPON_ACQ.try_lock().is_ok_and(|w| w.is_some())
         || CRIMINAL_RECORDS.try_lock().is_ok_and(|r| r.iter().any(|x| x.is_some()))
-        // A saved body must wake the deferred worker after injection,
-        // even when the player left every toggle off. Check once a second.
+ // A saved body must wake the deferred worker after injection,
+ // even when the player left every toggle off. Check once a second.
         || (frame.is_multiple_of(60)
             && RESTORE_AT.load(Ordering::Relaxed) != u64::MAX
             && BODY_SAVED.try_lock().is_ok_and(|body| body.is_some()))
@@ -10192,22 +10192,22 @@ const GOD_EVERY: u64 = 60;
 /// function.
 pub(super) extern "win64" fn frame_hook() {
     let Some(game) = GAME.get() else { return };
-    // SAFETY: the title's own function, called where the title called it,
-    // with what it takes: nothing.
+ // SAFETY: the title's own function, called where the title called it,
+ // with what it takes: nothing.
     unsafe { (game.cheats_update)() };
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
-    // The title's update step is its frame: the FPS panel counts it.
+ // The title's update step is its frame: the FPS panel counts it.
     crate::knobs::note_frame();
     if BROKEN.load(Ordering::Relaxed) || quit_requested() || !work_waits(frame) {
         return;
     }
     HOOK_THREAD.store(thread_id(), Ordering::Relaxed);
-    // The closure's words point into the never-freed page when it could
-    // be made: the title's queue may hold the entry past our unload.
+ // The closure's words point into the never-freed page when it could
+ // be made: the title's queue may hold the entry past our unload.
     let page = closure_page();
     let closure = if page != 0 {
-        // SAFETY: the trampolines are executable code of ours, made for
-        // exactly these signatures.
+ // SAFETY: the trampolines are executable code of ours, made for
+ // exactly these signatures.
         unsafe {
             Closure {
                 data: TICKET.as_ptr().cast(),
@@ -10231,9 +10231,9 @@ pub(super) extern "win64" fn frame_hook() {
         }
     };
     IN_HOOK.store(true, Ordering::Relaxed);
-    // SAFETY: the title's deferred call, as its cheat input function calls
-    // it for a typed cheat: the cheats' queue and a closure of four words,
-    // which it copies before it returns.
+ // SAFETY: the title's deferred call, as its cheat input function calls
+ // it for a typed cheat: the cheats' queue and a closure of four words,
+ // which it copies before it returns.
     unsafe { (game.defer)(places::CHEAT_QUEUE, &closure) };
     IN_HOOK.store(false, Ordering::Relaxed);
 }
@@ -10251,7 +10251,7 @@ unsafe extern "win64" fn deferred(_ticket: *mut u32) {
         RAN_LATER.fetch_add(1, Ordering::Relaxed);
     }
     WORK_THREAD.store(thread_id(), Ordering::Relaxed);
-    // SAFETY: this is the deferred call, on the title's thread.
+ // SAFETY: this is the deferred call, on the title's thread.
     if let Err(panic) = catch_unwind(AssertUnwindSafe(|| unsafe { game.work() })) {
         BROKEN.store(true, Ordering::Relaxed);
         let why = panic
@@ -10269,7 +10269,7 @@ unsafe extern "win64" fn deferred(_ticket: *mut u32) {
 /// Copies the closure's argument into the title's queue.
 unsafe extern "win64" fn copy_ticket(to: *mut u32, from: *const u32) {
     if !to.is_null() && !from.is_null() {
-        // SAFETY: the queue's storage for one entry and our ticket: four bytes each.
+ // SAFETY: the queue's storage for one entry and our ticket: four bytes each.
         unsafe { to.write_unaligned(from.read_unaligned()) };
     }
 }
@@ -10338,7 +10338,7 @@ pub fn warp(to: [f32; 3], hold_ms: u32) -> Option<Result<String, String>> {
         return None;
     }
     Some(game.ready(&[Site::PlayerPed], true).map(|()| {
-        // About 30 updates a second.
+ // About 30 updates a second.
         ask(Request::Warp { to, relative: false, frames: (hold_ms / 33).clamp(1, 600) });
         format!("asked the title's thread to write the ped's position ({:.1}, {:.1}, {:.1}); an experiment", to[0], to[1], to[2])
     }))
@@ -10372,12 +10372,12 @@ fn available(id: &str) -> Option<Result<(), String>> {
         id if flag(id).is_some() || ONESHOTS.contains(&id) => {
             game.ready(&[], true).and_then(|()| natives_found(game, id))
         }
-        // The money rows never scan on render: the item is always
-        // pressable and the (heavy) memory search runs only when the
-        // command is applied — see the apply arms below.
+ // The money rows never scan on render: the item is always
+ // pressable and the (heavy) memory search runs only when the
+ // command is applied — see the apply arms below.
         "player.cash" | "player.bank" => Ok(()),
-        // The Give Item money rows are technique probes: each reports
-        // its own misses when pressed, so nothing greys out up front.
+ // The Give Item money rows are technique probes: each reports
+ // its own misses when pressed, so nothing greys out up front.
         id if id.starts_with("give.") => Ok(()),
         "player.money" => [SET_PED_MONEY, GET_PED_MONEY, PLAYER_PED_ID]
             .iter()
@@ -10386,8 +10386,8 @@ fn available(id: &str) -> Option<Result<(), String>> {
             .ok_or_else(|| {
                 "Not in this executable: the title's natives for it were not found.".to_owned()
             }),
-        // Same for the legacy live-vehicle cleanup id; it only needs the
-        // player's side and does not edit a saved garage record.
+ // Same for the legacy live-vehicle cleanup id; it only needs the
+ // player's side and does not edit a saved garage record.
         "vehicle.remove_tracer" => [PLAYER_PED_ID, GET_ENTITY_COORDS]
             .iter()
             .all(|&hash| game.natives.find(hash).is_some())
@@ -10455,8 +10455,8 @@ fn available(id: &str) -> Option<Result<(), String>> {
                 .map(|_| ())
                 .ok_or_else(|| "Not yet: the title's weather types are not loaded.".to_owned())
         }),
-        // The fog reveal needs the player's place for its height and
-        // the fog-of-war natives themselves.
+ // The fog reveal needs the player's place for its height and
+ // the fog-of-war natives themselves.
         "world.reveal_map" => [
             PLAYER_PED_ID,
             GET_ENTITY_COORDS,
@@ -10468,13 +10468,13 @@ fn available(id: &str) -> Option<Result<(), String>> {
         .ok_or_else(|| {
             "Not in this executable: the title's natives for it were not found.".to_owned()
         }),
-        // Toggles with no backend on this build: shown greyed, not
-        // silently flipping.
+ // Toggles with no backend on this build: shown greyed, not
+ // silently flipping.
         "vehicle.spawn_inside" | "weapons.explosive_melee" | "world.blackout" => {
             Err("Not wired on this build.".into())
         }
 
-        // functions must sit inside this image.
+ // functions must sit inside this image.
         "gm.noclip" => [
             FREEZE_ENTITY_POSITION,
             SET_ENTITY_COLLISION,
@@ -10512,10 +10512,10 @@ fn available(id: &str) -> Option<Result<(), String>> {
             .ok_or_else(|| {
                 "Not in this executable: the title's natives for it were not found.".to_owned()
             }),
-        // The CE table's criminal status: the natives it calls are
-        // unnamed and may not all be registered — the item stays
-        // usable and a missing one answers with its own error instead
-        // of greying the whole row out.
+ // The CE table's criminal status: the natives it calls are
+ // unnamed and may not all be registered — the item stays
+ // usable and a missing one answers with its own error instead
+ // of greying the whole row out.
         "gm.crim_status" => game.ready(&[], true),
         "weapons.dmg_mult" | "weapons.dmg_mult_mult" => game.ready(&[], true).and_then(|()| {
             [
@@ -10540,10 +10540,10 @@ fn available(id: &str) -> Option<Result<(), String>> {
                 })
         }),
         "world.clear_area" | "world.clear_radius" => game.ready(&[], true).and_then(|()| {
-            // The table's own pass deletes out of the vehicle pool —
-            // CLEAR_AREA itself may not be registered, so it is only
-            // an extra: the item needs the ped's place and at least
-            // one way to remove an entity.
+ // The table's own pass deletes out of the vehicle pool —
+ // CLEAR_AREA itself may not be registered, so it is only
+ // an extra: the item needs the ped's place and at least
+ // one way to remove an entity.
             let base = [PLAYER_PED_ID, GET_ENTITY_COORDS]
                 .iter()
                 .all(|&hash| game.natives.find(hash).is_some());
@@ -10555,12 +10555,12 @@ fn available(id: &str) -> Option<Result<(), String>> {
                 "Not in this executable: the title's natives for it were not found.".to_owned()
             })
         }),
-        // The palmline ports' memory-driven toggles: the work loop's
-        // own verification no-ops them on another build, so the cheat
-        // thread alone decides.
+ // The palmline ports' memory-driven toggles: the work loop's
+ // own verification no-ops them on another build, so the cheat
+ // thread alone decides.
         "player.fast_run" | "misc.no_black_bars" => game.ready(&[], true),
-        // A pure settings toggle: no native, no hook — it must never be
-        // greyed, or the saved body can neither be armed nor erased.
+ // A pure settings toggle: no native, no hook — it must never be
+ // greyed, or the saved body can neither be armed nor erased.
         "people.save_bodyswap" => Ok(()),
         "misc.hide_hud" => game.ready(&[], true).and_then(|()| {
             game.natives
@@ -10883,9 +10883,9 @@ fn available(id: &str) -> Option<Result<(), String>> {
         }),
         _ => return None,
     };
-    // Every game item needs the player's ped in the world: on the
-    // loading screens and menus they all grey out, whatever their
-    // own checks said.
+ // Every game item needs the player's ped in the world: on the
+ // loading screens and menus they all grey out, whatever their
+ // own checks said.
     if answer.is_ok() && game.ped().is_none() {
         return Some(Err("Not yet: there is no player in the world.".into()));
     }
@@ -10906,19 +10906,19 @@ fn value(id: &str) -> Option<Value> {
     let game = GAME.get()?;
     Some(match id {
         "player.wanted" => {
-            // Read on the title's thread at its next update; shown from then on.
+ // Read on the title's thread at its next update; shown from then on.
             SAMPLE.store(true, Ordering::Relaxed);
             Value::Number(f64::from(WANTED.load(Ordering::Relaxed).max(0)))
         }
         "player.never_wanted" => Value::Bool(NEVER_WANTED.load(Ordering::Relaxed)),
         "player.god" => Value::Bool(GOD.load(Ordering::Relaxed)),
-        // 0 until the wallet's scan has run (on the press): a Number
-        // the Left/Right scroll can draft from — "--" would leave the
-        // arrows dead before the first Enter.
+ // 0 until the wallet's scan has run (on the press): a Number
+ // the Left/Right scroll can draft from — "--" would leave the
+ // arrows dead before the first Enter.
         "player.cash" => {
-            // Read on the title's thread at its next update; the
-            // memory-scan wallet answers only when it has found the
-            // object.
+ // Read on the title's thread at its next update; the
+ // memory-scan wallet answers only when it has found the
+ // object.
             CASH_SAMPLE.store(true, Ordering::Relaxed);
             let stat = CASH_BAL.load(Ordering::Relaxed);
             if stat >= 0 {
@@ -10928,9 +10928,9 @@ fn value(id: &str) -> Option<Value> {
             }
         }
         "player.bank" => {
-            // Read on the title's thread at its next update; shown from
-            // then on. The memory-scan wallet answers only when it has
-            // found the object.
+ // Read on the title's thread at its next update; shown from
+ // then on. The memory-scan wallet answers only when it has
+ // found the object.
             BANK_SAMPLE.store(true, Ordering::Relaxed);
             let stat = BANK.load(Ordering::Relaxed);
             if stat >= 0 {
@@ -10946,7 +10946,7 @@ fn value(id: &str) -> Option<Value> {
                 .contains(id),
         ),
         "player.money" => {
-            // Read on the title's thread at its next update; shown from then on.
+ // Read on the title's thread at its next update; shown from then on.
             MONEY_SAMPLE.store(true, Ordering::Relaxed);
             Value::Number(MONEY.load(Ordering::Relaxed).max(0) as f64)
         }
@@ -10973,7 +10973,7 @@ fn value(id: &str) -> Option<Value> {
             Value::Index(shown.unwrap_or(0))
         }
         "weather.freeze" => Value::Bool(game.weather().is_some_and(|w| w.forced != u32::MAX)),
-        // CptnTrainer
+ // CptnTrainer
         "gm.noclip" => Value::Bool(NOCLIP.load(Ordering::Relaxed)),
         "gm.relationship" => Value::Number(GM_RELATIONSHIP.load(Ordering::Relaxed).max(0) as f64),
         id if gm_attr(id).is_some() => {
@@ -10981,8 +10981,8 @@ fn value(id: &str) -> Option<Value> {
             Value::Number(GM_ATTRS[idx].load(Ordering::Relaxed).max(0) as f64)
         }
         "gm.crim_status" => Value::Index(CRIM_STATUS.load(Ordering::Relaxed)),
-        // The one-button rows: the value shown is what Enter (or the
-        // arrows, for the live ones) applies.
+ // The one-button rows: the value shown is what Enter (or the
+ // arrows, for the live ones) applies.
         "weapons.dmg_mult" => Value::Number(if WPN_DMG_ON.load(Ordering::Relaxed) {
             f64::from(f32::from_bits(WPN_DMG_MULT.load(Ordering::Relaxed) as u32))
         } else {
@@ -11074,7 +11074,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ask(request);
         Ok(Some(line))
     };
-    // spawn.model.<name>: the title's own spawn with the name's key.
+ // spawn.model.<name>: the title's own spawn with the name's key.
     if let Some(name) = id.strip_prefix("spawn.model.") {
         return Some(asked(
             Request::Spawn(model_key(name)),
@@ -11097,7 +11097,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         }
         ("player.wanted", Value::Number(level)) => {
             let level = level.round().clamp(0.0, 6.0) as i32;
-            // Shown at once; the title's answer replaces it at its next update.
+ // Shown at once; the title's answer replaces it at its next update.
             WANTED.store(level, Ordering::Relaxed);
             asked(
                 Request::Wanted(level),
@@ -11110,16 +11110,16 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ),
         ("player.cash", Value::Number(amount)) => {
             let amount = amount.round().clamp(0.0, 10_000_000.0) as i64;
-            // Top the wallet up to this total through the title's
-            // reward path (the same sync "Current Cash" grants with,
-            // but absolute: only the missing difference is granted).
+ // Top the wallet up to this total through the title's
+ // reward path (the same sync "Current Cash" grants with,
+ // but absolute: only the missing difference is granted).
             asked(
                 Request::AddCashTo(amount),
                 format!("Asked to sync the cash to {amount}."),
             )
         }
         ("player.god", Value::Bool(on)) => {
-            // Shown at once; kept up on the title's thread while on.
+ // Shown at once; kept up on the title's thread while on.
             GOD.store(on, Ordering::Relaxed);
             asked(
                 Request::God(on),
@@ -11127,7 +11127,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             )
         }
         (id, Value::Bool(on)) if flag(id).is_some() => {
-            // Shown at once; `work` gives a kept flag to the title again.
+ // Shown at once; `work` gives a kept flag to the title again.
             let fid = flag(id).map(|f| f.id).expect("a flag");
             let mut on_set = FLAGS_ON.lock().unwrap_or_else(|e| e.into_inner());
             if on {
@@ -11166,11 +11166,11 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 format!("Asked the title to set the money to {amount}."),
             )
         }
-        // The Give Item money rows: one distinct technique each, every
-        // attempt's answers going to the log. Tech 1 is the ped's own
-        // purse through the verified PED natives.
+ // The Give Item money rows: one distinct technique each, every
+ // attempt's answers going to the log. Tech 1 is the ped's own
+ // purse through the verified PED natives.
 
-        // REMOVED ALL MONEY FONCTION, THEY DONT WORK
+ // REMOVED ALL MONEY FONCTION, THEY DONT WORK
         ("world.reveal_map", _) => asked(
             Request::RevealMap,
             "Asked to reveal the map's fog of war.".into(),
@@ -11495,10 +11495,10 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             "Asked the title to take you to the mission objective.".into(),
         ),
         ("preset.drive" | "preset.chaos" | "preset.calm", _) => {
-            // palmline's presets, exact bundles: Drive keeps the car
-            // whole and the police off, Chaos arms the riot, Calm
-            // settles everything back. Each member is applied through
-            // the menu's own path — no duplicated logic.
+ // palmline's presets, exact bundles: Drive keeps the car
+ // whole and the police off, Chaos arms the riot, Calm
+ // settles everything back. Each member is applied through
+ // the menu's own path — no duplicated logic.
             let bundles: &[(&str, bool)] = match id {
                 "preset.drive" => &[
                     ("vehicle.god", true),
@@ -11647,8 +11647,8 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             )
         }
         ("world.slowmo_scale", Value::Number(v)) => {
-            // The CE table's `w_slowmo_scale`: clamped 0.05..1.0; while
-            // Slow motion is on the new rate applies at the next pulse.
+ // The CE table's `w_slowmo_scale`: clamped 0.05..1.0; while
+ // Slow motion is on the new rate applies at the next pulse.
             let scale = v.clamp(0.05, 1.0) as f32;
             SLOWMO_SCALE.store(scale.to_bits() as u64, Ordering::Relaxed);
             if SLOWMO_ON.load(Ordering::Relaxed) {
@@ -11682,8 +11682,8 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ("vehicle.nitro", Value::Bool(on)) => {
             NITRO.store(on, Ordering::Relaxed);
             if !on {
-                // The vehicle keeps its mod: nothing is taken off, the
-                // next vehicle simply does not get it either.
+ // The vehicle keeps its mod: nothing is taken off, the
+ // next vehicle simply does not get it either.
                 *NITRO_VEH.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             Ok(Some(if on {
@@ -11754,8 +11754,8 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ("people.save_bodyswap", Value::Bool(on)) => {
             SAVE_BODY_SWAP.store(on, Ordering::Relaxed);
             if !on {
-                // No stale body may come back next session: the key
-                // leaves the file the moment the saving stops.
+ // No stale body may come back next session: the key
+ // leaves the file the moment the saving stops.
                 write_key("player_body", String::new());
                 *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
@@ -11809,7 +11809,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             }
             .into(),
         ),
-        // CptnTrainer
+ // CptnTrainer
         ("gm.info", _) => asked(Request::Info, "Asked for the runtime info.".into()),
         ("gm.noclip", Value::Bool(on)) => {
             NOCLIP.store(on, Ordering::Relaxed);
@@ -11861,7 +11861,7 @@ fn run_script(script: Vec<(f32, Command)>) {
             let start = std::time::Instant::now();
             for (at, command) in script {
                 let wait = Duration::from_secs_f32(at).saturating_sub(start.elapsed());
-                // In slices, so a shutdown does not wait out a long script.
+ // In slices, so a shutdown does not wait out a long script.
                 let mut left = wait;
                 while !left.is_zero() && !quit_requested() {
                     let step = left.min(Duration::from_millis(50));
@@ -11912,8 +11912,8 @@ fn run_script(script: Vec<(f32, Command)>) {
 /// `base` is the title's executable `info` describes, mapped, and its code
 /// may run: only reads of it are done here, and the hook was already made.
 pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Result<(), String>) {
-    // The found config, first thing in the log every run: which port's
-    // image, its build, and what the patterns and the natives scan gave.
+ // The found config, first thing in the log every run: which port's
+ // image, its build, and what the patterns and the natives scan gave.
     log(&format!(
         "config: module {} @ {base:#x} ({}), title build {}",
         super::module_name().unwrap_or_else(|| "?".into()),
@@ -11938,25 +11938,25 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
     else {
         return;
     };
-    // SAFETY: the natives' scan reads the image's code and its unwind
-    // table; none of it is written.
+ // SAFETY: the natives' scan reads the image's code and its unwind
+ // table; none of it is written.
     let natives = unsafe { natives::find(base, info) };
-    // palmline's script thread hook: the creation natives and the
-    // script events find their caller's script through the thread's
-    // TLS — they answer nothing on the main thread this loop runs on,
-    // so the spawns and the checkpoint skip post their work there.
-    // SAFETY: the image is mapped, nothing else is hooked yet.
+ // palmline's script thread hook: the creation natives and the
+ // script events find their caller's script through the thread's
+ // TLS — they answer nothing on the main thread this loop runs on,
+ // so the spawns and the checkpoint skip post their work there.
+ // SAFETY: the image is mapped, nothing else is hooked yet.
     if unsafe { !scriptthread::install(base, natives.clone()) } {
         log("config: script thread hook off — the script spawns will not answer");
     }
     let game = Game {
         base,
         size: info.size_of_image as usize,
-        // SAFETY: the addresses of the title's functions, found by their patterns.
+ // SAFETY: the addresses of the title's functions, found by their patterns.
         cheats_update: unsafe {
             std::mem::transmute::<usize, unsafe extern "win64" fn()>(base + update)
         },
-        // SAFETY: as above.
+ // SAFETY: as above.
         defer: unsafe {
             std::mem::transmute::<usize, unsafe extern "win64" fn(u32, *const Closure)>(
                 base + defer,
@@ -12027,7 +12027,7 @@ fn provide_player() {
             })?
         },
         place: |name| {
-            // The cities' places, measured in game (metres).
+ // The cities' places, measured in game (metres).
             const CITIES: &[(&str, [f32; 3])] = &[
                 ("mount_kalaga", [-4023.0, 7205.6, 65.7]),
                 ("grassrivers", [-4901.0, -2512.8, 2.8]),
@@ -12041,9 +12041,9 @@ fn provide_player() {
             if let Some((_, to)) = CITIES.iter().find(|(n, _)| *n == name) {
                 return Some(*to);
             }
-            // Any other name reads CPTNTRAINER_TP_<NAME> (upper-cased,
-            // non-letters to _) or vp_<name>.txt in the actions folder,
-            // "x y z" metres.
+ // Any other name reads CPTNTRAINER_TP_<NAME> (upper-cased,
+ // non-letters to _) or vp_<name>.txt in the actions folder,
+ // "x y z" metres.
             let text = if name == "vice" {
                 std::env::var("CPTNTRAINER_VICE_CITY")
                     .ok()
@@ -12101,8 +12101,8 @@ mod character_slot_tests {
         assert_eq!(slot_of("teleport.slot10"), Some((true, 9)));
         assert_eq!(slot_of("people.slot1"), Some((false, 0)));
         assert_eq!(slot_of("people.slot10"), Some((false, 9)));
-        // The save rows name the slot they just wrote: renamable,
-        // resolving to the picked index like the rename rows.
+ // The save rows name the slot they just wrote: renamable,
+ // resolving to the picked index like the rename rows.
         assert_eq!(slot_of("people.slot_save"), Some((false, 0)));
         assert_eq!(slot_of("teleport.slot_save"), Some((true, 0)));
         assert!(renamable("people.slot1"));
