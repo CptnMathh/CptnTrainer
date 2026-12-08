@@ -1109,7 +1109,7 @@ static GM_ATTRS: [AtomicI64; 8] = [const { AtomicI64::new(-1) }; 8];
 static MONEY: AtomicI64 = AtomicI64::new(-1);
 static MONEY_SAMPLE: AtomicBool = AtomicBool::new(false);
 /// The bank balance the title's stat engine last reported (-1: not
-/// read yet) — shown by `player.bank` until the memory-scan wallet
+/// read yet) — shown by `player.bank` until the wallet
 /// has an answer of its own.
 static BANK: AtomicI64 = AtomicI64::new(-1);
 /// Whether the menu wants the bank read from the stat engine at the
@@ -5069,8 +5069,7 @@ impl Game {
             .map(|msg| format!("cash {before} -> {total}: {msg}"))
     }
 
-    /// Reads the bank balance through the title's stat engine, then
-    /// tries the memory-scan wallet write (the ped's money struct) —
+    /// Reads the bank balance, then tries the wallet write —
     /// whichever the title honours shows up in the after-read. The
     /// stat setter itself needs the resolved transaction context, not
     /// the raw inventory owner (calling it directly crashed the title).

@@ -6,7 +6,7 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
-//! Named GTA VI ped and animal models.
+//! Named the title VI ped and animal models.
 //!
 //! The bundled names and their categories come from Kerosene's `data/peds.txt`
 //! (MIT; see `data/KEROSENE-NOTICE.txt`). They are candidate model names, not
@@ -62,7 +62,7 @@ pub fn find(key: u64) -> Option<&'static Model> {
     all().iter().find(|model| model.key == key)
 }
 
-/// The GTA VI model key: low 64 bits of MurmurHash3_x64_128(seed 0) over the
+/// The the title VI model key: low 64 bits of MurmurHash3_x64_128(seed 0) over the
 /// ASCII-lowercase model name.
 pub fn model_key(_name: &str) -> u64 {
     0

@@ -294,10 +294,10 @@ const CAPS: [&str; 8] = ["Game", "30", "40", "60", "90", "120", "144", "None"];
 const WEATHERS: [&str; 5] = ["Sunny", "Clouds", "Overcast", "Rain", "Thunder"];
 const LAYOUTS: [&str; 3] = ["Base", "New Controller", "New PC"];
 const TOGGLE_STYLES: [&str; 2] = ["ON / OFF", "CheckBox"];
-const PALETTES: [&str; 3] = ["Discord", "Base", "GTA 6 New"];
+const PALETTES: [&str; 3] = ["Discord", "Base", "Sunset"];
 /// The New PC layout's own colour themes, in the same order: the
-/// classic grey and orange, the GTA 6 sunset, the retro look.
-const PC_PALETTES: [&str; 3] = ["Classic", "GTA", "Old School"];
+/// classic grey and orange, the title sunset, the retro look.
+const PC_PALETTES: [&str; 3] = ["Classic", "Sunset", "Old School"];
 const BANNERS: [&str; 2] = ["Old", "New"];
 const DENSITIES: [&str; 2] = ["Compact", "Comfortable"];
 /// The pad backends: XInput sees Xbox controllers;
@@ -2363,9 +2363,9 @@ pub fn pages() -> Vec<Page> {
                 "menu.colors",
                 "Colours",
                 if crate::knobs::pc_layout() {
-                    "The New PC colour theme: the classic grey and orange, the GTA 6 sunset or the retro look."
+                    "The New PC colour theme: the classic grey and orange, the sunset gradient or the retro look."
                 } else {
-                    "The colour profile: Discord dark, the base trainer palette or the GTA6 style."
+                    "The colour profile: Discord dark, the base trainer palette or the sunset style."
                 },
                 Kind::Choice(if crate::knobs::pc_layout() {
                     &PC_PALETTES

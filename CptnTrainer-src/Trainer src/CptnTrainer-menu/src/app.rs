@@ -991,7 +991,7 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
         h,
         colour: [10, 8, 16, 150],
     });
-    // GTA6 violet header band.
+    // the title violet header band.
     cmds.push(Cmd::Rect {
         x,
         y,

@@ -62,7 +62,7 @@ const HELP_LINES: usize = 3;
 pub(crate) type Colour = [u8; 4];
 
 // The sober trainer palette: a light grey chrome, dark ink, one
-// indigo accent — the GTA6 gradient survives only as a hairline.
+// indigo accent — the title gradient survives only as a hairline.
 const MENU_BG: Colour = [229, 231, 237, 225];
 const ROW_LIGHT: Colour = [239, 241, 246, 215];
 /// The selected layer's rows: a dark slate the white labels sit on.
@@ -72,7 +72,7 @@ const INK_DIM: Colour = [122, 127, 140, 255];
 const INK_ON_DARK: Colour = [236, 239, 246, 255];
 const INK_DIM_ON_DARK: Colour = [188, 193, 208, 255];
 const ACCENT: Colour = [96, 116, 172, 255];
-/// The GTA6 violet-to-orange, kept as a 2 px signature hairline only.
+/// The the title violet-to-orange, kept as a 2 px signature hairline only.
 const SIGNATURE: [[u8; 3]; 3] = [[120, 90, 170], [160, 110, 190], [255, 170, 90]];
 const TOGGLE_ON_LIGHT: Colour = [22, 138, 80, 255];
 const TOGGLE_OFF_LIGHT: Colour = [205, 55, 55, 255];
@@ -81,8 +81,8 @@ const TOGGLE_OFF_DARK: Colour = [240, 110, 110, 255];
 const HELP_BG: Colour = [255, 255, 255, 190];
 const WARN: Colour = [185, 115, 15, 255];
 
-// The classic trainer palette: dark chrome, the GTA6 gradient rows —
-// what "Old visual" and "GTA5" colours bring back.
+// The classic trainer palette: dark chrome, the title gradient rows —
+// what "Old visual" and "the classic trainer" colours bring back.
 const WHITE: Colour = [255, 255, 255, 255];
 const OLD_BAR: Colour = [0, 0, 0, 240];
 const OLD_CAPTION: Colour = [255, 205, 120, 255];
@@ -111,7 +111,7 @@ const D_HELP: Colour = [15, 16, 21, 215];
 const D_WARN: Colour = [251, 146, 60, 255];
 const D_ON_WORD: Colour = [52, 211, 153, 255];
 const D_OFF_WORD: Colour = [248, 113, 113, 255];
-/// GTA 6 New: the cool cyan/teal profile — distinct from Discord's
+/// the title New: the cool cyan/teal profile — distinct from Discord's
 /// violet, with the rose→violet→cyan RGB line for the selection.
 const C_BG: Colour = [8, 13, 22, 235];
 const C_ROW: Colour = [26, 40, 58, 225];
@@ -736,12 +736,12 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     // The banner pick: 0 the classic artwork, 1 the new one.
     let banner_new = look[3] != 0;
     // The colour profile: 0 Discord, 1 Base (the classic trainer),
-    // 2 GTA 6 New — the dark spec look.
+    // 2 the title New — the dark spec look.
     let pal = look[2].min(2);
     // The menu's opacity, percent -> the canvas's alpha scale.
     let fade = (look[4].min(100) * 255 / 100) as u8;
     let dark = pal == 1;
-    // Discord and GTA6 New share the dark chrome; only the accent and
+    // Discord and the title New share the dark chrome; only the accent and
     // the gradient differ.
     let discord = pal != 1;
     let accent = match pal {
@@ -754,7 +754,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
         2 => &C_GRAD,
         _ => &D_GRAD,
     };
-    // The selection's outline in the Base layout too: GTA6 New gets the
+    // The selection's outline in the Base layout too: the title New gets the
     // RGB line, Discord its signature gradient.
     let oline: &[[u8; 3]] = if pal == 2 { &C_LINE } else { grad };
     // The two dark profiles share the layout; only the colours differ.
@@ -870,7 +870,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             c.fill(0, header, width, rows_top, OLD_BAR);
         }
         // The signature hairline: Discord's purple→blue→cyan, the
-        // GTA6 gradient elsewhere.
+        // the title gradient elsewhere.
         c.hgrad(
             0,
             header,
@@ -900,7 +900,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             let y = baseline(&fonts.body, top, row);
             let right = width - pad;
             if discord {
-                // Discord / GTA6 New: rounded buttons with a small gap;
+                // Discord / the title New: rounded buttons with a small gap;
                 // the chosen one is washed in the accent and edged with
                 // the profile's gradient outline.
                 let fg = if r.enabled { p_text } else { p_off };
@@ -976,7 +976,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             }
             if dark {
                 // Classic: near-black rows, the selected layer washed in
-                // the GTA6 gradient, light ink throughout.
+                // the title gradient, light ink throughout.
                 let fg = if r.enabled { WHITE } else { OLD_DIM_DARK };
                 if selected {
                     c.hgrad(0, top, width, top + row, &OLD_GRAD);
@@ -1342,7 +1342,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
             &C_GRAD[..],
         ),
     };
-    // The selection's outline: GTA6 New gets the rose→violet→cyan RGB
+    // The selection's outline: the title New gets the rose→violet→cyan RGB
     // line, the others keep their signature gradient.
     let oline: &[[u8; 3]] = if pal == 2 { &C_LINE } else { grad };
 
@@ -1694,9 +1694,9 @@ const PC_CLASSIC: PcTheme = PcTheme {
     scanlines: false,
 };
 
-/// GTA: the GTA 6 sunset — plum chrome, coral accents, a warm
+/// the sunset theme — plum chrome, coral accents, a warm
 /// gradient strip under the header.
-const PC_GTA: PcTheme = PcTheme {
+const PC_SUNSET: PcTheme = PcTheme {
     bg: [31, 23, 41, 255],
     side: [24, 18, 33, 255],
     hover: [54, 37, 67, 255],
@@ -1734,11 +1734,11 @@ const PC_RETRO: PcTheme = PcTheme {
     scanlines: true,
 };
 
-/// The theme the Colours pick names (Classic, GTA, Old School).
+/// The theme the Colours pick names (Classic, the title, Old School).
 fn pc_theme() -> &'static PcTheme {
     match crate::knobs::ui_look()[2].min(2) {
         0 => &PC_CLASSIC,
-        1 => &PC_GTA,
+        1 => &PC_SUNSET,
         _ => &PC_RETRO,
     }
 }
@@ -2699,7 +2699,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The Base layout with the GTA6 palette for the paint tests —
+    /// The Base layout with the title palette for the paint tests —
     /// every look slot pinned, so the settings file's own values
     /// (an opacity the user picked, say) cannot leak into a test.
     fn base() {
@@ -2744,7 +2744,7 @@ mod tests {
         let band = at(&l, 0, 5, l.rows_top - 3);
         assert_eq!(band, at(&l, 1, 5, l.rows_top - 3));
         // The signature hairline under the banner: cyan on the left,
-        // violet on the right (the GTA6 New cool gradient).
+        // violet on the right (the title New cool gradient).
         let left = at(&l, 0, 10, 109);
         let right = at(&l, 0, 440, 109);
         assert!(left[1] > 150 && right[2] > right[0], "{left:?} {right:?}");

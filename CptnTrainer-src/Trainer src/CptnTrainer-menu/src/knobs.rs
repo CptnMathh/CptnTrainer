@@ -194,7 +194,7 @@ pub struct GameHook {
     /// Does it (asks the title's thread to): a line for the menu.
     pub apply: fn(id: &str, value: crate::model::Value) -> Option<Result<Option<String>, String>>,
     /// Left/Right moved item `id`'s draft: fetch what the scroll needs
-    /// (the wallet's memory scan runs here, once).
+    /// (the wallet is scanned once).
     pub wake: fn(id: &str),
 }
 
@@ -380,9 +380,9 @@ fn ui_load() -> u64 {
     let colors = num("ui_palette")
         .or_else(|| {
             num("ui_colors").map(|v| match v {
-                0 => 2, // Match followed the visual: the GTA6 look
+                0 => 2, // Match followed the visual: the title look
                 1 => 0, // Minimalist grey -> Discord dark
-                _ => 1, // GTA5 -> Base
+                _ => 1, // the classic trainer -> Base
             })
         })
         .unwrap_or(1)

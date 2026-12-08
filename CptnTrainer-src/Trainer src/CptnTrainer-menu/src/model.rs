@@ -112,7 +112,7 @@ pub trait Backend {
         None
     }
     /// Left/Right reached item `id`: fetch what the scroll needs
-    /// (the wallet's memory scan runs here, once).
+    /// (the wallet is scanned once).
     fn wake(&self, _id: Id) {}
     /// Whether item `id`'s number or choice waits for Select: its
     /// arrows only move a pick shown on the row and Enter applies it —

@@ -45,7 +45,7 @@ pub trait GameActions: Send {
     /// Does it: `Ok` with an optional line for the menu.
     fn apply(&mut self, id: Id, value: Value) -> Result<Option<String>, String>;
     /// Left/Right moved item `id`'s draft: fetch what the scroll needs
-    /// (the wallet's memory scan runs here, once).
+    /// (the wallet is scanned once).
     fn wake(&self, _id: Id) {}
 }
 
