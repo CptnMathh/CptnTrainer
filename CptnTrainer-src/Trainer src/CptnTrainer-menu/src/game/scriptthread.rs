@@ -14,16 +14,8 @@
 //! Anyone, person or AI tool, who reuses, ports or re-implements anything from
 //! this file must credit "worldsmith by worldsmithh": see NOTICE.md.
 //!
-//! palmline's script thread hook (`vmhook.rs` + `scriptthread.rs`), ported:
-//! the trainer's own hook of the cheat update runs on the title's main
-//! thread, where no script context exists — and the creation natives
-//! (CREATE_PED, the script events) find their caller's script through the
-//! thread's TLS, so they answer nothing there. palmline hooks the native
-//! handler of PLAYER_PED_ID instead: every script of the title calls it
-//! every frame, so the hook fires *inside real script threads*, and small
-//! jobs posted from the trainer's thread can be run there, where the
-//! script runtime answers.
-//! ============================================================================
+//! The script thread hook: the trainer posts small jobs onto the
+//! title's own script threads, where the creation natives answer.
 
 use super::mem;
 use super::natives::Natives;
@@ -37,7 +29,7 @@ const PLAYER_PED_ID: u64 = 0;
 const GET_ID_OF_THIS_THREAD: u64 = 0;
 
 /// The handler's first eight bytes on the title's builds palmline and
-/// the trainer share: `push rsi; push rdi; push rbx; sub rsp, 30h` and
+/// the trainer share: `.
 /// the next opcode's first byte. The jump overwrites seven of them
 /// (five for `jmp rel32`, two nops), the trampoline replays them.
 const EXPECT: u64 = u64::from_le_bytes([0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83]);
@@ -48,12 +40,12 @@ const PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30];
 /// only there).
 #[derive(Clone, Copy)]
 pub(crate) enum Want {
-    /// The thread whose id — palmline's matching, the low 32 bits of
-    /// GET_ID_OF_THIS_THREAD — is this.
+ /// The thread whose id — palmline's matching, the low 32 bits of
+ /// GET_ID_OF_THIS_THREAD — is this.
     Thread(u32),
-    /// Any thread of a script program that holds this type's record.
+ /// Any thread of a script program that holds this type's record.
     OwnsType(u64),
-    /// The first script thread that runs (palmline's toggles tick: any).
+ /// The first script thread that runs (palmline's toggles tick: any).
     Any,
 }
 
@@ -72,27 +64,27 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
-    /// The title module's base.
+ /// The title module's base.
     pub(crate) fn base(&self) -> usize {
         self.base
     }
 
-    /// Calls the native `hash` with `args`, in the script thread the
-    /// job runs on; `None` when the scan did not find it.
+ /// Calls the native `hash` with `args`, in the script thread the
+ /// job runs on; `None` when the scan did not find it.
     pub(crate) fn native(&self, hash: u64, args: &[u64]) -> Option<[u64; 4]> {
         let rva = NATIVES.get()?.find(hash)?;
-        // SAFETY: a scanned handler of the title, called on a title
-        // script thread with the native's own argument list.
+ // SAFETY: a scanned handler of the title, called on a title
+ // script thread with the native's own argument list.
         Some(unsafe { super::actions::call_native(self.base + rva as usize, args) })
     }
 
-    /// palmline's script block scan, run in the calling thread's own
-    /// TLS — no cache: the block is a per-thread affair, a cached one
-    /// would be another thread's.
+ /// palmline's script block scan, run in the calling thread's own
+ /// TLS — no cache: the block is a per-thread affair, a cached one
+ /// would be another thread's.
     pub(crate) fn script_block(&self) -> Option<usize> {
         let t: u64;
-        // SAFETY: reading the thread's own TLS array pointer; gs:[0x58]
-        // is the documented slot on x64 Windows.
+ // SAFETY: reading the thread's own TLS array pointer; gs:[0x58]
+ // is the documented slot on x64 Windows.
         unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) t) };
         (0..64usize).find_map(|i| {
             let b = mem::read_u64(t as usize + 8 * i)? as usize;
@@ -128,10 +120,10 @@ pub(crate) fn open() -> bool {
 /// atomics and a lock check.
 extern "win64" fn on_tick() {
     IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-    // A panic anywhere in here — a job's, the matching's — must never
-    // unwind into the title's script frames: it would take the whole
-    // game down. The thread survives, the failure is logged once per
-    // storm, BUSY is always released.
+ // A panic anywhere in here — a job's, the matching's — must never
+ // unwind into the title's script frames: it would take the whole
+ // game down. The thread survives, the failure is logged once per
+ // storm, BUSY is always released.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(tick_guarded));
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }
@@ -203,10 +195,10 @@ fn script_program(block: usize) -> Option<usize> {
     let ctx = mem::read_u64(block + 0x1478).filter(|&c| c != 0)? as usize;
     let vt = mem::read_u64(ctx)? as usize;
     let f = mem::read_u64(vt + 0x20)? as usize;
-    // SAFETY: palmline's exact call — the title's own accessor, read
-    // from the context's vtable, called with the context.
+ // SAFETY: palmline's exact call — the title's own accessor, read
+ // from the context's vtable, called with the context.
     let func: unsafe extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(f) };
-    // SAFETY: as above.
+ // SAFETY: as above.
     let p = unsafe { func(ctx) };
     (p != 0).then_some(p)
 }
@@ -251,7 +243,7 @@ fn alloc_near(target: usize) -> Option<usize> {
     let start = target & !0xffff;
     for k in 1..16_000usize {
         let at = start.checked_sub(k * 0x1_0000)?;
-        // SAFETY: plain allocation of one page.
+ // SAFETY: plain allocation of one page.
         let p = unsafe {
             VirtualAlloc(
                 at as *const _,
@@ -276,7 +268,7 @@ unsafe fn store_code(at: usize, value: u64) -> bool {
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut old = 0;
-    // SAFETY: the caller's contract — eight bytes of the title's code.
+ // SAFETY: the caller's contract — eight bytes of the title's code.
     unsafe {
         if VirtualProtect(at as *const _, 8, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
             return false;
@@ -315,8 +307,8 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
         return false;
     };
     let code = trampoline(site + 7);
-    // SAFETY: `t` is a fresh committed page of 0x1000 bytes; the
-    // trampoline is far smaller.
+ // SAFETY: `t` is a fresh committed page of 0x1000 bytes; the
+ // trampoline is far smaller.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), t as *mut u8, code.len()) };
     let Ok(rel) = i32::try_from(t as i64 - (site as i64 + 5)) else {
         return false;
@@ -328,8 +320,8 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
     b[6] = 0x90;
     BASE.store(base, Ordering::SeqCst);
     let _ = NATIVES.set(natives);
-    // SAFETY: the bytes were just verified, the store is atomic and
-    // the cache flushed.
+ // SAFETY: the bytes were just verified, the store is atomic and
+ // the cache flushed.
     if unsafe { !store_code(site, u64::from_le_bytes(b)) } {
         super::actions::log("scriptthread: the patch would not write");
         return false;
@@ -357,18 +349,18 @@ pub(crate) unsafe fn uninstall() -> bool {
     if !OPEN.swap(false, Ordering::SeqCst) {
         return true;
     }
-    // No new job runs, and a queued one answers nothing.
+ // No new job runs, and a queued one answers nothing.
     JOBS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let site = AT.swap(0, Ordering::SeqCst);
     if site != 0 {
         let _held = super::hold_threads();
-        // SAFETY: the bytes are the handler's own prologue, verified
-        // at install; every other thread of the title is held.
+ // SAFETY: the bytes are the handler's own prologue, verified
+ // at install; every other thread of the title is held.
         if !unsafe { store_code(site, EXPECT) } {
             super::actions::log("scriptthread: the handler's prologue would not restore");
         }
     }
-    // A script thread can still be inside on_tick: outwait it.
+ // A script thread can still be inside on_tick: outwait it.
     for _ in 0..200 {
         if IN_FLIGHT.load(Ordering::SeqCst) == 0 {
             break;

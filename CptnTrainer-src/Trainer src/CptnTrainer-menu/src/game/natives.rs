@@ -36,7 +36,7 @@ use super::mem;
 use super::pattern::SCN_MEM_EXECUTE;
 use super::pe::Image;
 
-/// `cmp dword [rcx + 10h], 0`: a handler's check of its argument count.
+/// the instruction: a handler's check of its argument count.
 const COUNT_CHECK: [u8; 4] = [0x83, 0x79, 0x10, 0x00];
 
 /// How far into its function a handler's count check may lie.
@@ -45,16 +45,16 @@ pub const MOST_BEFORE: u32 = 0x20;
 /// The natives a scan found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Natives {
-    /// (hash, offset of the handler in the image), sorted by hash.
+ /// (hash, offset of the handler in the image), sorted by hash.
     list: Vec<(u64, u32)>,
-    /// Hashes found at more than one handler (left out).
+ /// Hashes found at more than one handler (left out).
     pub repeated: usize,
-    /// Handler shapes no function of the unwind table holds near enough (left out).
+ /// Handler shapes no function of the unwind table holds near enough (left out).
     pub unplaced: usize,
 }
 
 impl Natives {
-    /// The handler of the native with `hash`, as an offset in the image.
+ /// The handler of the native with `hash`, as an offset in the image.
     pub fn find(&self, hash: u64) -> Option<u32> {
         self.list
             .binary_search_by_key(&hash, |e| e.0)
@@ -62,14 +62,14 @@ impl Natives {
             .map(|i| self.list[i].1)
     }
 
-    /// How many natives were found.
+ /// How many natives were found.
     pub fn len(&self) -> usize {
         self.list.len()
     }
 }
 
-/// The hash an error block at the start of `block` stores: `mov rax, [r]`
-/// (r not rsp or rbp, no displacement), `mov r2, imm64`, `mov [rax], r2`.
+/// The hash an error block at the start of `block` stores: the instruction
+/// (r not rsp or rbp, no displacement), the instruction, the instruction.
 fn error_hash(block: &[u8]) -> Option<u64> {
     let b = block.get(..16)?;
     let load = b[..2] == [0x48, 0x8B] && b[2] & 0xF8 == 0 && !matches!(b[2], 4 | 5);
@@ -174,7 +174,7 @@ pub unsafe fn find(base: usize, info: &Image) -> Natives {
     let fits = |s: &&super::pe::Section| {
         u64::from(s.rva) + u64::from(s.virtual_size) <= u64::from(info.size_of_image)
     };
-    // SAFETY: sections of the mapped image, readable, which nothing writes now.
+ // SAFETY: sections of the mapped image, readable, which nothing writes now.
     let bytes = |s: &super::pe::Section| unsafe {
         std::slice::from_raw_parts(
             (base + s.rva as usize) as *const u8,
