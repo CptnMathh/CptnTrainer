@@ -48,6 +48,8 @@ This isn't about hiding anything malicious. It's about protecting independent de
 ### All `Injector.exe` files are detected as viruses by antivirus software. This is completely normal for injectors due to the way they operate, and unfortunately, there is nothing we can do about these false positives.
 ### If you don't want to use the provided injector, you can create or download another injector and simply use it to inject the `.dll` file into the game.
 
+> [!WARNING]
+> **If you use a Windows Defender exclusion for the injector**, this exclusion trusts **any file named `CptnTrainer-Injector.exe` anywhere on your PC**. Only download the injector from this official GitHub repository — never from reuploads — and undo the exclusion at any time by removing it from the Windows Security exclusions list.
 ---
 
 ## Table of Contents
