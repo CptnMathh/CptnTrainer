@@ -26,24 +26,19 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 <details>
 <summary>🇬🇧 English</summary>
 
-CptnTrainer is currently not open source. This is a deliberate decision to protect the time, effort, and work invested in the project.
+The source published in this repository is a **stable, basic example** of CptnTrainer: the full menu interface, navigation, settings and core architecture are all there, compile cleanly and are free to study, reference and build upon under the AGPL-3.0 license.
 
-I understand that source code availability is important to some users, particularly for security verification and ensuring that the software does not contain malicious code. These concerns are legitimate, and compiled applications can also be inspected and analyzed through other methods.
+Some content is deliberately **not** part of the public source:
 
-DLL injectors are also commonly flagged by Windows Defender and other antivirus software, even when they are legitimate applications. This is an unfortunate limitation of this type of software.
+* The reverse-engineered game internals (native hashes, memory patterns, offsets) — the engine structure is kept, but emptied
+* The money system
+* The vehicle, NPC, animal and teleport spot catalogs
+* The embedded preview images
+* The model-key derivation
 
-CptnTrainer is still a relatively small project, with approximately 14–15 GitHub stars. At this stage, publishing the source code would expose it to potential misuse, unauthorized redistribution, commercial exploitation, or even someone claiming ownership of work they didn't create.
+**Why:** these pieces represent hundreds of hours of research, testing and curation. Keeping them private protects the project against uncredited clones and people selling this trainer, while still sharing everything that makes CptnTrainer a useful learning resource — the menu system, the rendering pipeline, the input handling, the settings persistence and the overall design.
 
-Someone could take the entire codebase, release or sell their own trainer, build a larger GitHub presence around it, and potentially receive more recognition than the original project.
-
-This policy may change in the future. If CptnTrainer grows, gains recognition, and establishes a solid community, I may reconsider making the project open source.
-
-Until then:
-
-* Compiled releases will remain publicly available.
-* Community testing and bug reports are welcome.
-* The source code will remain private.
-* The open-source development branch will remain several versions behind the public releases.
+If you use, modify or redistribute any part of this code — including through AI-generated output — **attribution is mandatory**: credit "CptnMath — CptnTrainer" and link back to this repository. See LICENSE for the full terms.
 
 This isn't about hiding anything malicious. It's about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
 
