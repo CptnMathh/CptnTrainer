@@ -1,0 +1,68 @@
+// CptnTrainer - a standalone in-game trainer
+// Copyright (C) 2025-2026 CptnMath
+//
+// License: GNU Affero General Public License v3 with additional terms
+// (attribution is mandatory in any reuse, including AI-generated output).
+// See the LICENSE file at the repository root. This notice must not be
+// removed.
+
+//! ============================================================================
+//! CptnTrainer
+//! Created by CptnMath
+//!
+//! Created by CptnMath for CptnTrainer.
+//!
+//! You are welcome to learn from, reference, and build upon this project.
+//! If you use, modify, redistribute, or include any part of this code in
+//! your own project, please give proper credit.
+//!
+//! Attribution is appreciated:
+//! - Credit: CptnMath
+//! - Original project: CptnTrainer
+//! - GitHub: https://github.com/CptnMathh/CptnTrainer
+//!
+//! Please do not claim this project or its original code as your own.
+//!
+//! If you share a project based on CptnTrainer, please mention the original
+//! author and link back to the original repository.
+//!
+//! Thanks for respecting the work behind this project.
+//!
+//! ============================================================================
+//! Copyright (c) 2026 CptnMath
+//! ============================================================================
+
+// The cdylib ships as CptnTrainer.dll: the crate keeps the branded name.
+#![allow(non_snake_case)]
+// The Win32 surface is unsafe end to end; the unsafe blocks inside the
+// unsafe fns would only repeat the signature.
+#![allow(unsafe_op_in_unsafe_fn)]
+#![allow(clippy::missing_safety_doc)]
+
+mod hooks;
+mod overlay;
+mod recorder;
+
+use windows_sys::Win32::Foundation::HINSTANCE;
+use windows_sys::core::BOOL;
+
+/// What `DllMain` is told.
+const DLL_PROCESS_ATTACH: u32 = 1;
+
+/// The loader's entry: starts the trainer's thread and returns — everything
+/// after runs there, out of the loader's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DllMain(
+    _instance: HINSTANCE,
+    reason: u32,
+    _reserved: *mut std::ffi::c_void,
+) -> BOOL {
+    if reason == DLL_PROCESS_ATTACH {
+        let _ = std::thread::Builder::new()
+            .name("CptnTrainer-trainer".into())
+            .spawn(|| {
+                overlay::run();
+            });
+    }
+    1
+}

@@ -1,0 +1,55 @@
+<!DOCTYPE html><html><body>
+<iframe id="f" src="test.html" style="width:900px;height:800px"></iframe>
+<pre id="out"></pre>
+<script>
+const out=[];const f=document.getElementById('f');
+f.onload=()=>{
+  const w=f.contentWindow,d=f.contentDocument;
+  const cap=()=>d.getElementById('capTitle').textContent;
+  const sel=()=>{const r=d.querySelector('#rows .row.sel');return r?r.textContent.trim().slice(0,50):'?';};
+  const cnt=()=>d.getElementById('capCount').textContent;
+  const nrows=()=>d.querySelectorAll('#rows .row').length;
+  const key=(k)=>w.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,bubbles:true}));
+  const clickLabel=(label)=>{
+    // select then activate via keyboard for determinism
+    const rs=[...d.querySelectorAll('#rows .row')];
+    const idx=rs.findIndex(x=>x.textContent.includes(label));
+    if(idx<0) return false;
+    // move selection to idx
+    const cur=parseInt(cnt().split('/')[0])-1;
+    let dlt=idx-cur; if(dlt<0)dlt+=rs.length; // wrap approx
+    for(let i=0;i<dlt;i++)key('ArrowDown');
+    key('Enter'); return true;
+  };
+  setTimeout(()=>{
+    // Settings > Menu : choices & numbers on the SELECTED row
+    clickLabel('Settings'); out.push('1:'+cap());
+    clickLabel('Menu'); out.push('2:'+cap()+' sel='+sel());
+    key('ArrowDown'); out.push('3 visual sel='+sel());
+    key('ArrowRight'); out.push('4 visual-> '+sel());
+    key('ArrowRight'); out.push('5 visual-> '+sel());
+    key('ArrowLeft');  out.push('6 visual<- '+sel());
+    for(let i=0;i<5;i++)key('ArrowDown'); // -> Opacity (index6)
+    out.push('7 opacity sel='+sel());
+    key('ArrowRight'); out.push('8 opacity+ '+sel());
+    key('ArrowLeft');key('ArrowLeft'); out.push('9 opacity- '+sel());
+    // density check row heights
+    key('Escape'); // back to settings
+    clickLabel('Display'); out.push('10:'+cap());
+    // big page scroll: Weapons > Give Weapon > Melee
+    key('Escape');key('Escape');
+    clickLabel('Weapon'); out.push('11:'+cap());
+    clickLabel('Give Weapon'); out.push('12:'+cap());
+    clickLabel('Melee'); out.push('13:'+cap()+' rows='+nrows()+' cnt='+cnt());
+    for(let i=0;i<25;i++)key('ArrowDown');
+    out.push('14 scrolled cnt='+cnt()+' sel='+sel());
+    // Base layout switch: Settings>Menu>Visual->Base
+    key('Escape');key('Escape');key('Escape');
+    clickLabel('Settings');clickLabel('Menu');
+    key('ArrowDown'); // visual
+    key('ArrowLeft'); // Base (index0)
+    out.push('15 layout='+d.getElementById('menu').className);
+    document.getElementById('out').textContent=out.join('\n');
+  },1500);
+};
+</script></body></html>

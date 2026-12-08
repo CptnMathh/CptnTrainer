@@ -99,6 +99,11 @@ coverage/
 # Build output
 dist/
 build/Release
+build/release
+target/release
+target/Release
+build/debug
+target/debug
 
 # TypeScript cache
 *.tsbuildinfo
@@ -189,3 +194,35 @@ $RECYCLE.BIN/
 # Windows shortcuts
 *.lnk
 victory-trainer-src/Trainer src/teleport-position/All Markers In Game Position.json
+
+### CptnTrainer project — sensitive content, never committed
+# Trainer binaries and backups (releases are published on the Releases page)
+CptnTrainer.dll
+CptnTrainer-Injector.exe
+CptnTrainer-old*.dll
+*.bak
+
+# Catalogs, lists and pictures — private game data, stripped from the
+# public example source and never allowed back in:
+**/previews.bin
+**/peds.txt
+**/npc_display.inc
+**/npc_display.rs
+**/weapon_catalog.inc
+**/CptnTrainer-menu/data/*.txt
+**/data/card.txt
+**/data/wand.txt
+**/data/uniquevehicle.txt
+**/data/easyvicecityshop.txt
+**/data/eastereggs.txt
+
+# Runtime files (settings, saved positions, logs)
+CptnTrainer*.txt
+CptnTrainer*.log
+*.log
+
+# Rust build output everywhere, any depth
+**/target/
+
+# OS noise
+nul

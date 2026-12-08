@@ -1,0 +1,690 @@
+// CptnTrainer - a standalone in-game trainer
+// Copyright (C) 2025-2026 CptnMath
+//
+// License: GNU Affero General Public License v3 with additional terms
+// (attribution is mandatory in any reuse, including AI-generated output).
+// See the LICENSE file at the repository root. This notice must not be
+// removed.
+
+//! ============================================================================
+//! CptnTrainer
+//! Created by CptnMath
+//!
+//! Created by CptnMath for CptnTrainer.
+//!
+//! You are welcome to learn from, reference, and build upon this project.
+//! If you use, modify, redistribute, or include any part of this code in
+//! your own project, please give proper credit.
+//!
+//! Attribution is appreciated:
+//! - Credit: CptnMath
+//! - Original project: CptnTrainer
+//! - GitHub: https://github.com/CptnMathh/CptnTrainer
+//!
+//! Please do not claim this project or its original code as your own.
+//!
+//! If you share a project based on CptnTrainer, please mention the original
+//! author and link back to the original repository.
+//!
+//! Thanks for respecting the work behind this project.
+//!
+//! ============================================================================
+//! Copyright (c) 2026 CptnMath
+//! ============================================================================
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+
+use std::sync::atomic::AtomicU32;
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
+};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::Memory::{
+    PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, VirtualProtect,
+};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::Input::XboxController::XINPUT_STATE;
+use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GWL_EXSTYLE, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
+    HC_ACTION, MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_MOUSE_LL, WS_EX_TRANSPARENT, WindowFromPoint,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+};
+
+use crate::overlay::log;
+
+/// `GetAsyncKeyState`'s real address, once found.
+static REAL_GAKS: AtomicUsize = AtomicUsize::new(0);
+/// `XInputGetState`'s real address, once found.
+static REAL_XINPUT: AtomicUsize = AtomicUsize::new(0);
+/// The menu's masked keys still held from before the menu closed:
+/// bit `i` is `MASKED_VKS[i]`. A key that closed the menu (Enter,
+/// Backspace) stays hidden from the game until it is let go — the
+/// press that closed it must not reach the title.
+static KEY_HOLD: AtomicU16 = AtomicU16::new(0);
+/// The virtual keys the menu masks while open, as [`KEY_HOLD`] bits.
+const MASKED_VKS: [i32; 7] = [0x08, 0x0D, 0x25, 0x26, 0x27, 0x28, 0x2E];
+/// The pad buttons the menu masks while open (A, B, the d-pad) that
+/// were down at the close: they stay hidden until let go.
+static PAD_HOLD: AtomicU16 = AtomicU16::new(0);
+/// XInput_GAMEPAD_A | B | X | Y | LB | RB | the d-pad: the menu's own
+/// (X/Y/LB/RB type letters and star favourites while it is open).
+const PAD_MASK: u16 = 0xF30F;
+/// The mouse's buttons (left, right, middle, X1, X2): the New PC menu's
+/// own while it is open.
+const MOUSE_VKS: [i32; 5] = [0x01, 0x02, 0x04, 0x05, 0x06];
+/// The real `SetCursorPos`, `ClipCursor` and `GetRawInputData`.
+static REAL_SET_CURSOR: AtomicUsize = AtomicUsize::new(0);
+static REAL_CLIP_CURSOR: AtomicUsize = AtomicUsize::new(0);
+static REAL_RAW_INPUT: AtomicUsize = AtomicUsize::new(0);
+/// The user32 imports the New PC menu's mouse detours stand in for.
+const MOUSE_HOOKS: [&str; 3] = ["SetCursorPos", "ClipCursor", "GetRawInputData"];
+
+/// Points the imports at the detours (idempotent; [`ensure`] repeats it
+/// while something is missing).
+pub fn install() {
+    ensure();
+    install_mouse_ll();
+    log("input hooks installed");
+}
+
+/// Again, for the modules loaded since (the pads' dll on its first use):
+/// the import tables are small and the patch writes the same detour, so
+/// scanning every call is cheap and keeps late modules covered.
+pub fn ensure() {
+    unsafe {
+        let mut gaks = 0usize;
+        let mut xinput = 0usize;
+        if let Some(addr) = proc("user32.dll", "GetAsyncKeyState") {
+            gaks = addr;
+            REAL_GAKS.store(addr, Ordering::Relaxed);
+            patch_imports("GetAsyncKeyState", gak_detour as *const () as usize);
+        }
+        for dll in [
+            "xinput1_4.dll",
+            "xinput1_3.dll",
+            "xinput9_1_0.dll",
+            "xinputuap.dll",
+        ] {
+            if let Some(addr) = proc(dll, "XInputGetState") {
+                xinput = addr;
+                REAL_XINPUT.store(addr, Ordering::Relaxed);
+                patch_imports("XInputGetState", xinput_detour as *const () as usize);
+                break;
+            }
+        }
+        // The New PC menu's mouse: the title must neither re-centre
+        // nor confine the pointer, nor see its moves and clicks, while
+        // that menu is open.
+        for (name, real, detour) in [
+            (
+                "SetCursorPos",
+                &REAL_SET_CURSOR,
+                set_cursor_detour as *const () as usize,
+            ),
+            (
+                "ClipCursor",
+                &REAL_CLIP_CURSOR,
+                clip_cursor_detour as *const () as usize,
+            ),
+            (
+                "GetRawInputData",
+                &REAL_RAW_INPUT,
+                raw_input_detour as *const () as usize,
+            ),
+        ] {
+            if let Some(addr) = proc("user32.dll", name) {
+                real.store(addr, Ordering::Relaxed);
+                let slots = patch_imports(name, detour);
+                if slots == 0 {
+                    // The title resolves it dynamically: the detour never
+                    // fires and the lock survives — the unlock beat in
+                    // overlay.rs is what frees the pointer then.
+                    log(&format!("mouse hook: {name} patched no import — dynamic resolution likely"));
+                }
+            }
+        }
+        // The menu reads the real functions itself: its own import slots
+        // are detoured like everyone else's.
+        cptn_trainer_menu::poll::set_real_inputs(gaks, xinput);
+    }
+}
+
+/// Points every patched import slot back at the real functions — the
+/// detours are this module's code and go with it, so they must not be
+/// left behind.
+
+/// The click gestures' swallow decisions, one bit a button (0 left,
+/// 1 right, 2 middle, 3 X1, 4 X2), taken at the press. A press and
+/// its release are one gesture: they must share one fate. Deciding
+/// again at the release — by where the cursor happens to be then —
+/// strands the window that got the press: drag a foreign window over
+/// the game and let go above it, and a freshly-looked-up release is
+/// swallowed while the press went to the window — it believes the
+/// button is still down and sticks to the cursor. The release reads
+/// its fate here instead and the bit clears.
+static GESTURE_SWALLOW: AtomicU32 = AtomicU32::new(0);
+
+/// The low-level mouse hook's handle and thread: the wheel and the
+/// buttons' swallowing do not depend on how the title reads its mouse
+/// (raw input, DirectInput) — the messages are seen before either.
+static MOUSE_LL: AtomicUsize = AtomicUsize::new(0);
+static MOUSE_LL_TID: AtomicU32 = AtomicU32::new(0);
+static MOUSE_LL_THREAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> =
+    std::sync::Mutex::new(None);
+
+/// The low-level mouse hook: Windows shows it every mouse event before
+/// any window or raw input reader gets it. While the New PC menu is
+/// open the whole mouse is the menu's — the title gets none of it:
+/// - moves are kept from the title and the pointer is put there by
+///   hand, so the camera stays still while the pointer travels;
+/// - the buttons are kept too (their state is told to the menu, the
+///   key state never sees them);
+/// - the wheel steps the menu.
+///
+/// Closed, or in another layout, everything passes untouched.
+unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    use cptn_trainer_menu::knobs;
+    if code == HC_ACTION as i32 {
+        // SAFETY: lparam is the hook's MSLLHOOKSTRUCT.
+        let mouse = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+        let msg = wparam as u32;
+        // The buttons' state is followed always: a press that began
+        // before the menu opened ends right. The gesture bits cover
+        // all five buttons; only the left and right are told to the
+        // menu, the rest exist so their releases share their presses'
+        // fate.
+        let gesture = match msg {
+            WM_LBUTTONDOWN => Some((0u32, true)),
+            WM_LBUTTONUP => Some((0u32, false)),
+            WM_RBUTTONDOWN => Some((1u32, true)),
+            WM_RBUTTONUP => Some((1u32, false)),
+            WM_MBUTTONDOWN => Some((2u32, true)),
+            WM_MBUTTONUP => Some((2u32, false)),
+            WM_XBUTTONDOWN => Some((if mouse.mouseData >> 16 == 2 { 4u32 } else { 3u32 }, true)),
+            WM_XBUTTONUP => Some((if mouse.mouseData >> 16 == 2 { 4u32 } else { 3u32 }, false)),
+            _ => None,
+        };
+        if let Some((bit, down)) = gesture {
+            if bit < 2 {
+                knobs::set_ll_button(bit as u8, down);
+            }
+        }
+        // A release follows its press's fate, whatever is under the
+        // cursor now: the bit the press left decides, and clears.
+        // Without it the window that took the press could keep the
+        // release stolen — a half-delivered click never ends.
+        let mut gesture_forced: Option<bool> = None;
+        if let Some((bit, false)) = gesture {
+            let prev = GESTURE_SWALLOW.fetch_and(!(1u32 << bit), Ordering::Relaxed);
+            gesture_forced = Some(prev & (1u32 << bit) != 0);
+        }
+        // Only what truly lands on the title: WindowFromPoint answers
+        // the window under the cursor in z-order, so a click for
+        // another window floating over the game — the very click that
+        // would focus it — passes. A fullscreen title with nothing in
+        // the way owns the point and the menu keeps the mouse.
+        //
+        // The query costs real syscalls, and a mouse pours hundreds of
+        // events a second into this hook: it runs ONLY while the menu
+        // is open and the point is inside the title, and its verdict is
+        // cached a few dozen milliseconds — z-order never moves at
+        // mouse-event pace, and a click younger than that still sees
+        // the window it aimed at. Menu closed, this hook costs two
+        // atomics and nothing more.
+        let mut swallow = false;
+        // A forced pass — the press went through, so must its release —
+        // skips the whole verdict; a forced swallow is applied below.
+        if gesture_forced != Some(false)
+            && knobs::pc_open()
+            && knobs::in_game_rect(mouse.pt.x, mouse.pt.y) == Some(true)
+        {
+            let point_is_title = {
+                use std::sync::atomic::AtomicI64;
+                use std::time::Instant;
+                // bit 0: the verdict; the rest: fresh while younger than 48 ms.
+                static VERDICT: AtomicI64 = AtomicI64::new(-1);
+                static AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+                let fresh = AT
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(48));
+                let cached = VERDICT.load(Ordering::Relaxed);
+                if fresh && cached >= 0 {
+                    cached != 0
+                } else {
+                    let mut process = 0u32;
+                    // SAFETY: plain queries; a null window gives process 0.
+                    let verdict = unsafe {
+                        let under = WindowFromPoint(POINT {
+                            x: mouse.pt.x,
+                            y: mouse.pt.y,
+                        });
+                        if !under.is_null() {
+                            GetWindowThreadProcessId(under, &mut process);
+                        }
+                        if process == GetCurrentProcessId() {
+                            true
+                        } else if under.is_null() {
+                            false
+                        } else {
+                            // A foreign window in the way only matters
+                            // when it can answer the click. Click-through
+                            // glass — the overlays of capture and tuning
+                            // tools (WS_EX_TRANSPARENT) — never can: the
+                            // click falls to the title beneath, so the
+                            // menu keeps the mouse as if it were not there.
+                            let style = GetWindowLongPtrW(under, GWL_EXSTYLE) as u32;
+                            style & WS_EX_TRANSPARENT != 0
+                        }
+                    };
+                    VERDICT.store(i64::from(verdict), Ordering::Relaxed);
+                    *AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                    verdict
+                }
+            };
+            knobs::set_title_under_mouse(point_is_title);
+            swallow = point_is_title
+                && matches!(
+                    msg,
+                    WM_MOUSEWHEEL
+                        | WM_MOUSEHWHEEL
+                        | WM_LBUTTONDOWN
+                        | WM_LBUTTONUP
+                        | WM_RBUTTONDOWN
+                        | WM_RBUTTONUP
+                        | WM_MBUTTONDOWN
+                        | WM_MBUTTONUP
+                        | WM_XBUTTONDOWN
+                        | WM_XBUTTONUP
+                );
+        }
+        // The press remembers its fate for its release; the forced
+        // release's fate overrides whatever the point says now.
+        if let Some((bit, true)) = gesture {
+            if swallow {
+                GESTURE_SWALLOW.fetch_or(1u32 << bit, Ordering::Relaxed);
+            } else {
+                GESTURE_SWALLOW.fetch_and(!(1u32 << bit), Ordering::Relaxed);
+            }
+        }
+        if gesture_forced == Some(true) {
+            swallow = true;
+        }
+        if swallow {
+            if msg == WM_MOUSEWHEEL {
+                // The delta is the mouse data's high word, signed.
+                let delta = ((mouse.mouseData >> 16) as u16) as i16;
+                knobs::add_wheel(i32::from(delta));
+            }
+            return 1;
+        }
+    }
+    // SAFETY: standard hook chaining; the handle may be null.
+    unsafe { CallNextHookEx(MOUSE_LL.load(Ordering::Relaxed) as _, code, wparam, lparam) }
+}
+
+/// Starts the low-level mouse hook on its own pumped thread (its
+/// callbacks need a message loop). Idempotent.
+pub fn install_mouse_ll() {
+    let mut thread = MOUSE_LL_THREAD.lock().unwrap_or_else(|e| e.into_inner());
+    if thread.is_some() {
+        return;
+    }
+    *thread = Some(std::thread::spawn(|| unsafe {
+        let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), std::ptr::null_mut(), 0);
+        if hook.is_null() {
+            log("mouse hook: SetWindowsHookExW failed");
+            return;
+        }
+        MOUSE_LL.store(hook as usize, Ordering::Relaxed);
+        MOUSE_LL_TID.store(
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            Ordering::Relaxed,
+        );
+        let mut msg = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+        UnhookWindowsHookEx(hook);
+        MOUSE_LL.store(0, Ordering::Relaxed);
+        MOUSE_LL_TID.store(0, Ordering::Relaxed);
+        cptn_trainer_menu::knobs::ll_gone();
+    }));
+}
+
+/// Stops the low-level mouse hook and waits for its thread: nothing of
+/// it may run once the module unloads.
+pub fn uninstall_mouse_ll() {
+    let Some(thread) = MOUSE_LL_THREAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
+        return;
+    };
+    // The thread may not have its queue yet: asked again until it ends.
+    while !thread.is_finished() {
+        let tid = MOUSE_LL_TID.load(Ordering::Relaxed);
+        if tid != 0 {
+            // SAFETY: the hook thread's message loop answers WM_QUIT.
+            unsafe { PostThreadMessageW(tid, WM_QUIT, 0, 0) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let _ = thread.join();
+}
+
+pub fn uninstall() {
+    uninstall_mouse_ll();
+    unsafe {
+        if let Some(addr) = proc("user32.dll", "GetAsyncKeyState") {
+            patch_imports("GetAsyncKeyState", addr);
+        }
+        for name in MOUSE_HOOKS {
+            if let Some(addr) = proc("user32.dll", name) {
+                patch_imports(name, addr);
+            }
+        }
+        for dll in [
+            "xinput1_4.dll",
+            "xinput1_3.dll",
+            "xinput9_1_0.dll",
+            "xinputuap.dll",
+        ] {
+            if let Some(addr) = proc(dll, "XInputGetState") {
+                patch_imports("XInputGetState", addr);
+                break;
+            }
+        }
+    }
+}
+
+/// `GetProcAddress` of `name` in the module `dll` (already loaded).
+unsafe fn proc(dll: &str, name: &str) -> Option<usize> {
+    let module = GetModuleHandleW(wide(dll).as_ptr());
+    if module.is_null() {
+        return None;
+    }
+    let c_name = std::ffi::CString::new(name).ok()?;
+    let f = GetProcAddress(module, c_name.as_ptr() as *const u8);
+    f.map(|f| f as usize)
+}
+
+/// `GetAsyncKeyState`, with the menu's own keys answering "up" while it
+/// is open — the arrows, Enter, Backspace and Delete the menu navigates
+/// with; every other key still reaches the game. The menu reads the real
+/// function through `poll`'s own pointer. A masked key still held when
+/// the menu closes stays "up" until it is let go, so the press that
+/// closed the menu never reaches the title.
+#[inline(never)]
+unsafe extern "system" fn gak_detour(vk: i32) -> i16 {
+    let real: unsafe extern "system" fn(i32) -> i16 =
+        std::mem::transmute(REAL_GAKS.load(Ordering::Relaxed));
+    // The mouse's buttons belong to the New PC menu while it is open.
+    if MOUSE_VKS.contains(&vk) && cptn_trainer_menu::knobs::pc_open() {
+        return 0;
+    }
+    // The menu's text entry takes the typing keys: no walking with WASD
+    // while a search or a name is typed.
+    if cptn_trainer_menu::knobs::typing()
+        && matches!(vk, 0x10 | 0x11 | 0x1B | 0x20 | 0x30..=0x39 | 0x41..=0x5A | 0xA0..=0xA3 | 0xBD)
+    {
+        return 0;
+    }
+    let Some(bit) = MASKED_VKS.iter().position(|&k| k == vk).map(|i| 1u16 << i) else {
+        return real(vk);
+    };
+    let physical = real(vk);
+    let down = physical < 0;
+    if cptn_trainer_menu::is_open() {
+        // Held or not, the game sees "up"; remember which masked keys
+        // are down so the ones held at the close stay hidden.
+        if down {
+            KEY_HOLD.fetch_or(bit, Ordering::Relaxed);
+        } else {
+            KEY_HOLD.fetch_and(!bit, Ordering::Relaxed);
+        }
+        return 0;
+    }
+    if down {
+        if KEY_HOLD.load(Ordering::Relaxed) & bit != 0 {
+            return 0;
+        }
+    } else {
+        KEY_HOLD.fetch_and(!bit, Ordering::Relaxed);
+    }
+    physical
+}
+
+/// `XInputGetState`, with the pad's A and B buttons and its d-pad hidden
+/// while the menu is open — they are the menu's own; every other input
+/// (sticks, triggers, the rest) still reaches the game. The menu reads
+/// the real function through `poll`'s own pointer. A menu button still
+/// held when the menu closes stays hidden until it is let go, so the
+/// B that closed the menu never reaches the title.
+#[inline(never)]
+unsafe extern "system" fn xinput_detour(index: u32, state: *mut XINPUT_STATE) -> u32 {
+    let real: unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32 =
+        std::mem::transmute(REAL_XINPUT.load(Ordering::Relaxed));
+    let result = real(index, state);
+    if result == 0 && !state.is_null() {
+        let buttons = (*state).Gamepad.wButtons;
+        if cptn_trainer_menu::is_open() {
+            (*state).Gamepad.wButtons = buttons & !PAD_MASK;
+            // Which menu buttons are down right now: at the close
+            // these are the ones that must stay hidden.
+            PAD_HOLD.store(buttons & PAD_MASK, Ordering::Relaxed);
+        } else {
+            // Keep hiding the buttons still held from the close; a
+            // press after it reaches the game. PAD_LINGER is the menu
+            // thread's own snapshot: it covers the press that closed
+            // the menu, which no open-state poll ever saw down.
+            let hold = (PAD_HOLD.load(Ordering::Relaxed) | cptn_trainer_menu::input::pad_linger())
+                & buttons;
+            PAD_HOLD.store(
+                PAD_HOLD.load(Ordering::Relaxed) & buttons,
+                Ordering::Relaxed,
+            );
+            (*state).Gamepad.wButtons = buttons & !hold;
+        }
+    }
+    result
+}
+
+/// `SetCursorPos`: while the New PC menu is open the title's re-centring
+/// is answered "done" without moving the pointer — the player moves it.
+#[inline(never)]
+unsafe extern "system" fn set_cursor_detour(x: i32, y: i32) -> i32 {
+    if cptn_trainer_menu::knobs::pc_open() {
+        return 1;
+    }
+    let real: unsafe extern "system" fn(i32, i32) -> i32 =
+        std::mem::transmute(REAL_SET_CURSOR.load(Ordering::Relaxed));
+    real(x, y)
+}
+
+/// `ClipCursor`: while the New PC menu is open the title's confinement
+/// is lifted instead — the pointer must reach the whole menu.
+#[inline(never)]
+unsafe extern "system" fn clip_cursor_detour(rect: *const c_void) -> i32 {
+    let real: unsafe extern "system" fn(*const c_void) -> i32 =
+        std::mem::transmute(REAL_CLIP_CURSOR.load(Ordering::Relaxed));
+    if cptn_trainer_menu::knobs::pc_open() {
+        return real(std::ptr::null());
+    }
+    real(rect)
+}
+
+/// RID_INPUT: `GetRawInputData`'s command for the whole RAWINPUT.
+const RID_INPUT: u32 = 0x1000_0003;
+/// RAWINPUTHEADER's size on x64, and its type field's mouse value.
+const RAW_HEADER: usize = 24;
+const RIM_TYPEMOUSE: u32 = 0;
+/// RAWMOUSE's usButtonFlags wheel bit.
+
+/// `GetRawInputData`: while the New PC menu is open a mouse packet's
+/// wheel goes to the menu and the packet reaches the title emptied —
+/// no camera turn, no shot, no scroll behind the menu. Keyboards and
+/// everything else pass untouched.
+#[inline(never)]
+unsafe extern "system" fn raw_input_detour(
+    raw: *mut c_void,
+    command: u32,
+    data: *mut c_void,
+    size: *mut u32,
+    header_size: u32,
+) -> u32 {
+    let real: unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut u32, u32) -> u32 =
+        std::mem::transmute(REAL_RAW_INPUT.load(Ordering::Relaxed));
+    let result = real(raw, command, data, size, header_size);
+    // A keyboard packet while the menu's text entry types: emptied, the
+    // title sees no key (RAWKEYBOARD: MakeCode +0, VKey +6 after the header).
+    if command == RID_INPUT
+        && !data.is_null()
+        && result != u32::MAX
+        && (result as usize) >= RAW_HEADER + 16
+        && cptn_trainer_menu::knobs::typing()
+        && data.cast::<u32>().read_unaligned() == 1
+    {
+        let kb = data.cast::<u8>().add(RAW_HEADER);
+        kb.cast::<u16>().write_unaligned(0);
+        kb.add(6).cast::<u16>().write_unaligned(0xFF);
+        return result;
+    }
+    if command != RID_INPUT
+        || data.is_null()
+        || result == u32::MAX
+        || (result as usize) < RAW_HEADER + 24
+        || !cptn_trainer_menu::knobs::pc_open()
+    {
+        return result;
+    }
+    let bytes = data.cast::<u8>();
+    if bytes.cast::<u32>().read_unaligned() != RIM_TYPEMOUSE {
+        return result;
+    }
+    // RAWMOUSE after the header: usFlags +0, usButtonFlags +4,
+    // usButtonData +6, ulRawButtons +8, lLastX +12, lLastY +16.
+    let mouse = bytes.add(RAW_HEADER);
+    // Relative moves only: an absolute packet (a tablet, a remote
+    // desktop) keeps its place, a zero there would jump to the corner.
+    let absolute = mouse.cast::<u16>().read_unaligned() & 1 != 0;
+    mouse.add(4).cast::<u32>().write_unaligned(0);
+    mouse.add(8).cast::<u32>().write_unaligned(0);
+    if !absolute {
+        mouse.add(12).cast::<i32>().write_unaligned(0);
+        mouse.add(16).cast::<i32>().write_unaligned(0);
+    }
+    result
+}
+
+/// Points every import named `name` in every loaded module of this process
+/// at `detour`. Answers how many slots were patched.
+unsafe fn patch_imports(name: &str, detour: usize) -> usize {
+    let pid = GetCurrentProcessId();
+    let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if snap == INVALID_HANDLE_VALUE {
+        return 0;
+    }
+    let mut entry: MODULEENTRY32W = std::mem::zeroed();
+    entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+    let mut patched = 0usize;
+    if Module32FirstW(snap, &mut entry) != 0 {
+        loop {
+            let base = entry.modBaseAddr as usize;
+            if base != 0 {
+                patched += patch_module(base, name, detour);
+            }
+            if Module32NextW(snap, &mut entry) == 0 {
+                break;
+            }
+        }
+    }
+    windows_sys::Win32::Foundation::CloseHandle(snap);
+    patched
+}
+
+/// The import slots named `name` of the module at `base`.
+unsafe fn patch_module(base: usize, name: &str, detour: usize) -> usize {
+    let Some((desc, _size)) = import_directory(base) else {
+        return 0;
+    };
+    let mut patched = 0;
+    let mut at = desc;
+    loop {
+        // IMAGE_IMPORT_DESCRIPTOR, 20 bytes.
+        let original_first = (at as *const u32).read_unaligned();
+        let dll_name = (at as *const u32).add(3).read_unaligned();
+        let first_thunk = (at as *const u32).add(4).read_unaligned();
+        if original_first == 0 && dll_name == 0 && first_thunk == 0 {
+            break;
+        }
+        let names = if original_first != 0 {
+            original_first as usize
+        } else {
+            first_thunk as usize
+        };
+        let mut i = 0usize;
+        loop {
+            let thunk = (base + names).wrapping_add(i * 8) as *const u64;
+            let entry = thunk.read_unaligned();
+            if entry == 0 {
+                break;
+            }
+            // Ordinal imports have the high bit set; ours are by name.
+            if entry & (1 << 63) == 0 && import_name_is(base, entry as u32, name.as_bytes()) {
+                let slot = (base + first_thunk as usize).wrapping_add(i * 8);
+                let mut old: PAGE_PROTECTION_FLAGS = 0;
+                if VirtualProtect(slot as *mut _, 8, PAGE_EXECUTE_READWRITE, &mut old) != 0 {
+                    (slot as *mut usize).write_unaligned(detour);
+                    VirtualProtect(slot as *mut _, 8, old, &mut old);
+                    patched += 1;
+                }
+            }
+            i += 1;
+        }
+        at += 20;
+    }
+    patched
+}
+
+/// The import directory (descriptors) of the module at `base`.
+unsafe fn import_directory(base: usize) -> Option<(usize, usize)> {
+    let lfanew = (base as *const u8).add(0x3C).cast::<u32>().read_unaligned() as usize;
+    let nt = base + lfanew;
+    // IMAGE_NT_HEADERS64: Signature(4) + FileHeader(20) = OptionalHeader at +24.
+    let magic = (nt as *const u16).add(12).read_unaligned();
+    if magic != 0x20B {
+        return None;
+    }
+    // OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT=1]: the
+    // directories start 112 bytes into the optional header.
+    let entry = nt + 24 + 112 + 8;
+    let rva = (entry as *const u32).read_unaligned() as usize;
+    let size = (entry as *const u32).add(1).read_unaligned() as usize;
+    (rva != 0).then_some((base + rva, size))
+}
+
+/// Whether the imported function at `rva` is named `name` (an
+/// `IMAGE_IMPORT_BY_NAME`: a hint, then the name's bytes).
+unsafe fn import_name_is(base: usize, rva: u32, name: &[u8]) -> bool {
+    let bytes = (base + rva as usize + 2) as *const u8;
+    for (i, &want) in name.iter().enumerate() {
+        // SAFETY: forwarded from this function's contract; the import
+        // name is NUL-terminated inside the image.
+        if unsafe { bytes.add(i).read_unaligned() } != want {
+            return false;
+        }
+    }
+    // SAFETY: as above; the byte after the name is its NUL.
+    unsafe { bytes.add(name.len()).read_unaligned() == 0 }
+}
+
+/// `text` as a null-terminated UTF-16 string.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
