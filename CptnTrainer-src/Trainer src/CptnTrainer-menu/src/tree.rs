@@ -1,0 +1,3142 @@
+// CptnTrainer - a standalone in-game trainer
+// Copyright (C) 2025-2026 CptnMath
+//
+// License: GNU Affero General Public License v3 with additional terms
+// (attribution is mandatory in any reuse, including AI-generated output).
+// See the LICENSE file at the repository root. This notice must not be
+// removed.
+
+//! ============================================================================
+//! CptnTrainer
+//! Created by CptnMath
+//!
+//! Created by CptnMath for CptnTrainer.
+//!
+//! You are welcome to learn from, reference, and build upon this project.
+//! If you use, modify, redistribute, or include any part of this code in
+//! your own project, please give proper credit.
+//!
+//! Attribution is appreciated:
+//! - Credit: CptnMath
+//! - Original project: CptnTrainer
+//! - GitHub: https://github.com/CptnMathh/CptnTrainer
+//!
+//! Please do not claim this project or its original code as your own.
+//!
+//! If you share a project based on CptnTrainer, please mention the original
+//! author and link back to the original repository.
+//!
+//! Thanks for respecting the work behind this project.
+//!
+//! ============================================================================
+//! Copyright (c) 2026 CptnMath
+//! ============================================================================
+
+use std::sync::atomic::Ordering;
+
+use crate::actions::GameActions;
+use crate::knobs::{self, Cap};
+use crate::model::{Backend, Id, Item, Kind, Page, Value};
+
+const MAIN: usize = 0;
+const PLAYER: usize = 1;
+const VEHICLE: usize = 2;
+const SPAWN: usize = 3;
+const WEAPONS: usize = 4;
+const WORLD: usize = 5;
+const WX_TIME: usize = 6;
+const TELEPORT: usize = 7;
+const MISC: usize = 8;
+const SETTINGS: usize = 9;
+const DISPLAY: usize = 10;
+const MENU: usize = 11;
+const TP_CITIES: usize = 12;
+const TP_CARDS: usize = 13;
+const TP_WAND: usize = 14;
+const SPAWN_CARS: usize = 15;
+const SPAWN_BIKES: usize = 16;
+const SPAWN_BOATS: usize = 17;
+const SPAWN_AIR: usize = 18;
+const SPAWN_TRUCKS: usize = 19;
+const SPAWN_EMERGENCY: usize = 20;
+const SPAWN_OTHER: usize = 21;
+const SPAWN_CAR_SUV: usize = 22;
+const SPAWN_CAR_MUSCLE: usize = 23;
+const SPAWN_CAR_RACE: usize = 24;
+const SPAWN_CAR_SUPER: usize = 25;
+const SPAWN_CAR_OFFROAD: usize = 26;
+const SPAWN_CAR_CITY: usize = 27;
+const SPAWN_CAR_OTHER: usize = 28;
+const SPAWN_BIKE_BICYCLE: usize = 29;
+const SPAWN_BIKE_MOTO: usize = 30;
+const SPAWN_EMERGENCY_ARMY: usize = 31;
+const SPAWN_EMERGENCY_SERVICES: usize = 32;
+const OTHER: usize = 33;
+const TP_UNIQUE: usize = 34;
+const TP_SHOP: usize = 35;
+const TP_EASTER: usize = 36;
+/// The Weapons page's one sub-page per catalog category
+/// `weapon_catalog.inc` order).
+const WPN_FIRST: usize = 37;
+const WPN_PAGES: usize = 14;
+/// The Weapon page's "Give Weapon" sub-page: the catalog's categories.
+const WPN_GIVE: usize = WPN_FIRST + WPN_PAGES;
+/// The per-character stats pages under Player attributes
+/// and criminal record, one page each).
+const LUCIA_STATS: usize = WPN_GIVE + 1;
+const JASON_STATS: usize = WPN_GIVE + 2;
+/// The Keypad & Safe Codes page (the CE table's list).
+const CODES: usize = JASON_STATS + 1;
+/// The "Other" spawn page's variant pages: a name several models
+/// share gets one page each, every model its own row.
+const SPAWN_V_TRAILER: usize = CODES + 1;
+const SPAWN_V_BOAT_TRAILER: usize = CODES + 2;
+const SPAWN_V_BAGGAGE_TRAILER: usize = CODES + 3;
+/// Player's kept-up abilities, off the main page.
+const PLAYER_ABILITIES: usize = SPAWN_V_BAGGAGE_TRAILER + 1;
+/// Vehicle's kept-up toggles, off the main page.
+const VEHICLE_MODS: usize = PLAYER_ABILITIES + 1;
+/// The Boats, Aircraft and Motorcycles spawn sub-categories.
+const SPAWN_BOAT_BIG: usize = VEHICLE_MODS + 1;
+const SPAWN_BOAT_MID: usize = SPAWN_BOAT_BIG + 1;
+const SPAWN_BOAT_SMALL: usize = SPAWN_BOAT_MID + 1;
+const SPAWN_AIR_HELI: usize = SPAWN_BOAT_SMALL + 1;
+const SPAWN_AIR_BIG: usize = SPAWN_AIR_HELI + 1;
+const SPAWN_AIR_MID: usize = SPAWN_AIR_BIG + 1;
+const SPAWN_AIR_SMALL: usize = SPAWN_AIR_MID + 1;
+const SPAWN_BIKE_OFFROAD: usize = SPAWN_AIR_SMALL + 1;
+const SPAWN_BIKE_CRUISER: usize = SPAWN_BIKE_OFFROAD + 1;
+const SPAWN_BIKE_STANDARD: usize = SPAWN_BIKE_CRUISER + 1;
+
+/// The Lua mods' page, when the mods run (`crate::mods`): the first page
+/// after CptnTrainer's own, and the mods' pages follow it.
+/// The People page: body-switching and the rest of the NPC side.
+const PEOPLE: usize = SPAWN_BIKE_STANDARD + 1;
+const TP_SLOTS: usize = PEOPLE + 1;
+const PLAYER_WANTED: usize = TP_SLOTS + 1;
+const VEHICLE_CARE: usize = PLAYER_WANTED + 1;
+const MISC_CAMERA: usize = VEHICLE_CARE + 1;
+/// The Fun page: presets, superpowers, chaos.
+const FUN: usize = MISC_CAMERA + 1;
+/// Vehicle > My vehicle, Vehicle > Controls, Misc > Story helpers.
+const VEHICLE_CONTROLS: usize = FUN + 1;
+const MISC_STORY: usize = VEHICLE_CONTROLS + 1;
+/// People > the ten named character model slots.
+/// People > the built-in, searchable model catalogue.
+const PEOPLE_MODEL_ROOT: usize = MISC_STORY + 1;
+const PEOPLE_MODEL_FILTERS: usize = PEOPLE_MODEL_ROOT + 1;
+const PEOPLE_MODEL_FIRST: usize = PEOPLE_MODEL_FILTERS + 1;
+/// One catalogue tree's pages: the people categories, the animal
+/// families' own filter page, and one page per animal family.
+const PEOPLE_MODEL_COUNT: usize =
+    crate::peds::PED_CATEGORIES.len() + 1 + crate::peds::ANIMAL_CATEGORIES.len();
+/// The spawn-only copy of the catalogue, right after the play one.
+const SPAWN_MODEL_ROOT: usize = PEOPLE_MODEL_FIRST + PEOPLE_MODEL_COUNT;
+const SPAWN_MODEL_FILTERS: usize = SPAWN_MODEL_ROOT + 1;
+const SPAWN_MODEL_FIRST: usize = SPAWN_MODEL_FILTERS + 1;
+pub const MODS: usize = SPAWN_MODEL_FIRST + PEOPLE_MODEL_COUNT;
+
+/// The weapon catalog's category names, in `weapon_catalog.inc` order.
+const WPN_CATS: [&str; WPN_PAGES] = [
+    "Pistols",
+    "Revolvers",
+    "Submachine Guns",
+    "Shotguns",
+    "Assault Rifles",
+    "Tactical Rifles",
+    "Sniper Rifles",
+    "Machine Guns",
+    "Launchers",
+    "Explosives",
+    "Special",
+    "Melee",
+    "Sports",
+    "Equipment",
+];
+
+/// The weapon sub-pages' items, built once: the catalog's `&'static`
+/// names and 32-bit keys become menu items whose ids carry the key
+/// (`gm.weapon_<key>`).
+fn weapon_pages() -> &'static [Vec<Item>] {
+    static PAGES: std::sync::OnceLock<Vec<Vec<Item>>> = std::sync::OnceLock::new();
+    PAGES.get_or_init(|| {
+        let mut pages = vec![Vec::new(); WPN_CATS.len()];
+        for &(hash, name, category) in crate::game::weapon_catalog() {
+            let category = category as usize;
+            if category >= pages.len() {
+                continue;
+            }
+            let id: &'static str = Box::leak(format!("gm.weapon_{hash:08X}").into_boxed_str());
+            let label: &'static str = Box::leak(name.to_string().into_boxed_str());
+            pages[category].push(Item::new(
+                id,
+                label,
+                "Gives this weapon to the current character; the weapon slots are cleared first.",
+                Kind::Action,
+            ));
+        }
+        pages
+    })
+}
+
+/// The named people and animal models, grouped by the source list's
+/// filters. `play` picks the row action: becoming the model or only
+/// spawning it nearby.
+mod npc_display {
+    pub static NPC_DISPLAY: [(&str, &str); 0] = [];
+}
+
+/// The proper character name for a model, when the community sites know
+/// the person behind the kit name (grandtheft.gg). Everything else falls
+/// back to the tag-stripped kit name.
+fn npc_display_name(model: &str) -> Option<&'static str> {
+    npc_display::NPC_DISPLAY
+        .iter()
+        .find(|(m, _)| *m == model)
+        .map(|(_, n)| *n)
+}
+
+/// The catalogue label for a model: the proper character name when the
+/// community sites know it, else the kit name cleaned of its tags.
+/// `keep_tail` keeps the gender/version tail — used when rows collide
+/// without it, so variants stay tellable apart.
+fn npc_label(model: &str, keep_tail: bool) -> String {
+    let mut pretty = model;
+    const TAGS: [&str; 11] = [
+        "cs_", "ci_", "cra_", "sws_", "player_", "ig_", "u_m_", "u_f_",
+        "mp_", "s_", "g_",
+    ];
+    for tag in TAGS {
+        if let Some(rest) = pretty.strip_prefix(tag) {
+            pretty = rest;
+            break;
+        }
+    }
+    if !keep_tail {
+        let bytes = pretty.as_bytes();
+        let len = bytes.len();
+        if len >= 5
+            && matches!(bytes[len - 4], b'm' | b'f')
+            && bytes[len - 5] == b'_'
+            && bytes[len - 2..].iter().all(|b| b.is_ascii_digit())
+            && bytes[len - 3] == b'_'
+        {
+            pretty = &pretty[..len - 5];
+        } else if len >= 3
+            && bytes[len - 3] == b'_'
+            && bytes[len - 2..].iter().all(|b| b.is_ascii_digit())
+        {
+            pretty = &pretty[..len - 3];
+        }
+        for tail in ["_m", "_f"] {
+            if let Some(head) = pretty.strip_suffix(tail) {
+                if !head.is_empty() && head.chars().last().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    pretty = head;
+                }
+                break;
+            }
+        }
+    }
+    let fallback = pretty
+        .replace('_', " ")
+        .split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    npc_display_name(model).map(str::to_string).unwrap_or(fallback)
+}
+
+fn ped_catalog_pages(play: bool) -> &'static [Vec<Item>] {
+    static PLAY: std::sync::OnceLock<Vec<Vec<Item>>> = std::sync::OnceLock::new();
+    static SPAWN: std::sync::OnceLock<Vec<Vec<Item>>> = std::sync::OnceLock::new();
+    let cell = if play { &PLAY } else { &SPAWN };
+    cell.get_or_init(|| {
+        crate::peds::PED_CATEGORIES
+            .iter()
+            .copied()
+            .chain(crate::peds::ANIMAL_CATEGORIES)
+            .map(|category| {
+                // The menu carries no game proper nouns: the rows are
+                // numbered within their category page, in the source
+                // list's stable order.
+                crate::peds::all()
+                    .iter()
+                    .filter(|model| model.category == category)
+                    .map(|model| {
+                        let pretty: &'static str =
+                            Box::leak(npc_label(model.name, true).into_boxed_str());
+                        let (id_prefix, help) = if play {
+                            ("people.model_", "Play as this model. The title checks it before loading.")
+                        } else {
+                            ("people.spawnped_", "Spawn this model nearby as a plain person. The title checks it before loading.")
+                        };
+                        Item::new(
+                            Box::leak(format!("{id_prefix}{:016X}", model.key).into_boxed_str()),
+                            pretty,
+                            help,
+                            Kind::Action,
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    })
+}
+
+/// Frame-rate caps offered: the title's own pace, frames a second, none.
+const CAPS: [&str; 8] = ["Game", "30", "40", "60", "90", "120", "144", "None"];
+const WEATHERS: [&str; 5] = ["Sunny", "Clouds", "Overcast", "Rain", "Thunder"];
+const LAYOUTS: [&str; 3] = ["Base", "New Controller", "New PC"];
+const TOGGLE_STYLES: [&str; 2] = ["ON / OFF", "CheckBox"];
+const PALETTES: [&str; 3] = ["Discord", "Base", "GTA 6 New"];
+/// The New PC layout's own colour themes, in the same order: the
+/// classic grey and orange, the GTA 6 sunset, the retro look.
+const PC_PALETTES: [&str; 3] = ["Classic", "GTA", "Old School"];
+const BANNERS: [&str; 2] = ["Old", "New"];
+const DENSITIES: [&str; 2] = ["Compact", "Comfortable"];
+/// The pad backends: XInput sees Xbox controllers;
+/// Windows.Gaming.Input also sees a DualSense, a DualShock 4, a
+/// Switch Pro — every pad XInput cannot.
+const PAD_INPUTS: [&str; 2] = ["Xbox Controller", "DualSens Controller"];
+/// The criminal status choice's names (the CE table's modes).
+const CRIM_MODES: [&str; 5] = [
+    "Natural",
+    "Psycho (1/4)",
+    "Violent (2/4)",
+    "Hardened (3/4)",
+    "Professional (4/4)",
+];
+
+const fn toggle(id: Id, label: &'static str, help: &'static str) -> Item {
+    Item::new(id, label, help, Kind::Toggle)
+}
+const fn action(id: Id, label: &'static str, help: &'static str) -> Item {
+    Item::new(id, label, help, Kind::Action)
+}
+const fn page(id: Id, label: &'static str, help: &'static str, to: usize) -> Item {
+    Item::new(id, label, help, Kind::Submenu(to))
+}
+
+/// One spawn item for a vehicle of the roster. The menu carries no
+/// game proper nouns: rows are numbered within their class page
+/// (`prefix` is the class's singular tag, `n` the row's number there).
+fn vehicle_item(v: &crate::vehicles::Vehicle, _prefix: &str, _n: usize) -> Item {
+    Item::new(
+        Box::leak(format!("spawn.model.{}", v.model).into_boxed_str()),
+        Box::leak(v.name.to_string().into_boxed_str()),
+        Box::leak(format!("Asks the title's spawn for \"{}\".", v.model).into_boxed_str()),
+        Kind::Action,
+    )
+}
+
+fn variant_item(v: &crate::vehicles::Vehicle, _prefix: &str, _n: usize) -> Item {
+    Item::new(
+        Box::leak(format!("spawn.model.{}", v.model).into_boxed_str()),
+        Box::leak(format!("{} ({})", v.name, v.model).into_boxed_str()),
+        Box::leak(format!("Asks the title's spawn for \"{}\".", v.model).into_boxed_str()),
+        Kind::Action,
+    )
+}
+
+/// A car's body style, guessed from its name (the classes are the
+/// title's own guesses; tell me which file a model under and it moves).
+fn car_class(name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    const HAS: &[(&str, &str)] = &[
+        // Off-road first: these names also say "truck" or "suv".
+        ("bfin", "Off-road"),
+        ("kamacho", "Off-road"),
+        ("riata", "Off-road"),
+        ("sandking", "Off-road"),
+        ("technical", "Off-road"),
+        ("insurgent", "Off-road"),
+        ("caracara", "Off-road"),
+        ("blazer", "Off-road"),
+        ("outlaw", "Off-road"),
+        ("rebel", "Off-road"),
+        ("squaddie", "Off-road"),
+        ("bodhi", "Off-road"),
+        ("dune", "Off-road"),
+        ("boor", "Off-road"),
+        ("menacer", "Off-road"),
+        // SUVs and crossovers.
+        ("cavalcade", "SUVs"),
+        ("granger", "SUVs"),
+        ("habenero", "SUVs"),
+        ("huntley", "SUVs"),
+        ("patriot", "SUVs"),
+        ("radi", "SUVs"),
+        ("seminole", "SUVs"),
+        ("toros", "SUVs"),
+        ("xls", "SUVs"),
+        ("cognoscenti", "SUVs"),
+        ("dubsta", "SUVs"),
+        ("fq2", "SUVs"),
+        ("landstalker", "SUVs"),
+        ("paleto", "SUVs"),
+        ("rocoto", "SUVs"),
+        ("rumpo", "SUVs"),
+        ("sadler", "SUVs"),
+        ("schafter", "SUVs"),
+        ("solar", "SUVs"),
+        ("warrener", "SUVs"),
+        ("baller", "SUVs"),
+        ("contender", "SUVs"),
+        ("dorado", "SUVs"),
+        ("yosemite", "SUVs"),
+        ("everon", "SUVs"),
+        ("roundwood", "SUVs"),
+        ("zion", "SUVs"),
+        ("astron", "SUVs"),
+        ("draugur", "SUVs"),
+        ("jefferies", "SUVs"),
+        ("tahoma", "SUVs"),
+        ("futo", "SUVs"),
+        ("mesa", "SUVs"),
+        // Ultra sportives first: the fastest names win over "sports".
+        ("osiris", "Ultra sportives"),
+        ("zentorno", "Ultra sportives"),
+        ("t20", "Ultra sportives"),
+        ("prototipo", "Ultra sportives"),
+        ("italirsx", "Ultra sportives"),
+        ("italigtb", "Ultra sportives"),
+        ("nero", "Ultra sportives"),
+        ("pariah", "Ultra sportives"),
+        ("reaper", "Ultra sportives"),
+        ("tyrus", "Ultra sportives"),
+        ("entity xf", "Ultra sportives"),
+        ("vacca", "Ultra sportives"),
+        ("infernus", "Ultra sportives"),
+        ("turismo", "Ultra sportives"),
+        ("sultan rs", "Ultra sportives"),
+        ("jester rr", "Ultra sportives"),
+        ("comet sr", "Ultra sportives"),
+        ("elegy rh8", "Ultra sportives"),
+        ("pfister", "Ultra sportives"),
+        ("emerus", "Ultra sportives"),
+        ("lazer", "Ultra sportives"),
+        ("thrax", "Ultra sportives"),
+        ("tigon", "Ultra sportives"),
+        ("visione", "Ultra sportives"),
+        ("ninef", "Ultra sportives"),
+        ("811", "Ultra sportives"),
+        // Muscle.
+        ("hermes", "Muscle"),
+        ("manana", "Muscle"),
+        ("primo", "Muscle"),
+        ("gauntlet", "Muscle"),
+        ("blade", "Muscle"),
+        ("stanier", "Muscle"),
+        ("slamvan", "Muscle"),
+        ("hellion", "Muscle"),
+        ("tampa", "Muscle"),
+        ("buccaneer", "Muscle"),
+        ("tulip", "Muscle"),
+        ("chavos", "Muscle"),
+        ("vamos", "Muscle"),
+        ("walton", "Muscle"),
+        ("chino", "Muscle"),
+        ("impaler", "Muscle"),
+        ("rhapsody", "Muscle"),
+        ("surfer", "Muscle"),
+        ("hotring", "Muscle"),
+        ("pigalle", "Muscle"),
+        ("euros", "Muscle"),
+        ("sabre", "Muscle"),
+        ("ruiner", "Muscle"),
+        ("vigero", "Muscle"),
+        ("virgo", "Muscle"),
+        ("washington", "Muscle"),
+        ("yankton", "Muscle"),
+        ("sabregt", "Muscle"),
+        ("phoenix", "Muscle"),
+        ("nightshade", "Muscle"),
+        ("clique", "Muscle"),
+        ("deviant", "Muscle"),
+        ("stafford", "Muscle"),
+        // Sports cars and GTs.
+        ("banshee", "Race cars"),
+        ("elegy", "Race cars"),
+        ("comet", "Race cars"),
+        ("jester", "Race cars"),
+        ("massacro", "Race cars"),
+        ("specter", "Race cars"),
+        ("sultan", "Race cars"),
+        ("vectre", "Race cars"),
+        ("zr350", "Race cars"),
+        ("dominator", "Race cars"),
+        ("jugular", "Race cars"),
+        ("tempesta", "Race cars"),
+        ("coquette", "Race cars"),
+        ("feltzer", "Race cars"),
+        ("furoregt", "Race cars"),
+        ("mamba", "Race cars"),
+        ("neo", "Race cars"),
+        ("omnis", "Race cars"),
+        ("rapid gt", "Race cars"),
+        ("seven", "Race cars"),
+        ("superd", "Race cars"),
+        ("tailgater", "Race cars"),
+        ("torero", "Race cars"),
+        ("brawler", "Race cars"),
+        ("felon", "Race cars"),
+        ("kuruma", "Race cars"),
+        ("entity", "Race cars"),
+        ("calico", "Race cars"),
+        ("ninef", "Race cars"),
+    ];
+    // City compacts: the small runabouts by name.
+    const CITY: &[&str] = &[
+        "premier",
+        "faction",
+        "ingot",
+        "issi",
+        "panto",
+        "pony",
+        "rhapsody",
+        "stanier",
+        "weevil",
+        "brioso",
+        "blista",
+        "prairie",
+        "surge",
+        "cogcognoscenti",
+        "cog55",
+        "futo",
+        "jester",
+        "kanjo",
+        "panto",
+        "rhapsody",
+        "surge",
+        "weevil",
+        "youga",
+        "bison",
+        "dilettante",
+        "emperor",
+        "fugitive",
+        "glendale",
+        "ingot",
+        "issi",
+        "premier",
+        "prairie",
+        "rhapsody",
+        "stanier",
+        "surge",
+        "weevil",
+    ];
+    for (key, class) in HAS {
+        if n.contains(key) {
+            return class;
+        }
+    }
+    for key in CITY {
+        if n.contains(key) {
+            return "City cars";
+        }
+    }
+    "Other cars"
+}
+
+/// Bicycles among the two-wheelers, by model and name: "Bicycles" or
+/// "Motos". The bicycle names carry bike/bmx/velo or are the few
+/// exact models; everything else is a motorcycle.
+fn bike_class(v: &crate::vehicles::Vehicle) -> &'static str {
+    const SUB: &[&str] = &[
+        "bike",
+        "bmx",
+        "tribike",
+        "velo",
+        "bicycle",
+        "fatbike",
+        "mtb",
+        "fixer",
+        "fixter",
+        "aerobike",
+        "lombike",
+        "pulsebike",
+        "shiftefane",
+    ];
+    let m = v.model.to_lowercase();
+    if SUB.iter().any(|k| m.contains(k))
+        || matches!(m.as_str(), "blazer" | "scorcher" | "cruiser" | "tuff")
+    {
+        "Bicycles"
+    } else {
+        "Motorcycle"
+    }
+}
+
+/// A motorcycle's class among the "Motorcycles & bicycles" kind, by
+/// model name: the dirt bikes, the sportbikes, the cruisers and the
+/// rest of the standards and scooters. Bicycles are `bike_class`'s.
+fn moto_class(v: &crate::vehicles::Vehicle) -> &'static str {
+    let m = v.model.to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
+    if has(&["enduro", "cliffhanger", "sanchez", "manchez", "avarus"]) {
+        "Off-road"
+    } else if has(&[
+        "alvinov1",
+        "ragno",
+        "fcr",
+        "sovereign",
+        "carbonrs",
+        "nightblade",
+        "sfb1000",
+        "thrust",
+        "vindicator",
+        "bati",
+        "chimera",
+        "sanctus",
+    ]) {
+        "Sport"
+    } else if has(&[
+        "cruiser",
+        "crusher",
+        "zombieb",
+        "bagger",
+        "daemon",
+        "chiron",
+        "peyote",
+        "sandstorm",
+    ]) {
+        "Cruisers"
+    } else {
+        "Standard"
+    }
+}
+
+/// A boat's size class, by name: the big hulls (yachts, the airboat,
+/// the patrol ship), the small craft (kayaks, dinghies, inflatables,
+/// jet skis) and the mid-size runabouts in between.
+fn boat_class(v: &crate::vehicles::Vehicle) -> &'static str {
+    let m = v.model.to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
+    if has(&[
+        "fortune",
+        "marquis",
+        "airgator",
+        "coastguard",
+        "seashark",
+        "hydroblast",
+    ]) {
+        "Big"
+    } else if has(&[
+        "kayak",
+        "dinghy",
+        "nepa",
+        "inflatable",
+        "skivvy",
+        "lurepredator",
+        "speeder",
+        "squalo",
+        "dingus",
+    ]) {
+        "Small"
+    } else {
+        "Mid"
+    }
+}
+
+/// An aircraft's class, by model: the rotorcraft, the jets, the
+/// mid-size planes and the small ones.
+fn air_class(v: &crate::vehicles::Vehicle) -> &'static str {
+    let m = v.model.to_lowercase();
+    const HELI: &[&str] = &[
+        "buzzard",
+        "maverick",
+        "polmav",
+        "valkyrie",
+        "cargobob",
+        "annihilator",
+        "frogger",
+    ];
+    if HELI.iter().any(|k| m.contains(k)) {
+        "Helicopters"
+    } else if m.starts_with("jet") {
+        "Big planes"
+    } else if m == "duster" || has_any(&m, &["dodo", "seasparrow", "streamer", "supervolito"]) {
+        "Small planes"
+    } else {
+        "Mid planes"
+    }
+}
+
+fn has_any(hay: &str, keys: &[&str]) -> bool {
+    keys.iter().any(|k| hay.contains(k))
+}
+
+/// Army vehicles among the emergency kind, by model name: the
+/// military airframes, armour and transports; the rest are the
+/// services' (police, fire, medical, rescue).
+fn is_army(v: &crate::vehicles::Vehicle) -> bool {
+    const ARMY: &[&str] = &[
+        "valkyrie",
+        "apc",
+        "brigade",
+        "cargobob",
+        "lazer",
+        "rhino",
+        "ridgway",
+        "buzzard",
+        "hunter",
+        "savanna",
+        "annihilator",
+        "akula",
+        "crusader",
+        "savage",
+        "khanjali",
+        "thruster",
+        "volatol",
+        "halftrack",
+        "barrage",
+        "oppressor",
+    ];
+    let m = v.model.to_lowercase();
+    ARMY.iter().any(|k| m.contains(k))
+}
+
+/// One action per bundled spot (`crate::spots`): the ids, labels and
+/// helps are made once and kept for the program's life.
+fn spot_items(which: &str, spots: &[crate::spots::Spot], prefix: &str) -> Vec<Item> {
+    spots
+        .iter()
+        .enumerate()
+        .map(|(i, spot)| {
+            let n = i + 1;
+            Item::new(
+                Box::leak(format!("{prefix}.{n}").into_boxed_str()),
+                Box::leak(spot.name.clone().into_boxed_str()),
+                Box::leak(format!("Teleport to {which} spot {n}.").into_boxed_str()),
+                Kind::Action,
+            )
+        })
+        .collect()
+}
+
+/// The pages; the first is the main menu.
+pub fn pages() -> Vec<Page> {
+    let mut pages = vec![
+        Page {
+            title: "",
+            items: Vec::new()
+        };
+        MODS
+    ];
+    pages[MAIN] = Page {
+        title: "Main menu",
+        items: vec![
+            action(
+                "menu.favourites",
+                "Favourites",
+                "Your starred rows in one page: F, F3, the pad's Y or the middle mouse click on any row adds or removes it here.",
+            ),
+            page(
+                "go.player",
+                "Player",
+                "God mode, wanted level, noclip, abilities and stats.",
+                PLAYER,
+            ),
+            page(
+                "go.vehicle",
+                "Vehicle",
+                "Spawn, protect, repair, tune and drive vehicles.",
+                VEHICLE,
+            ),
+            page(
+                "go.people",
+                "NPC",
+                "Play as a person, manage bodyguards, spawn people and save character slots.",
+                PEOPLE,
+            ),
+            page(
+                "go.weapons",
+                "Weapon",
+                "Weapons by category, then ammunition.",
+                WEAPONS,
+            ),
+            page(
+                "go.teleport",
+                "Teleport",
+                "The waypoint, the mission objective, saved positions and every place.",
+                TELEPORT,
+            ),
+            page(
+                "go.world",
+                "World",
+                "ESP through walls, clearing the area, pedestrians, police and the map.",
+                WORLD,
+            ),
+            page(
+                "go.wx_time",
+                "Weather & Time",
+                "The weather, then the time of day.",
+                WX_TIME,
+            ),
+            page(
+                "go.fun",
+                "Fun",
+                "Presets, flight, superpowers and chaos.",
+                FUN,
+            ),
+            page(
+                "go.misc",
+                "Misc",
+                "Screenshots, keypad and safe codes, and the rest.",
+                MISC,
+            ),
+            page(
+                "go.settings",
+                "Settings",
+                "Display settings and the menu itself.",
+                SETTINGS,
+            ),
+        ],
+    };
+    pages[PLAYER] = Page {
+        title: "Player",
+        items: vec![
+            toggle("player.god", "God mode", "The player takes no damage."),
+            toggle(
+                "player.never_wanted",
+                "Never wanted",
+                "The police never come after the player.",
+            ),
+            Item::new(
+                "player.wanted",
+                "Wanted level",
+                "Set the wanted level directly — up to six stars with the ceiling raised.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 6.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            action("player.heal", "Heal and armour", "Full health and armour."),
+            toggle(
+                "gm.noclip",
+                "Noclip",
+                "WASD or left stick to move, Space/Ctrl or triggers up/down, Shift triple speed. Right stick stays on the camera. Follows the camera; moves the vehicle when occupied.",
+            ),
+            toggle(
+                "player.invisible",
+                "Invisible",
+                "Ghost mode: others cannot see you, everyone ignores you and the wanted level is frozen and cleared.",
+            ),
+            page(
+                "go.player_abilities",
+                "Abilities",
+                "Stamina, invisibility, regenerations and the rest.",
+                PLAYER_ABILITIES,
+            ),
+            page(
+                "go.player_wanted",
+                "Character & money",
+                "Cash, bank, criminal status, relationship and the two leads' stats.",
+                PLAYER_WANTED,
+            ),
+            // step of the number grants that much cash
+            // action("gm.moneydump", "Dump money registries", "Writes the title's currency and reward descriptor tables to the log."),
+        ],
+    };
+    pages[PLAYER_ABILITIES] = Page {
+        title: "Player abilities",
+        items: vec![
+            toggle(
+                "player.stamina",
+                "Unlimited stamina",
+                "Run and swim without tiring.",
+            ),
+            toggle(
+                "player.no_ragdoll",
+                "No ragdoll",
+                "The player does not fall over (tested on foot; vehicles not tested).",
+            ),
+            toggle(
+                "player.damage_proofs",
+                "Damage proofs",
+                "Bullets, fire and explosions do not hurt you.",
+            ),
+            toggle(
+                "player.no_fall_damage",
+                "No fall damage",
+                "Falls do not hurt.",
+            ),
+            toggle(
+                "player.unflinching",
+                "No hit reactions",
+                "Hits, bumps and blasts do not stagger you (unflinching).",
+            ),
+            toggle(
+                "player.fast_run",
+                "Fast run",
+                "Sprint up to half again as fast (palmline's x1.5; the resolver is verified on this build before any write).",
+            ),
+            toggle(
+                "player.focus",
+                "Unlimited focus",
+                "The concentration meter stays active.",
+            ),
+            toggle(
+                "player.long_breath",
+                "Extended breathing",
+                "Underwater breath multiplier.",
+            ),
+            toggle(
+                "player.noiseless",
+                "Noiseless",
+                "Everyone ignores the player: nobody flees, stares or reacts (the wanted level still works — Invisible covers that).",
+            ),
+            toggle(
+                "player.wip_regen",
+                "[WIP] Fast regen",
+                "Health recharge multiplier x10.",
+            ),
+        ],
+    };
+    pages[LUCIA_STATS] = Page {
+        title: "Lucia stats",
+        items: vec![
+            Item::new(
+                "gm.attr_0_0",
+                "Max Health",
+                "Attribute 1: max health rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "gm.attr_0_1",
+                "Max Stamina",
+                "Attribute 2: max stamina rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "gm.attr_0_2",
+                "Attribute 3",
+                "Attribute 3: rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "gm.attr_0_3",
+                "Max Focus",
+                "Attribute 4: max focus rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+        ],
+    };
+    pages[JASON_STATS] = Page {
+        title: "Jason stats",
+        items: vec![
+            Item::new(
+                "gm.attr_1_0",
+                "Max Health",
+                "Attribute 1: max health rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "gm.attr_1_1",
+                "Max Stamina",
+                "Attribute 2: max stamina rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "gm.attr_1_2",
+                "Attribute 3",
+                "Attribute 3: rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "gm.attr_1_3",
+                "Max Focus",
+                "Attribute 4: max focus rank, steps of 10.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+        ],
+    };
+    pages[CODES] = Page {
+        title: "Keypad & Safe Codes",
+        items: crate::actions::KEYPAD_CODES
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| {
+                Item::new(
+                    Box::leak(format!("code.{i}").into_boxed_str()),
+                    Box::leak(name.to_string().into_boxed_str()),
+                    "Enter shows the code.",
+                    Kind::Action,
+                )
+            })
+            .collect(),
+    };
+    pages[VEHICLE] = Page {
+        title: "Vehicle",
+        items: vec![
+            page(
+                "go.spawn",
+                "Spawn vehicle",
+                "Pick a kind of vehicle to spawn.",
+                SPAWN,
+            ),
+            toggle(
+                "vehicle.god",
+                "Indestructible",
+                "The current vehicle takes no damage.",
+            ),
+            action("vehicle.repair", "Repair", "Fix the current vehicle."),
+            action(
+                "vehicle.flip",
+                "Flip upright",
+                "Put the current vehicle back on its wheels.",
+            ),
+            toggle(
+                "vehicle.autopilot",
+                "Autopilot to waypoint",
+                "The car drives you to the map waypoint on its own; press again to take the wheel back (palmline's).",
+            ),
+            toggle(
+                "vehicle.speedo",
+                "Speedometer",
+                "Shows the vehicle's speed at the bottom of the screen, km/h and mph; hidden in first person, where the dashboard shows it.",
+            ),
+            page(
+                "go.vehicle_mods",
+                "Vehicle mods",
+                "Boost, fuel, nitro, seatbelt and the rest.",
+                VEHICLE_MODS,
+            ),
+        ],
+    };
+    pages[VEHICLE_MODS] = Page {
+        title: "Vehicle mods",
+        items: vec![
+            toggle("vehicle.boost", "Speed boost", "Faster acceleration."),
+            toggle(
+                "vehicle.fuel",
+                "Infinite fuel",
+                "Fuel and nitro never run out.",
+            ),
+            toggle(
+                "vehicle.nitro",
+                "Nitro",
+                "Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.",
+            ),
+            toggle(
+                "vehicle.seatbelt",
+                "Seatbelt",
+                "Never thrown through the windscreen.",
+            ),
+            toggle(
+                "vehicle.wip_tyres",
+                "[WIP] Tyres never burst",
+                "The vehicle's tyres cannot burst.",
+            ),
+            toggle(
+                "vehicle.top_speed",
+                "Top speed x1.5",
+                "Raises the vehicle's top speed modifier.",
+            ),
+            action(
+                "vehicle.remove_tracker",
+                "Remove tracker",
+                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell (palmline's).",
+            ),
+            action(
+                "vehicle.bring_nearest",
+                "Bring nearest vehicle",
+                "The closest vehicle within 60 m is moved 3 m in front of you, on its wheels (palmline's).",
+            ),
+            action(
+                "vehicle.enter_last_spawn",
+                "Get in last spawn",
+                "You are put at the wheel of the newest vehicle the trainer spawned (palmline's).",
+            ),
+            action(
+                "vehicle.remove_last_spawn",
+                "[WIP] Remove last spawn",
+                "Retires the newest vehicle the trainer spawned — deleted, or dropped under the map when the delete native is not bound (palmline's).",
+            ),
+            action(
+                "vehicle.remove_all_spawns",
+                "[WIP] Remove all spawns",
+                "Retires every vehicle the trainer spawned this session.",
+            ),
+            // The little-used controls sit at the bottom: indestructible
+            // already keeps the car repaired and clean.
+            action(
+                "vehicle.engine",
+                "Engine on/off",
+                "Flip the current vehicle's engine (palmline's).",
+            ),
+            action(
+                "vehicle.doors",
+                "Doors open/shut",
+                "Any door open shuts them all, otherwise they all open — hood and trunk too (palmline's).",
+            ),
+            action(
+                "vehicle.lights",
+                "Lights: game/on/off",
+                "Cycle the headlights: the game's own, forced on, forced off (palmline's).",
+            ),
+            toggle(
+                "vehicle.hazards",
+                "Hazard lights",
+                "Both indicators blinking together (palmline's).",
+            ),
+        ],
+    };
+    pages[PEOPLE] = Page {
+        title: "NPC",
+        items: vec![
+            action(
+                "people.play_nearest",
+                "Play as nearest person",
+                "Become the closest person within 10 m — never a story character, never mid-mission or mid-cutscene (palmline's).",
+            ),
+            action(
+                "people.back_to_me",
+                "Back to yourself",
+                "Return to your own body after playing as someone else (palmline's).",
+            ),
+            toggle(
+                "people.save_bodyswap",
+                "Save Body Swap",
+                "On: the person you play as is written to the settings file and comes back next session. Off: nothing is saved. Playing as Jason or Lucia never counts as a swap — they are the title's own leads.",
+            ),
+            page(
+                "go.people_models",
+                "Play as NPC",
+                "Browse named people and animals by category, then switch into a model.",
+                PEOPLE_MODEL_ROOT,
+            ),
+            page(
+                "go.people_spawn_models",
+                "Spawn NPC",
+                "The same catalogue, but the model spawns nearby as a plain person — you keep your body.",
+                SPAWN_MODEL_ROOT,
+            ),
+            Item::new(
+                "people.guards",
+                "Spawn bodyguards",
+                "Left/Right picks how many, Enter spawns them: armed, they follow you on foot and into your car (palmline's).",
+                Kind::Choice(&GUARD_COUNTS),
+            ),
+            Item::new(
+                "people.guards_dismiss",
+                "Dismiss bodyguards",
+                "Send the bodyguards away (palmline's).",
+                Kind::Action,
+            ),
+            toggle(
+                "people.story_killable",
+                "Story characters killable",
+                "Lifts the protection of story characters near you — they can be hurt and killed like anyone (palmline's). Off puts the protection back.",
+            ),
+        ],
+    };
+    pages[SPAWN] = Page {
+        title: "Spawn vehicle",
+        items: vec![
+            page("go.spawn_cars", "Cars", "Cars and compacts.", SPAWN_CARS),
+            page(
+                "go.spawn_bikes",
+                "Motorcycles & Bicycles",
+                "Motorcycles and bicycles.",
+                SPAWN_BIKES,
+            ),
+            page(
+                "go.spawn_boats",
+                "Boats",
+                "Boats and jet skis.",
+                SPAWN_BOATS,
+            ),
+            page(
+                "go.spawn_air",
+                "Aircraft",
+                "Planes and helicopters.",
+                SPAWN_AIR,
+            ),
+            page(
+                "go.spawn_trucks",
+                "Trucks & utility",
+                "Trucks, vans and work vehicles.",
+                SPAWN_TRUCKS,
+            ),
+            page(
+                "go.spawn_emergency",
+                "Army & Emergency",
+                "Military, police, fire and medical.",
+                SPAWN_EMERGENCY,
+            ),
+            page("go.spawn_other", "Other", "The rest.", SPAWN_OTHER),
+        ],
+    };
+    pages[SPAWN_BIKES] = Page {
+        title: "Motorcycles & Bicycles",
+        items: vec![
+            page(
+                "go.spawn_bike_bicycle",
+                "Bicycles",
+                "Bicycles and e-bikes.",
+                SPAWN_BIKE_BICYCLE,
+            ),
+            page(
+                "go.spawn_bike_moto",
+                "Sport bikes",
+                "Sportbikes and superbikes.",
+                SPAWN_BIKE_MOTO,
+            ),
+            page(
+                "go.spawn_bike_offroad",
+                "Off-road",
+                "Dirt bikes and enduros.",
+                SPAWN_BIKE_OFFROAD,
+            ),
+            page(
+                "go.spawn_bike_cruiser",
+                "Cruisers",
+                "Cruisers, baggers and choppers.",
+                SPAWN_BIKE_CRUISER,
+            ),
+            page(
+                "go.spawn_bike_standard",
+                "Standard",
+                "Standards, scooters and mopeds.",
+                SPAWN_BIKE_STANDARD,
+            ),
+        ],
+    };
+    pages[SPAWN_BOATS] = Page {
+        title: "Boats",
+        items: vec![
+            page(
+                "go.spawn_boat_big",
+                "Big boats",
+                "Yachts, the airboat and the patrol ship.",
+                SPAWN_BOAT_BIG,
+            ),
+            page(
+                "go.spawn_boat_mid",
+                "Mid boats",
+                "Runabouts and cruisers.",
+                SPAWN_BOAT_MID,
+            ),
+            page(
+                "go.spawn_boat_small",
+                "Small boats",
+                "Kayaks, dinghies, inflatables and jet skis.",
+                SPAWN_BOAT_SMALL,
+            ),
+        ],
+    };
+    pages[SPAWN_AIR] = Page {
+        title: "Aircraft",
+        items: vec![
+            page(
+                "go.spawn_air_heli",
+                "Helicopters",
+                "Rotorcraft.",
+                SPAWN_AIR_HELI,
+            ),
+            page(
+                "go.spawn_air_big",
+                "Big planes",
+                "Jets and airliners.",
+                SPAWN_AIR_BIG,
+            ),
+            page(
+                "go.spawn_air_mid",
+                "Mid planes",
+                "Commute, cargo and twin props.",
+                SPAWN_AIR_MID,
+            ),
+            page(
+                "go.spawn_air_small",
+                "Small planes",
+                "Ultralights, crop dusters and seaplanes.",
+                SPAWN_AIR_SMALL,
+            ),
+        ],
+    };
+    pages[SPAWN_EMERGENCY] = Page {
+        title: "Army & Emergency",
+        items: vec![
+            page(
+                "go.spawn_army",
+                "Army",
+                "Military vehicles and aircraft.",
+                SPAWN_EMERGENCY_ARMY,
+            ),
+            page(
+                "go.spawn_emergency_services",
+                "Emergency",
+                "Police, fire, medical and rescue.",
+                SPAWN_EMERGENCY_SERVICES,
+            ),
+        ],
+    };
+    // One action per vehicle of each kind: Enter asks the title's spawn
+    // for the model's key. Boats, aircraft and motorcycles split into
+    // their size/class sub-pages below; trucks stay flat.
+    {
+        let mut of_kind: Vec<_> = crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| v.kind == "Trucks, vans & utility")
+            .collect();
+        pages[SPAWN_TRUCKS] = Page {
+            title: "Trucks, vans & utility",
+            items: of_kind
+                .drain(..)
+                .enumerate()
+                .map(|(i, v)| vehicle_item(v, "Utility", i + 1))
+                .collect(),
+        };
+    }
+    for (to, class) in [
+        (SPAWN_BOAT_BIG, "Big"),
+        (SPAWN_BOAT_MID, "Mid"),
+        (SPAWN_BOAT_SMALL, "Small"),
+    ] {
+        pages[to] = Page {
+            title: Box::leak(format!("{} boats", class).into_boxed_str()),
+            items: crate::vehicles::VEHICLES
+                .iter()
+                .filter(|v| v.kind == "Boats" && boat_class(v) == class)
+                .enumerate()
+                .map(|(i, v)| vehicle_item(v, "Boat", i + 1))
+                .collect(),
+        };
+    }
+    for (to, class) in [
+        (SPAWN_AIR_HELI, "Helicopters"),
+        (SPAWN_AIR_BIG, "Big planes"),
+        (SPAWN_AIR_MID, "Mid planes"),
+        (SPAWN_AIR_SMALL, "Small planes"),
+    ] {
+        pages[to] = Page {
+            title: Box::leak(class.to_string().into_boxed_str()),
+            items: crate::vehicles::VEHICLES
+                .iter()
+                .filter(|v| v.kind == "Aircraft" && air_class(v) == class)
+                .enumerate()
+                .map(|(i, v)| {
+                    vehicle_item(v, if class == "Helicopters" { "Helicopter" } else { "Plane" }, i + 1)
+                })
+                .collect(),
+        };
+    }
+    // "Other" groups the trailer families into one page each, by
+    // model prefix (the longest first — "trailerboats" before
+    // "trailer"): the flat list showed rows with no way to tell them
+    // apart.
+    const VARIANTS: &[(&str, usize, &str, &str)] = &[
+        (
+            "Trailer",
+            SPAWN_V_TRAILER,
+            "zzz_never",
+            "The box, car, food, fuel and tipper trailers.",
+        ),
+        (
+            "Boat Trailer",
+            SPAWN_V_BOAT_TRAILER,
+            "trailerboats",
+            "The five boat-hauling trailers.",
+        ),
+        (
+            "Baggage Trailer",
+            SPAWN_V_BAGGAGE_TRAILER,
+            "trailerbaggage",
+            "The two baggage trailers.",
+        ),
+    ];
+    /// Which trailer family a model belongs to: the boat and baggage
+    /// prefixes win over the plain "trailer" catch-all.
+    fn variant_family(v: &crate::vehicles::Vehicle) -> Option<&'static str> {
+        if v.kind != "Other" {
+            return None;
+        }
+        if v.model.starts_with("trailerboats") {
+            return Some("Boat Trailer");
+        }
+        if v.model.starts_with("trailerbaggage") {
+            return Some("Baggage Trailer");
+        }
+        if v.model.starts_with("trailer") {
+            return Some("Trailer");
+        }
+        None
+    }
+    let mut other: Vec<Item> = crate::vehicles::VEHICLES
+        .iter()
+        .filter(|v| v.kind == "Other" && variant_family(v).is_none())
+        .enumerate()
+        .map(|(i, v)| vehicle_item(v, "Misc", i + 1))
+        .collect();
+    for (name, to, slug, help) in VARIANTS {
+        let count = crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| variant_family(v) == Some(*name))
+            .count();
+        other.push(Item::new(
+            Box::leak(format!("go.spawn_v_{slug}").into_boxed_str()),
+            Box::leak(format!("{name} ({count})").into_boxed_str()),
+            *help,
+            Kind::Submenu(*to),
+        ));
+        let variants: Vec<_> = crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| variant_family(v) == Some(*name))
+            .collect();
+        pages[*to] = Page {
+            title: Box::leak(name.to_string().into_boxed_str()),
+            items: variants
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| variant_item(v, name, i + 1))
+                .collect(),
+        };
+    }
+    pages[SPAWN_OTHER] = Page {
+        title: "Other",
+        items: other,
+    };
+    pages[SPAWN_BIKE_BICYCLE] = Page {
+        title: "Bicycles",
+        items: crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| v.kind == "Motorcycles & bicycles" && bike_class(v) == "Bicycles")
+            .enumerate()
+            .map(|(i, v)| vehicle_item(v, "Bicycle", i + 1))
+            .collect(),
+    };
+    for (to, class) in [
+        (SPAWN_BIKE_MOTO, "Sport"),
+        (SPAWN_BIKE_OFFROAD, "Off-road"),
+        (SPAWN_BIKE_CRUISER, "Cruisers"),
+        (SPAWN_BIKE_STANDARD, "Standard"),
+    ] {
+        pages[to] = Page {
+            title: Box::leak(format!("{} bikes", class).into_boxed_str()),
+            items: crate::vehicles::VEHICLES
+                .iter()
+                .filter(|v| {
+                    v.kind == "Motorcycles & bicycles"
+                        && bike_class(v) == "Motorcycle"
+                        && moto_class(v) == class
+                })
+                .enumerate()
+                .map(|(i, v)| vehicle_item(v, class.trim_end_matches('s'), i + 1))
+                .collect(),
+        };
+    }
+    pages[SPAWN_EMERGENCY_ARMY] = Page {
+        title: "Army",
+        items: crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| v.kind == "Army & Emergency" && is_army(v))
+            .enumerate()
+            .map(|(i, v)| vehicle_item(v, "Army", i + 1))
+            .collect(),
+    };
+    pages[SPAWN_EMERGENCY_SERVICES] = Page {
+        title: "Emergency",
+        items: crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| v.kind == "Army & Emergency" && !is_army(v))
+            .enumerate()
+            .map(|(i, v)| vehicle_item(v, "Emergency", i + 1))
+            .collect(),
+    };
+    // Cars by body style: the names are guesses at the title's classes,
+    // tell me which file a model under and it moves.
+    pages[SPAWN_CARS] = Page {
+        title: "Cars",
+        items: vec![
+            page(
+                "go.spawn_car_suv",
+                "SUVs",
+                "Sport-utility vehicles.",
+                SPAWN_CAR_SUV,
+            ),
+            page(
+                "go.spawn_car_muscle",
+                "Muscle",
+                "V8 muscle cars.",
+                SPAWN_CAR_MUSCLE,
+            ),
+            page(
+                "go.spawn_car_race",
+                "Race cars",
+                "Track and race machinery.",
+                SPAWN_CAR_RACE,
+            ),
+            page(
+                "go.spawn_car_super",
+                "Ultra sportives",
+                "The fastest supercars.",
+                SPAWN_CAR_SUPER,
+            ),
+            page(
+                "go.spawn_car_offroad",
+                "Off-road",
+                "Trucks and buggies for the dirt.",
+                SPAWN_CAR_OFFROAD,
+            ),
+            page(
+                "go.spawn_car_city",
+                "City cars",
+                "Compacts, sedans and coupes.",
+                SPAWN_CAR_CITY,
+            ),
+            page(
+                "go.spawn_car_other",
+                "Other cars",
+                "The rest of the cars.",
+                SPAWN_CAR_OTHER,
+            ),
+        ],
+    };
+    for (to, class) in [
+        (SPAWN_CAR_SUV, "SUVs"),
+        (SPAWN_CAR_MUSCLE, "Muscle"),
+        (SPAWN_CAR_RACE, "Race cars"),
+        (SPAWN_CAR_SUPER, "Ultra sportives"),
+        (SPAWN_CAR_OFFROAD, "Off-road"),
+        (SPAWN_CAR_CITY, "City cars"),
+        (SPAWN_CAR_OTHER, "Other cars"),
+    ] {
+        let prefix = match class {
+            "SUVs" => "SUV",
+            "Race cars" => "Race",
+            "Ultra sportives" => "Ultra",
+            "City cars" => "City",
+            "Other cars" => "Car",
+            c => c,
+        };
+        let of_class: Vec<_> = crate::vehicles::VEHICLES
+            .iter()
+            .filter(|v| v.kind == "Cars" && car_class(v.model) == class)
+            .collect();
+        pages[to] = Page {
+            title: Box::leak(class.to_string().into_boxed_str()),
+            items: of_class
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| vehicle_item(v, prefix, i + 1))
+                .collect(),
+        };
+    }
+    pages[WEAPONS] = Page {
+        title: "Weapon",
+        items: vec![
+            page(
+                "go.wpn_give",
+                "Give Weapon",
+                "The weapon catalog by category.",
+                WPN_GIVE,
+            ),
+            toggle(
+                "weapons.infinite_ammo",
+                "Infinite ammo",
+                "Ammunition never runs out.",
+            ),
+            toggle("weapons.no_reload", "No reload", "The clip never empties."),
+            toggle(
+                "weapons.explosive_ammo",
+                "Explosive ammo",
+                "Every bullet explodes on impact (palmline’s native, not the title’s crashing cheat).",
+            ),
+            toggle(
+                "weapons.fire_ammo",
+                "Fire ammo",
+                "Bullets set people and things on fire.",
+            ),
+            Item::new(
+                "weapons.dmg_mult",
+                "Damage multiplier",
+                "The weapon in hand hits this many times harder; 1x is off.",
+                Kind::Number {
+                    min: 1.0,
+                    max: 100.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: "x",
+                },
+            ),
+            action(
+                "weapons.max_ammo",
+                "Ammo max",
+                "Refills the ammunition of the weapon in hand.",
+            ),
+            toggle(
+                "weapons.anywhere",
+                "Weapons anywhere",
+                "Weapons stay out where the game would holster them.",
+            ),
+            // one sub-page per category; each grant clears the weapon
+            // slots first.
+            // Ammunition and damage.
+        ],
+    };
+    pages[WPN_GIVE] = Page {
+        title: "Give Weapon",
+        items: vec![
+            page("go.wpn_pistols", "Pistols", "Handguns.", WPN_FIRST + 0),
+            page(
+                "go.wpn_revolvers",
+                "Revolvers",
+                "Six-shooters.",
+                WPN_FIRST + 1,
+            ),
+            page(
+                "go.wpn_smg",
+                "Submachine Guns",
+                "Machine pistols and SMGs.",
+                WPN_FIRST + 2,
+            ),
+            page(
+                "go.wpn_shotguns",
+                "Shotguns",
+                "Pump and automatic shotguns.",
+                WPN_FIRST + 3,
+            ),
+            page(
+                "go.wpn_rifles",
+                "Assault Rifles",
+                "Carbines and battle rifles.",
+                WPN_FIRST + 4,
+            ),
+            page(
+                "go.wpn_marksman",
+                "Tactical Rifles",
+                "Marksman and DMR rifles.",
+                WPN_FIRST + 5,
+            ),
+            page(
+                "go.wpn_sniper",
+                "Sniper Rifles",
+                "Anti-materiel rifles.",
+                WPN_FIRST + 6,
+            ),
+            page(
+                "go.wpn_mg",
+                "Machine Guns",
+                "Light and heavy machine guns.",
+                WPN_FIRST + 7,
+            ),
+            page(
+                "go.wpn_launchers",
+                "Launchers",
+                "Rocket and grenade launchers.",
+                WPN_FIRST + 8,
+            ),
+            page(
+                "go.wpn_explosives",
+                "Explosives",
+                "Throwables.",
+                WPN_FIRST + 9,
+            ),
+            page(
+                "go.wpn_special",
+                "Special",
+                "Heavy and exotic weapons.",
+                WPN_FIRST + 10,
+            ),
+            page(
+                "go.wpn_melee",
+                "Melee",
+                "Blades, clubs and tools.",
+                WPN_FIRST + 11,
+            ),
+            page("go.wpn_sports", "Sports", "Balls and gear.", WPN_FIRST + 12),
+            page(
+                "go.wpn_equipment",
+                "Equipment",
+                "Tools and gadgets.",
+                WPN_FIRST + 13,
+            ),
+        ],
+    };
+    for (i, category) in WPN_CATS.iter().enumerate() {
+        pages[WPN_FIRST + i] = Page {
+            title: *category,
+            items: weapon_pages()[i].clone(),
+        };
+    }
+    pages[WORLD] = Page {
+        title: "World",
+        items: vec![
+            Item::new(
+                "display.esp",
+                "ESP",
+                "Boxes around people and vehicles through walls, the distance under each — police blue, hostile red, dead grey, vehicles amber, the rest white.",
+                Kind::Choice(&ESP_MODES),
+            ),
+            Item::new(
+                "display.esp_range",
+                "ESP range",
+                "How far the ESP sees around the player.",
+                Kind::Choice(&ESP_RANGES),
+            ),
+            Item::new(
+                "world.clear_area",
+                "Clear area",
+                "Left/Right picks the radius, Enter clears it: vehicles and people go; you, your car and your bodyguards stay.",
+                Kind::Number {
+                    min: 5.0,
+                    max: 120.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: " m",
+                },
+            ),
+            toggle("world.no_peds", "No pedestrians", "Empty pavements."),
+            toggle("world.no_police", "No random police", "No police patrols."),
+            action(
+                "world.reveal_map",
+                "Reveal map",
+                "Reveals the whole map through the fog of war (the CE table's method).",
+            ),
+        ],
+    };
+    pages[WX_TIME] = Page {
+        title: "Weather & Time",
+        items: vec![
+            Item::new(
+                "weather.type",
+                "Weather",
+                "Pick the weather.",
+                Kind::Choice(&WEATHERS),
+            ),
+            toggle(
+                "weather.freeze",
+                "Freeze weather",
+                "The weather does not change.",
+            ),
+            Item::new(
+                "time.hour",
+                "Hour",
+                "Set the time of day.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 23.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: ":00",
+                },
+            ),
+            toggle(
+                "time.paused",
+                "Clock paused",
+                "The time of day stands still.",
+            ),
+            toggle(
+                "time.system",
+                "Sync with system",
+                "The time of day follows the PC's clock.",
+            ),
+        ],
+    };
+    pages[TELEPORT] = Page {
+        title: "Teleport",
+        items: vec![
+            action(
+                "teleport.waypoint",
+                "To waypoint",
+                "To the waypoint set on the map.",
+            ),
+            action(
+                "teleport.objective",
+                "To mission objective",
+                "Jump to the end of the mission GPS route — the objective itself (palmline's).",
+            ),
+            page(
+                "go.tp_slots",
+                "Saved positions — 10 slots",
+                "Save the player's place into ten slots and jump back to them — palmline's multi-slots, kept across sessions.",
+                TP_SLOTS,
+            ),
+            page(
+                "go.tp_cities",
+                "Cities",
+                "Direct teleports to the main cities.",
+                TP_CITIES,
+            ),
+            page(
+                "go.tp_shop",
+                "Vice City shops",
+                "Teleport to a different Vice City shop.",
+                TP_SHOP,
+            ),
+            page(
+                "go.tp_unique",
+                "Unique vehicles",
+                "Teleport to a unique vehicle's spot.",
+                TP_UNIQUE,
+            ),
+            page(
+                "go.tp_cards",
+                "Collection cards",
+                "Teleport to a collectible card. The last selected card is remembered.",
+                TP_CARDS,
+            ),
+            page(
+                "go.tp_wand",
+                "WAiNK spots",
+                "Teleport to a WAiNK scan spot.",
+                TP_WAND,
+            ),
+            page(
+                "go.tp_easter",
+                "Easter eggs",
+                "Teleport to an easter egg.",
+                TP_EASTER,
+            ),
+            action(
+                "teleport.forward50",
+                "50 m forward",
+                "Jump 50 metres ahead, through whatever is in the way — the vehicle comes along (palmline's).",
+            ),
+            action(
+                "teleport.up20",
+                "20 m up",
+                "Jump 20 metres straight up — the vehicle comes along (palmline's).",
+            ),
+            action(
+                "teleport.where",
+                "Where am I",
+                "Logs the player's position — use it in each city and send me the numbers for the city teleports.",
+            ),
+        ],
+    };
+    pages[PLAYER_WANTED] = Page {
+        title: "Character",
+        items: vec![
+            Item::new(
+                "gm.crim_status",
+                "Criminal status",
+                "Applies to BOTH Jason and Lucia — the protagonists' criminal status (the CE table's): Natural, Psycho, Violent, Hardened or Professional.",
+                Kind::Choice(&CRIM_MODES),
+            ),
+            Item::new(
+                "gm.relationship",
+                "Relationship Jason-Lucia",
+                "Relationship points 0-100 for the current character.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            page(
+                "go.lucia_stats",
+                "Lucia stats",
+                "Lucia's attributes.",
+                LUCIA_STATS,
+            ),
+            page(
+                "go.jason_stats",
+                "Jason stats",
+                "Jason's attributes.",
+                JASON_STATS,
+            ),
+        ],
+    };
+    // Retired slots, unreachable from any menu: the rows live in
+    // Vehicle mods now (the care ones are indestructible's job).
+    for (slot, id) in [
+        (VEHICLE_CARE, "go.vehicle_mods_care"),
+        (VEHICLE_CONTROLS, "go.vehicle_mods_controls"),
+    ] {
+        pages[slot] = Page {
+            title: "Moved",
+            items: vec![page(
+                id,
+                "Vehicle mods",
+                "Everything vehicle lives here now.",
+                VEHICLE_MODS,
+            )],
+        };
+    }
+    pages[PEOPLE_MODEL_ROOT] = Page {
+        title: "Model catalogue",
+        items: vec![
+            page(
+                "go.people_models_people",
+                "People",
+                "Browse protagonists, story characters, police, gangs and other people.",
+                PEOPLE_MODEL_FILTERS,
+            ),
+            page(
+                "go.people_models_animals",
+                "Animals",
+                "Browse animal models by family. The game checks each model before switching.",
+                PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len(),
+            ),
+        ],
+    };
+    pages[PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len()] = Page {
+        title: "Animals",
+        items: crate::peds::ANIMAL_CATEGORIES
+            .iter()
+            .enumerate()
+            .map(|(i, family)| {
+                page(
+                    Box::leak(format!("go.animal_group_{i}").into_boxed_str()),
+                    family,
+                    "Browse this family's models; the global search also finds every animal.",
+                    PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i,
+                )
+            })
+            .collect(),
+    };
+    pages[PEOPLE_MODEL_FILTERS] = Page {
+        title: "People",
+        items: crate::peds::PED_CATEGORIES
+            .iter()
+            .enumerate()
+            .map(|(i, category)| {
+                page(
+                    Box::leak(format!("go.people_model_group_{i}").into_boxed_str()),
+                    category,
+                    "Browse named models in this category; the global search also finds every model.",
+                    PEOPLE_MODEL_FIRST + i,
+                )
+            })
+            .collect(),
+    };
+    for (i, category) in crate::peds::PED_CATEGORIES
+        .iter()
+        .copied()
+        .enumerate()
+    {
+        pages[PEOPLE_MODEL_FIRST + i] = Page {
+            title: category,
+            items: ped_catalog_pages(true)[i].clone(),
+        };
+    }
+    // The animal families sit after their filter page: catalog index
+    // 8 + i is the family, its page 8 + 1 + i.
+    for (i, family) in crate::peds::ANIMAL_CATEGORIES.iter().copied().enumerate() {
+        pages[PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i] = Page {
+            title: family,
+            items: ped_catalog_pages(true)[crate::peds::PED_CATEGORIES.len() + i].clone(),
+        };
+    }
+    // The spawn-only copy of the same tree: same layout, same rows,
+    // but every row spawns the model instead of switching into it.
+    pages[SPAWN_MODEL_ROOT] = Page {
+        title: "Spawn NPC",
+        items: vec![
+            page(
+                "go.spawn_models_people",
+                "People",
+                "Browse protagonists, story characters, police, gangs and other people.",
+                SPAWN_MODEL_FILTERS,
+            ),
+            page(
+                "go.spawn_models_animals",
+                "Animals",
+                "Browse animal models by family. The game checks each model before spawning.",
+                SPAWN_MODEL_FIRST + crate::peds::PED_CATEGORIES.len(),
+            ),
+        ],
+    };
+    pages[SPAWN_MODEL_FIRST + crate::peds::PED_CATEGORIES.len()] = Page {
+        title: "Animals",
+        items: crate::peds::ANIMAL_CATEGORIES
+            .iter()
+            .enumerate()
+            .map(|(i, family)| {
+                page(
+                    Box::leak(format!("go.spawn_animal_group_{i}").into_boxed_str()),
+                    family,
+                    "Browse this family's models; the global search also finds every animal.",
+                    SPAWN_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i,
+                )
+            })
+            .collect(),
+    };
+    pages[SPAWN_MODEL_FILTERS] = Page {
+        title: "People",
+        items: crate::peds::PED_CATEGORIES
+            .iter()
+            .enumerate()
+            .map(|(i, category)| {
+                page(
+                    Box::leak(format!("go.spawn_model_group_{i}").into_boxed_str()),
+                    category,
+                    "Browse named models in this category; the global search also finds every model.",
+                    SPAWN_MODEL_FIRST + i,
+                )
+            })
+            .collect(),
+    };
+    for (i, category) in crate::peds::PED_CATEGORIES
+        .iter()
+        .copied()
+        .enumerate()
+    {
+        pages[SPAWN_MODEL_FIRST + i] = Page {
+            title: category,
+            items: ped_catalog_pages(false)[i].clone(),
+        };
+    }
+    for (i, family) in crate::peds::ANIMAL_CATEGORIES.iter().copied().enumerate() {
+        pages[SPAWN_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i] = Page {
+            title: family,
+            items: ped_catalog_pages(false)[crate::peds::PED_CATEGORIES.len() + i].clone(),
+        };
+    }
+    pages[MISC_CAMERA] = Page {
+        title: "Camera & capture",
+        items: vec![
+            toggle(
+                "camera.freecam",
+                "Freecam",
+                "Free-flying camera — the player freezes in place, WASD + Space/Ctrl move it, Shift x3, the look follows your mouse. The screen recorder's perfect companion (palmline's).",
+            ),
+            toggle(
+                "player.first_person",
+                "First person (FPS) view",
+                "The first-person camera (the CE table's FPS view).",
+            ),
+            toggle(
+                "misc.hide_hud",
+                "Hide HUD",
+                "The game's interface is not drawn — clean footage for the recorder. This menu still shows.",
+            ),
+            toggle(
+                "misc.no_black_bars",
+                "No black bars",
+                "Cinematics play without the letterbox strips — cleaner footage (palmline's switch, verified on this build before any write).",
+            ),
+            toggle(
+                "player.see_through",
+                "See-through me",
+                "You turn half transparent.",
+            ),
+        ],
+    };
+    pages[FUN] = Page {
+        title: "Fun",
+        items: vec![
+            action(
+                "preset.drive",
+                "Preset: Drive",
+                "Car indestructible + auto-repair + never wanted — one press here or F6 + 1 with the menu closed.",
+            ),
+            action(
+                "preset.chaos",
+                "Preset: Chaos",
+                "Riot + explosive ammo + no reload — one press here or F6 + 2 with the menu closed.",
+            ),
+            action(
+                "preset.calm",
+                "Preset: Calm",
+                "Everything the other two presets turned on goes back off — one press here or F6 + 3 with the menu closed.",
+            ),
+            toggle(
+                "player.super_strength",
+                "Super strength",
+                "Your punches launch people through the air (palmline's).",
+            ),
+            Item::new(
+                "world.slow_motion",
+                "Slow motion",
+                "The time scale: 1.00x is normal speed, lower is slower (0.30 in the CE table).",
+                Kind::Number {
+                    min: 0.05,
+                    max: 1.0,
+                    step: 0.05,
+                    decimals: 2,
+                    suffix: "x",
+                },
+            ),
+            toggle("world.moon_gravity", "Moon gravity", "Low gravity."),
+            action(
+                "vehicle.launch",
+                "Launch forward",
+                "Pushes the vehicle to 30 m/s at once.",
+            ),
+            action(
+                "world.nuke",
+                "Nuke the waypoint",
+                "Nine type-55 explosions at the map waypoint — never closer than 150 m to you (palmline's).",
+            ),
+            toggle(
+                "people.riot",
+                "Riot",
+                "The people within 40 m arm themselves and fight each other; off calms the turned ones (palmline's).",
+            ),
+            toggle(
+                "player.wip_panic",
+                "[WIP] Panic mode",
+                "Every pedestrian around you runs away, every frame.",
+            ),
+            action("player.drunk", "Get drunk", "The player gets drunk."),
+        ],
+    };
+    pages[MISC_STORY] = Page {
+        title: "Story helpers",
+        items: vec![
+            action(
+                "misc.skip_checkpoint",
+                "[WIP] Skip checkpoint",
+                "The mission jumps to its next stage — the game's own skip, sent as a script event (palmline's).",
+            ),
+            toggle(
+                "misc.auto_skip",
+                "Auto-skip on fail",
+                "When you go down or get arrested, the fail screen's skip option is pressed for you — the game offers it from the third fail (palmline's).",
+            ),
+            toggle(
+                "misc.skip_cutscenes",
+                "Skip cutscenes",
+                "Holds the game's own skip input for you while a cutscene plays; one that will not go is left alone after ten seconds.",
+            ),
+        ],
+    };
+    pages[TP_SLOTS] = Page {
+        title: "Saved positions",
+        items: vec![
+            Item::new(
+                "teleport.slot_save",
+                "Save position to slot",
+                "Left/Right picks the slot, Enter saves where you stand and asks for its name right after — both kept in the settings file across sessions. A taken slot is overwritten.",
+                Kind::Number {
+                    min: 1.0,
+                    max: 10.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            Item::new(
+                "teleport.slot_rename",
+                "Rename slot",
+                "Left/Right picks the slot, Enter, then type its name (F2 on a slot row works too). An empty name clears it.",
+                Kind::Number {
+                    min: 1.0,
+                    max: 10.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            action(
+                "teleport.slot1",
+                "Slot 1",
+                "Jump to the saved place (empty slots say so).",
+            ),
+            action("teleport.slot2", "Slot 2", "Jump to the saved place."),
+            action("teleport.slot3", "Slot 3", "Jump to the saved place."),
+            action("teleport.slot4", "Slot 4", "Jump to the saved place."),
+            action("teleport.slot5", "Slot 5", "Jump to the saved place."),
+            action("teleport.slot6", "Slot 6", "Jump to the saved place."),
+            action("teleport.slot7", "Slot 7", "Jump to the saved place."),
+            action("teleport.slot8", "Slot 8", "Jump to the saved place."),
+            action("teleport.slot9", "Slot 9", "Jump to the saved place."),
+            action("teleport.slot10", "Slot 10", "Jump to the saved place."),
+        ],
+    };
+    pages[TP_CITIES] = Page {
+        title: "Cities",
+        items: vec![
+            action(
+                "teleport.city_mount_kalaga",
+                "Mount Kalaga NP",
+                "Mount Kalaga National Park.",
+            ),
+            action(
+                "teleport.city_grassrivers",
+                "Grassrivers",
+                "Grassrivers, Leonida.",
+            ),
+            action("teleport.city_ambrosia", "Ambrosia", "Ambrosia."),
+            action("teleport.city_leonida_key", "Leonida Key", "Leonida Key."),
+            action(
+                "teleport.city_port_gellhorn",
+                "Port Gellhorn",
+                "Port Gellhorn.",
+            ),
+            action("teleport.city_vice_beach", "Vice Beach", "Vice Beach."),
+            action("teleport.city_vice_city", "Vice City", "Vice City."),
+        ],
+    };
+    pages[TP_CARDS] = Page {
+        title: "Collection cards",
+        items: spot_items("card", crate::spots::card_spots(), "teleport.card"),
+    };
+    pages[TP_WAND] = Page {
+        title: "WAiNK spots",
+        items: spot_items("wand", crate::spots::wand_spots(), "teleport.wand"),
+    };
+    pages[TP_UNIQUE] = Page {
+        title: "Unique vehicles",
+        items: spot_items("unique", crate::spots::unique_spots(), "teleport.unique"),
+    };
+    pages[TP_SHOP] = Page {
+        title: "Vice City shops",
+        items: spot_items("shop", crate::spots::shop_spots(), "teleport.shop"),
+    };
+    pages[TP_EASTER] = Page {
+        title: "Easter eggs",
+        items: spot_items("easter", crate::spots::easter_spots(), "teleport.easter"),
+    };
+    pages[MISC] = Page {
+        title: "Misc",
+        items: vec![
+            page(
+                "go.misc_story",
+                "Story helpers",
+                "Skip a checkpoint, skip on fail, skip cutscenes (palmline's).",
+                MISC_STORY,
+            ),
+            page(
+                "go.misc_camera",
+                "Camera & capture",
+                "Freecam, hide HUD, no black bars — the recorder's page.",
+                MISC_CAMERA,
+            ),
+            action(
+                "misc.screenshot",
+                "Save screenshot",
+                "Saves the next frame, without the menu, as a PNG (CPTNTRAINER_SCREENSHOTS, else screenshots beside the runtime).",
+            ),
+            toggle(
+                "misc.record",
+                "Record screen",
+                "Records what is on the game's window — the game, frame generation and this menu — with the game's sound, as an AVI beside the screenshots, until switched off.",
+            ),
+            Item::new(
+                "misc.rec_fps",
+                "Recording fps",
+                "The video's frames a second: higher follows the frame generation's smoothness, lower costs less machine.",
+                Kind::Choice(&REC_FPSES),
+            ),
+            page(
+                "go.codes",
+                "Keypad & Safe Codes",
+                "Safe and keypad codes.",
+                CODES,
+            ),
+        ],
+    };
+    pages[SETTINGS] = Page {
+        title: "Settings",
+        items: vec![
+            Item::new(
+                "menu.pad_input",
+                "Pad input",
+                "How the controller is read: XInput for Xbox pads, Windows.Gaming.Input for a DualSense or another pad XInput does not see. The switch is live.",
+                Kind::Choice(&PAD_INPUTS),
+            ),
+            page("go.display", "Overlay", "The panels and the log.", DISPLAY),
+            page(
+                "go.menu",
+                "Display",
+                "The menu's size and place on the picture.",
+                MENU,
+            ),
+            toggle(
+                "settings.trainer",
+                "Trainer actions",
+                "The game's cheats, money and teleports. CPTNTRAINER_TRAINER=OFF turns the whole trainer off at start; this switch is live.",
+            ),
+            action(
+                "settings.uninject",
+                "Remove trainer injection",
+                "Injected build only: turns the trainer actions off, restores the game's hooks and unloads the trainer DLL.",
+            ),
+            page(
+                "go.other",
+                "Other",
+                "The log and the trainer's folders.",
+                OTHER,
+            ),
+            action("settings.about", "About", "What this menu is."),
+        ],
+    };
+    pages[DISPLAY] = Page {
+        title: "Overlay",
+        items: vec![
+            toggle(
+                "display.panel",
+                "FPS panel",
+                "Frame rate and memory, top left, while on.",
+            ),
+            toggle(
+                "display.details",
+                "Details panel",
+                "The diagnostic readout under the FPS panel: components, console, build, picture settings and GPU counters.",
+            ),
+            toggle(
+                "display.no_vignette",
+                "No vignette",
+                "Zeroes the title's postfx stacks' strength — an experiment.",
+            ),
+        ],
+    };
+    pages[MENU] = Page {
+        title: "Display",
+        items: vec![
+            action(
+                "menu.favourites_clear",
+                "Clear favourites",
+                "F3 (pad: Y) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order.",
+            ),
+            Item::new(
+                "menu.language",
+                "Language",
+                "The menu's tongue. The pages rebuild on the switch; lines not yet translated stay in English.",
+                Kind::Choice(&crate::lang::NAMES),
+            ),
+            Item::new(
+                "menu.visual",
+                "Visual",
+                "The menu's arrangement: the classic list, the icon-rail style made for the pad, or the PC panel — mouse and keyboard, columns and sliders.",
+                Kind::Choice(&LAYOUTS),
+            ),
+            Item::new(
+                "menu.toggle_style",
+                "Toggle style",
+                "How a toggle shows its state: the ON/OFF word or a checkbox.",
+                Kind::Choice(&TOGGLE_STYLES),
+            ),
+            Item::new(
+                "menu.colors",
+                "Colours",
+                if crate::knobs::pc_layout() {
+                    "The New PC colour theme: the classic grey and orange, the GTA 6 sunset or the retro look."
+                } else {
+                    "The colour profile: Discord dark, the base trainer palette or the GTA6 style."
+                },
+                Kind::Choice(if crate::knobs::pc_layout() {
+                    &PC_PALETTES
+                } else {
+                    &PALETTES
+                }),
+            ),
+            Item::new(
+                "menu.banner",
+                "Banner",
+                "The header artwork: the classic banner or the new one.",
+                Kind::Choice(&BANNERS),
+            ),
+            Item::new(
+                "menu.density",
+                "Density",
+                "Row height: compact for more on screen, comfortable for air.",
+                Kind::Choice(&DENSITIES),
+            ),
+            Item::new(
+                "menu.opacity",
+                "Opacity",
+                "The menu's transparency, in percent — lower lets the game show through.",
+                Kind::Number {
+                    min: 10.0,
+                    max: 100.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
+            ),
+            Item::new(
+                "menu.scale",
+                "Menu size",
+                "The menu's size against the picture's height.",
+                Kind::Number {
+                    min: 0.6,
+                    max: 1.6,
+                    step: 0.05,
+                    decimals: 2,
+                    suffix: "x",
+                },
+            ),
+            Item::new(
+                "menu.preview_size",
+                "Picture size",
+                "The menu pictures' size — the vehicle shown beside this row answers at once.",
+                Kind::Number {
+                    min: 50.0,
+                    max: 300.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
+            ),
+            Item::new(
+                "menu.pos_top",
+                "Top",
+                "How far down the menu sits, in pixels (kept between runs).",
+                Kind::Number {
+                    min: 0.0,
+                    max: 1600.0,
+                    step: 8.0,
+                    decimals: 0,
+                    suffix: "px",
+                },
+            ),
+            Item::new(
+                "menu.pos_side",
+                "Side",
+                "How far right the menu sits, in pixels (kept between runs).",
+                Kind::Number {
+                    min: 0.0,
+                    max: 1600.0,
+                    step: 8.0,
+                    decimals: 0,
+                    suffix: "px",
+                },
+            ),
+        ],
+    };
+    pages[OTHER] = Page {
+        title: "Other",
+        items: vec![
+            toggle(
+                "settings.logs",
+                "Logs",
+                "Writes the trainer's log to %LOCALAPPDATA%\\CptnTrainer\\CptnTrainer.log while on.",
+            ),
+            action(
+                "settings.open_cache",
+                "Open caches folder",
+                "Where the trainer's caches, save, logs, screenshot are saved.",
+            ),
+        ],
+    };
+    pages
+}
+
+/// CptnTrainer's pages and, while the Lua mods run, the Mods page and theirs
+/// (a "Mods" item last on the main page).
+/// The language pass: every page title, item label and help line in
+/// the menu's current tongue. English short-circuits — the pass costs
+/// nothing where it changes nothing. Choice arrays and built-at-runtime
+/// names (catalogue models, slots) are not translated.
+fn translate(pages: &mut [Page]) {
+    if crate::lang::is_en() {
+        return;
+    }
+    for page in pages.iter_mut() {
+        page.title = crate::lang::tr(page.title);
+        for item in page.items.iter_mut() {
+            item.label = crate::lang::tr(item.label);
+            item.help = crate::lang::tr(item.help);
+        }
+    }
+}
+
+pub fn pages_with_mods() -> Vec<Page> {
+    let mut all = with_mods(pages(), crate::mods::enabled());
+    translate(&mut all);
+    all
+}
+
+fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
+    if on {
+        all[MAIN].items.push(page(
+            "go.mods",
+            "Mods",
+            "Pages the Lua mods add, and a reload of them.",
+            MODS,
+        ));
+        all.extend(crate::mods::pages(MODS));
+    }
+    all
+}
+
+/// Why a runtime feature is missing.
+const NO_PANEL: &str =
+    "Not in this build: the FPS panel is part of diagnostics builds (--features diagnostics).";
+static REC_FPSES: [&str; 4] = ["24", "30", "60", "120"];
+/// The ESP's modes (palmline's, without the loot half for now).
+/// The bodyguard count's choices: palmline's sizes.
+static GUARD_COUNTS: [&str; 4] = ["1 guard", "2 guards", "3 guards", "5 guards"];
+/// The Fly row: off, then palmline's four speeds.
+static ESP_MODES: [&str; 4] = ["Off", "People", "Vehicles", "People & vehicles"];
+/// The ESP's range steps.
+static ESP_RANGES: [&str; 4] = ["50 m", "100 m", "200 m", "400 m"];
+
+const NO_RECORD: &str =
+    "Not available: screen recording is the injected trainer's (CptnTrainer.dll in the game).";
+const NO_CLOCK: &str = "Not available: the title's clock is not the runtime's in this run (CPTNTRAINER_MENU=0, or no title loaded).";
+const NO_SHARPNESS: &str = "Not available: the game does not upscale with DLSS in this run.";
+const NO_CAP: &str = "Not available: nothing is presented by this runtime yet.";
+const NO_SHOT: &str = "Not in this build: screenshots are read back by the diagnostics builds' frame capture (--features diagnostics).";
+
+/// The backend: runtime settings, else the game's scripts.
+pub struct CptnTrainer {
+    pub game: Box<dyn GameActions>,
+}
+
+impl CptnTrainer {
+    pub fn new(game: Box<dyn GameActions>) -> CptnTrainer {
+        CptnTrainer { game }
+    }
+}
+
+/// The cap of `CAPS[index]`.
+fn rec_fps_index() -> usize {
+    match knobs::rec_fps() {
+        24 => 0,
+        60 => 2,
+        120 => 3,
+        _ => 1,
+    }
+}
+
+fn cap_of(index: usize) -> Cap {
+    match CAPS.get(index) {
+        Some(&"None") => Cap::Unlimited,
+        Some(c) => c.parse().map_or(Cap::Title, Cap::Fps),
+        None => Cap::Title,
+    }
+}
+
+/// Where `cap` is among `CAPS`; a rate that is not offered (set with
+/// `VICTORY_FPS_CAP` or in the F1 menu) shows as the nearest that is.
+fn cap_index(cap: Cap) -> usize {
+    match cap {
+        Cap::Title => 0,
+        Cap::Unlimited => CAPS.len() - 1,
+        Cap::Fps(n) => CAPS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| Some((i, c.parse::<u32>().ok()?)))
+            .min_by_key(|(_, c)| c.abs_diff(n))
+            .map_or(0, |(i, _)| i),
+    }
+}
+
+impl Backend for CptnTrainer {
+    fn value(&self, id: Id) -> Value {
+        match id {
+            "display.sharpen" => {
+                // Rounded to the item's two decimals: the owner keeps it as
+                // a text read as an f32.
+                let v = f64::from(knobs::SHARPNESS.get().unwrap_or(0.0));
+                Value::Number((v.clamp(0.0, 1.0) * 100.0).round() / 100.0)
+            }
+            "display.panel" => Value::Bool(knobs::FPS_HUD.get().unwrap_or(false)),
+            "display.details" => Value::Bool(knobs::DETAILS_HUD.get().unwrap_or(false)),
+            "settings.logs" => Value::Bool(crate::settings::logs_on()),
+            "settings.trainer" => Value::Bool(crate::trainer_enabled()),
+            "misc.record" => Value::Bool(knobs::RECORD.get().unwrap_or(false)),
+            "misc.rec_fps" => Value::Index(rec_fps_index()),
+            "misc.fps_cap" => Value::Index(cap_index(knobs::FPS_CAP.get().unwrap_or(Cap::Title))),
+            "menu.scale" => Value::Number(f64::from(knobs::MENU_SCALE.get())),
+            "menu.preview_size" => Value::Number(f64::from(knobs::preview_size() * 100.0).round()),
+            "menu.pos_top" => Value::Number(f64::from(knobs::menu_pos().0)),
+            "menu.pos_side" => Value::Number(f64::from(knobs::menu_pos().1)),
+            "menu.pad_input" => Value::Index(knobs::pad_backend()),
+            "menu.language" => Value::Index(crate::lang::index()),
+            "menu.visual" => Value::Index(knobs::ui_look()[0]),
+            "menu.toggle_style" => Value::Index(knobs::ui_look()[1]),
+            "menu.colors" => Value::Index(knobs::ui_look()[2]),
+            "menu.banner" => Value::Index(knobs::ui_look()[3]),
+            "menu.density" => Value::Index(knobs::ui_look()[5]),
+            "menu.opacity" => Value::Number(knobs::ui_look()[4] as f64),
+            id if id.starts_with("mod.") => crate::mods::value(id),
+            "world.speed" => Value::Number(knobs::clock::rate()),
+            id if id.starts_with("go.")
+                || id == "misc.screenshot"
+                || id == "settings.about"
+                || id == "settings.uninject"
+                || id.starts_with("settings.open_") =>
+            {
+                Value::None
+            }
+            id => self.game.value(id),
+        }
+    }
+
+    fn set(&mut self, id: Id, value: Value) -> Result<Option<String>, String> {
+        match (id, value) {
+            ("display.sharpen", Value::Number(v)) => {
+                knobs::SHARPNESS.set((v as f32).clamp(0.0, 1.0))?
+            }
+            ("display.panel", Value::Bool(on)) => {
+                knobs::FPS_HUD.set(on)?;
+                crate::settings::save_current();
+            }
+            ("display.details", Value::Bool(on)) => {
+                knobs::DETAILS_HUD.set(on)?;
+                crate::settings::save_current();
+            }
+            ("settings.logs", Value::Bool(on)) => {
+                crate::settings::set_logs(on);
+                crate::settings::save_current();
+            }
+            ("settings.trainer", Value::Bool(on)) => {
+                crate::set_trainer(on);
+                return Ok(Some(
+                    if on {
+                        "Trainer actions on."
+                    } else {
+                        "Trainer actions off; every cheat item is disabled until it is on again."
+                    }
+                    .into(),
+                ));
+            }
+            ("misc.record", Value::Bool(on)) => {
+                knobs::RECORD.set(on)?;
+                return Ok(Some(
+                    if on {
+                        "Recording — switch off to save."
+                    } else {
+                        "Recording saved beside the screenshots."
+                    }
+                    .into(),
+                ));
+            }
+            ("misc.fps_cap", Value::Index(i)) => knobs::FPS_CAP.set(cap_of(i))?,
+            ("misc.rec_fps", Value::Index(i)) => knobs::set_rec_fps([24u32, 30, 60, 120][i.min(3)]),
+            ("menu.pad_input", Value::Index(i)) => {
+                knobs::set_pad_backend(i);
+                crate::settings::save_current();
+            }
+            ("menu.language", Value::Index(i)) => {
+                crate::lang::set_index(i);
+                // The settings file keeps the key (`language=fr`); the
+                // pages rebuild translated on the same frame.
+                let mut pairs = crate::settings::load();
+                let key = crate::lang::key().to_owned();
+                if let Some(entry) = pairs.iter_mut().find(|(k, _)| k == "language") {
+                    entry.1 = key;
+                } else {
+                    pairs.push(("language".to_owned(), key));
+                }
+                crate::settings::save(&pairs);
+                knobs::set_tree_stale();
+            }
+            ("menu.visual", Value::Index(i)) => {
+                knobs::set_ui_look(0, i);
+                knobs::set_tree_stale();
+            }
+            ("menu.toggle_style", Value::Index(i)) => knobs::set_ui_look(1, i),
+            ("menu.colors", Value::Index(i)) => knobs::set_ui_look(2, i),
+            ("menu.banner", Value::Index(i)) => knobs::set_ui_look(3, i),
+            ("menu.density", Value::Index(i)) => knobs::set_ui_look(5, i),
+            ("menu.opacity", Value::Number(v)) => {
+                knobs::set_ui_look(4, v.round().clamp(10.0, 100.0) as usize)
+            }
+            ("menu.scale", Value::Number(v)) => knobs::MENU_SCALE.set(v as f32),
+            ("menu.preview_size", Value::Number(v)) => {
+                knobs::set_ui_look(7, (v.round().clamp(50.0, 300.0) / 10.0) as usize)
+            }
+            ("menu.pos_top", Value::Number(v)) => {
+                let (_top, side) = knobs::menu_pos();
+                knobs::set_menu_pos(v as f32, side)
+            }
+            ("menu.pos_side", Value::Number(v)) => {
+                let (top, _side) = knobs::menu_pos();
+                knobs::set_menu_pos(top, v as f32)
+            }
+            ("world.speed", Value::Number(v)) => {
+                knobs::clock::set_rate(v, knobs::clock::host_now())
+            }
+            // world.slow_motion falls through to the game backend: it
+            // runs on the title's SET_TIME_SCALE native now (the CE
+            // table's), not the clock hook.
+            ("misc.screenshot", _) => {
+                let folder = knobs::screenshot_folder();
+                let path = folder.join(format!("CptnTrainer-{}.png", stamp()));
+                knobs::ask_screenshot(path.clone());
+                return Ok(Some(format!("Saving {}", path.display())));
+            }
+            ("settings.about", _) => {
+                return Ok(Some(format!(
+                    "CptnTrainer Release-V{} - Still in development - https://github.com/CptnMathh/CptnTrainer",
+                    env!("CARGO_PKG_VERSION")
+                )));
+            }
+            ("settings.open_cache", _) => {
+                return open_for_user(&crate::settings::dir());
+            }
+            ("settings.uninject", _) => {
+                // The trainer's own switch goes off first; the injected
+                // build's overlay thread takes it from there at its next
+                // tick: threads stop, hooks restored, the DLL unloads.
+                crate::set_trainer(false);
+                crate::knobs::ask_uninject();
+                crate::settings::save_current();
+                return Ok(Some("Trainer actions off; removing the injection…".into()));
+            }
+            (id, value) if id.starts_with("mod.") => return crate::mods::apply(id, value),
+            (id, value) if !id.starts_with("go.") => return self.game.apply(id, value),
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn wake(&self, id: Id) {
+        self.game.wake(id);
+    }
+
+    fn confirm(&self, id: Id) -> bool {
+        // The big one-shot writes wait for Enter: a held arrow would
+        // otherwise fire a request per repeat — the character stats
+        // (attributes), the cash and bank amounts and the relationship
+        // points. Everything else answers the arrows live.
+        id.starts_with("gm.attr_")
+            || matches!(
+                id,
+                "gm.relationship"
+                    | "people.guards"
+                    | "people.slot_save"
+                    | "people.slot_rename"
+                    | "teleport.slot_save"
+                    | "teleport.slot_rename"
+                    | "world.clear_area"
+            )
+    }
+
+    fn available(&self, id: Id) -> Result<(), String> {
+        match id {
+            id if id.starts_with("go.") => Ok(()),
+            "menu.scale"
+            | "menu.pad_input"
+            | "menu.language"
+            | "menu.preview_size"
+            | "menu.pos_top"
+            | "menu.pos_side"
+            | "menu.visual"
+            | "menu.toggle_style"
+            | "menu.colors"
+            | "menu.banner"
+            | "menu.density"
+            | "menu.opacity"
+            | "settings.about"
+            | "settings.trainer"
+            | "settings.logs"
+            | "settings.open_cache"
+            | "menu.search"
+            | "menu.favourites"
+            | "menu.favourites_clear" => Ok(()),
+            "settings.uninject" => {
+                if crate::knobs::uninject_there() {
+                    Ok(())
+                } else {
+                    Err("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.".into())
+                }
+            }
+            id if id.starts_with("mod.") => Ok(()),
+            "display.sharpen" if !knobs::SHARPNESS.there() => Err(NO_SHARPNESS.into()),
+            "misc.fps_cap" if !knobs::FPS_CAP.there() => Err(NO_CAP.into()),
+            "misc.screenshot" if !knobs::screenshots_there() => Err(NO_SHOT.into()),
+            "display.panel" if !knobs::FPS_HUD.there() => Err(NO_PANEL.into()),
+            "display.details" if !knobs::DETAILS_HUD.there() => Err(NO_PANEL.into()),
+            "misc.record" if !knobs::RECORD.there() => Err(NO_RECORD.into()),
+            "display.sharpen" | "misc.fps_cap" | "misc.screenshot" | "display.panel"
+            | "display.details" | "misc.record" => Ok(()),
+            "world.speed" if !knobs::clock::HOOKED.load(Ordering::Relaxed) => Err(NO_CLOCK.into()),
+            "world.speed" => Ok(()),
+            id => self.game.available(id),
+        }
+    }
+
+    fn label_suffix(&self, id: Id) -> Option<String> {
+        #[cfg(windows)]
+        if let Some(s) = crate::game::slot_suffix(id) {
+            return Some(s);
+        }
+        crate::dones::suffix(id)
+    }
+
+    fn renamable(&self, id: Id) -> bool {
+        #[cfg(windows)]
+        return crate::game::renamable(id);
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
+    fn rename(&mut self, id: Id, name: &str) -> Result<Option<String>, String> {
+        #[cfg(windows)]
+        return crate::game::rename_slot(id, name);
+        #[cfg(not(windows))]
+        {
+            let _ = (id, name);
+            Err("no slots here".into())
+        }
+    }
+}
+
+/// Opens a folder for the user in Explorer. It spawns and returns at
+/// once; the menu thread is not held.
+fn open_for_user(path: &std::path::Path) -> Result<Option<String>, String> {
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    Ok(Some(format!("Opened {}", path.display())))
+}
+
+/// The local time as `YYYYMMDD-HHMMSS-mmm`, from the system clock (UTC: the
+/// standard library has no time zones; good enough to order files).
+fn stamp() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs();
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}-{:03}",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60,
+        now.subsec_millis()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::NotYet;
+    use crate::model::{Input, Menu};
+
+    #[test]
+    fn every_submenu_points_at_a_page_and_ids_are_unique() {
+        let pages = pages();
+        let mut ids = std::collections::HashSet::new();
+        for p in &pages {
+            assert!(!p.title.is_empty(), "{}", p.title);
+            for item in &p.items {
+                assert!(ids.insert(item.id), "{} twice", item.id);
+                if let Kind::Submenu(to) = item.kind {
+                    assert!(to < pages.len() && to != 0);
+                }
+            }
+        }
+        let main: Vec<_> = pages[MAIN].items.iter().map(|i| i.label).collect();
+        assert_eq!(
+            main,
+            [
+                "Favourites",
+                "Player",
+                "Vehicle",
+                "NPC",
+                "Weapon",
+                "Teleport",
+                "World",
+                "Weather & Time",
+                "Fun",
+                "Misc",
+                "Settings"
+            ]
+        );
+    }
+
+
+    #[test]
+    fn the_mods_page_is_last_and_reachable_from_the_main_menu() {
+        let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mods::set_pages(vec![crate::mods::ModPage {
+            title: "Mine".into(),
+            items: vec![crate::mods::ModItem {
+                label: "Go".into(),
+                help: String::new(),
+                kind: crate::mods::ModKind::Action,
+            }],
+        }]);
+        assert_eq!(with_mods(pages(), false).len(), MODS);
+        let all = with_mods(pages(), true);
+        assert_eq!(all.len(), MODS + 2);
+        assert_eq!(all[MAIN].items.last().unwrap().kind, Kind::Submenu(MODS));
+        assert_eq!(all[MODS].title, "Mods");
+        assert_eq!(all[MODS + 1].title, "Mine");
+        // Through the menu: Mods > Mine > Go reaches the mods' queue.
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        let mut m = Menu::new(all, 11);
+        m.handle(Input::Toggle, &mut b);
+        m.handle(Input::Up, &mut b); // Mods, the last item
+        m.handle(Input::Select, &mut b);
+        assert_eq!(m.view(&b).caption, "MODS");
+        m.handle(Input::Down, &mut b);
+        m.handle(Input::Select, &mut b);
+        assert_eq!(m.view(&b).caption, "MINE");
+        crate::mods::take_events();
+        m.handle(Input::Select, &mut b);
+        let events = crate::mods::take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].page, events[0].item), (0, 0));
+        crate::mods::set_pages(vec![]);
+    }
+
+    #[test]
+    fn script_features_say_why_they_are_not_there() {
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        let mut m = Menu::new(pages(), 11);
+        m.handle(Input::Toggle, &mut b);
+        m.handle(Input::Down, &mut b); // past Favourites
+        m.handle(Input::Select, &mut b); // Player
+        let v = m.view(&b);
+        assert_eq!(v.caption, "PLAYER");
+        assert!(!v.rows[0].enabled);
+        assert!(v.footer_warns && v.footer.contains("natives"));
+        m.handle(Input::Select, &mut b);
+        assert!(m.view(&b).footer.starts_with("Not available yet"));
+    }
+
+    /// Stand-ins for the renderer's settings: the owned settings are
+    /// provided once a process, so every test that needs them asks here.
+    mod owner {
+        use super::*;
+        use std::sync::Mutex;
+
+        pub static SHARPNESS: knobs::F32 = knobs::F32::new(0.0);
+        pub static CAP: Mutex<Cap> = Mutex::new(Cap::Title);
+
+        pub fn provide() {
+            knobs::SHARPNESS.provide(
+                || SHARPNESS.get(),
+                |v| {
+                    SHARPNESS.set(v);
+                    Ok(())
+                },
+            );
+            knobs::FPS_CAP.provide(
+                || *CAP.lock().unwrap_or_else(|e| e.into_inner()),
+                |cap| {
+                    *CAP.lock().unwrap_or_else(|e| e.into_inner()) = cap;
+                    Ok(())
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_settings_change_for_real() {
+        let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        owner::provide();
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        // Sharpen is out of the menu (no live DLSS write standalone) but
+        // its knob path stays: set it directly.
+        b.set("display.sharpen", Value::Number(0.4)).unwrap();
+        owner::SHARPNESS.set(0.4);
+        assert!((owner::SHARPNESS.get() - 0.4).abs() < 1e-6);
+        assert_eq!(b.value("display.sharpen"), Value::Number(0.4));
+    }
+
+    #[test]
+    fn the_frame_rate_cap_is_the_renderers() {
+        let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        owner::provide();
+        let cap = || *owner::CAP.lock().unwrap_or_else(|e| e.into_inner());
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        assert!(b.available("misc.fps_cap").is_ok());
+        b.set("misc.fps_cap", Value::Index(3)).unwrap();
+        assert_eq!(cap(), Cap::Fps(60));
+        assert_eq!(b.value("misc.fps_cap"), Value::Index(3));
+        b.set("misc.fps_cap", Value::Index(CAPS.len() - 1)).unwrap();
+        assert_eq!(cap(), Cap::Unlimited);
+        assert_eq!(b.value("misc.fps_cap"), Value::Index(CAPS.len() - 1));
+        b.set("misc.fps_cap", Value::Index(0)).unwrap();
+        assert_eq!(cap(), Cap::Title);
+        // A rate set elsewhere that is not offered shows as the nearest.
+        *owner::CAP.lock().unwrap_or_else(|e| e.into_inner()) = Cap::Fps(80);
+        assert_eq!(b.value("misc.fps_cap"), Value::Index(4));
+        *owner::CAP.lock().unwrap_or_else(|e| e.into_inner()) = Cap::Title;
+    }
+
+    #[test]
+    fn caps_map_both_ways() {
+        for (i, name) in CAPS.iter().enumerate() {
+            assert_eq!(cap_index(cap_of(i)), i, "{name}");
+        }
+        assert_eq!(cap_of(0), Cap::Title);
+        assert_eq!(cap_of(1), Cap::Fps(30));
+        assert_eq!(cap_of(7), Cap::Unlimited);
+        assert_eq!(cap_index(Cap::Fps(1000)), 6);
+    }
+
+    #[test]
+    fn the_search_finds_items_on_any_page_and_closes_cleanly() {
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        let mut m = Menu::new(pages(), 11);
+        m.handle(Input::Toggle, &mut b);
+        assert!(m.search_open()); // Ctrl+F or the New PC bar — no row any more
+        assert!(m.entry_typing());
+        for c in "nuke".chars() {
+            assert!(m.entry_char(c));
+        }
+        let v = m.view(&b);
+        assert_eq!(v.caption, "SEARCH: nuke_");
+        assert!(
+            v.rows[0].label.starts_with("Nuke the waypoint"),
+            "{}",
+            v.rows[0].label
+        );
+        assert!(v.rows[0].label.contains("Fun"), "the page it is on");
+        assert!(v.entry.is_some());
+        // Backspace empties, then Back leaves the search.
+        for _ in 0..4 {
+            assert!(m.entry_backspace());
+        }
+        assert!(!m.entry_backspace());
+        m.handle(Input::Back, &mut b);
+        assert!(!m.entry_typing());
+        assert_eq!(m.view(&b).caption, "MAIN MENU");
+        assert!(m.view(&b).entry.is_none());
+        // Toggle closes the entry too.
+        assert!(m.search_open());
+        assert!(m.entry_char('c'));
+        assert_eq!(m.view(&b).caption, "SEARCH: c_");
+        m.handle(Input::Toggle, &mut b);
+        assert!(!m.entry_typing());
+    }
+
+    #[test]
+    fn favourites_lead_their_page_and_go_home_when_given_back() {
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        let mut m = Menu::new(pages(), 11);
+        m.handle(Input::Toggle, &mut b);
+        m.handle(Input::Down, &mut b); // past Favourites
+        m.handle(Input::Select, &mut b); // Player
+        let first = m.view(&b).rows[0].label.clone();
+        m.handle(Input::Down, &mut b);
+        m.handle(Input::Down, &mut b);
+        let picked = m.selected().unwrap().id;
+        assert!(m.toggle_favourite());
+        // It leads the page, starred, and the cursor followed it.
+        assert_eq!(m.selected().unwrap().id, picked);
+        let v = m.view(&b);
+        assert!(
+            v.rows[0].label.starts_with('\u{2605}'),
+            "{}",
+            v.rows[0].label
+        );
+        assert_eq!(m.take_favourites_changed(), Some(vec![picked]));
+        assert_eq!(m.take_favourites_changed(), None);
+        // The main menu's Favourites row opens the favourites page: the
+        // starred row is there, live, its home page named.
+        m.handle(Input::Back, &mut b); // Main again, the cursor on Player
+        m.handle(Input::Up, &mut b); // back to the Favourites row
+        m.handle(Input::Select, &mut b); // the Favourites row
+        let v = m.view(&b);
+        assert_eq!(v.caption, "FAVOURITES");
+        assert_eq!(v.rows.len(), 1);
+        assert!(v.rows[0].label.starts_with('\u{2605}'), "{}", v.rows[0].label);
+        assert!(v.rows[0].label.contains("Player"), "the page it is from");
+        assert_eq!(m.selected().unwrap().id, picked);
+        // Unstarring from inside the page empties it.
+        assert!(m.toggle_favourite());
+        assert!(m.view(&b).rows.is_empty());
+        m.handle(Input::Back, &mut b);
+        assert_eq!(m.view(&b).caption, "MAIN MENU");
+        // Star it again for the rest, from its own page.
+        m.handle(Input::Down, &mut b); // past Favourites
+        m.handle(Input::Select, &mut b); // Player
+        m.handle(Input::Down, &mut b);
+        m.handle(Input::Down, &mut b);
+        assert!(m.toggle_favourite());
+        assert_eq!(m.selected().unwrap().id, picked);
+        // Given back: home again.
+        assert!(m.toggle_favourite());
+        assert_eq!(m.view(&b).rows[0].label, first);
+        // Loaded from the file.
+        m.set_favourites(&[picked]);
+        assert!(m.view(&b).rows[0].label.starts_with('\u{2605}'));
+        m.set_favourites(&[]);
+    }
+
+    #[test]
+    fn what_no_one_provides_says_why() {
+        let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Nothing provides the panel, the recorder or screenshots in a test.
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        for id in ["display.panel", "misc.record", "misc.screenshot"] {
+            assert!(b.available(id).is_err(), "{id}");
+        }
+        let mut m = Menu::new(pages(), 11);
+        m.handle(Input::Toggle, &mut b);
+        for _ in 0..9 {
+            m.handle(Input::Down, &mut b);
+        }
+        m.handle(Input::Select, &mut b); // Misc
+        assert_eq!(m.view(&b).caption, "MISC");
+        m.handle(Input::Down, &mut b); // past Camera & capture
+        m.handle(Input::Down, &mut b); // past Story helpers
+        assert_eq!(m.selected().map(|i| i.id), Some("misc.screenshot"));
+        m.handle(Input::Select, &mut b); // Save screenshot
+        assert!(m.view(&b).footer_warns);
+        assert_eq!(knobs::work() & knobs::SHOT, 0, "nothing was asked for");
+    }
+
+    #[test]
+    fn stamps_look_like_dates() {
+        let s = stamp();
+        assert_eq!(s.len(), 19);
+        assert!(s.starts_with("20"));
+    }
+}

@@ -1,0 +1,48 @@
+# CptnTrainer - a standalone in-game trainer
+# Copyright (C) 2025-2026 CptnMath
+#
+# License: GNU Affero General Public License v3 with additional terms
+# (attribution is mandatory in any reuse, including AI-generated output).
+# See the LICENSE file at the repository root. This notice must not be
+# removed.
+
+[package]
+name = "CptnTrainer-menu"
+description = "The in-game trainer menu: its model, input, run-time settings and a CPU painter for the overlay."
+version = "3.0.0"
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.1", features = [
+    "Gaming_Input",
+    "Win32_System_WinRT",
+    "Foundation_Collections",
+] }
+
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Diagnostics",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lib]
+name = "cptn_trainer_menu"
