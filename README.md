@@ -4,7 +4,7 @@
 
 **A standalone in-game trainer for Windows.**
 
-Inject, press `F5`, or `RB + A` on a controller and control the game from a full in-game menu.
+Inject, press `F4`, `INSERT`, or `RB + A` on a controller and control the game from a full in-game menu.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
 ![Status](https://img.shields.io/badge/Fonctionality-90%25-green)
