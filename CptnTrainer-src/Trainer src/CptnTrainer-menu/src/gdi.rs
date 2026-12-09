@@ -34,9 +34,9 @@
 
 use windows_sys::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DeleteDC, DeleteObject, FIXED, FW_NORMAL, FW_SEMIBOLD, GGO_GRAY8_BITMAP,
-    GLYPHMETRICS, GetGlyphOutlineW, GetTextMetricsW, MAT2, OUT_TT_PRECIS, SelectObject,
-    TEXTMETRICW,
+    DEFAULT_PITCH, DeleteDC, DeleteObject, FIXED, FW_NORMAL, FW_SEMIBOLD, GB2312_CHARSET,
+    GGO_GRAY8_BITMAP, GLYPHMETRICS, GetGlyphOutlineW, GetTextMetricsW, HDC, HGDIOBJ, MAT2,
+    OUT_TT_PRECIS, SelectObject, TEXTMETRICW,
 };
 
 use crate::font::{Atlas, Face, FontSource, Glyph};
@@ -49,18 +49,25 @@ const GDI_ERROR: u32 = u32::MAX;
 /// installed with Windows 10 and 11).
 pub struct Gdi;
 
+/// The faces that carry the Chinese glyphs, in the order tried: the
+/// Windows 10/11 UI face first, then the older ones. Segoe UI has no
+/// CJK shapes, and `GetGlyphOutlineW` does no font linking on its own.
+const CJK_FACES: [&str; 4] = ["Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "SimSun"];
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
 impl FontSource for Gdi {
     fn atlas(&self, face: Face, px: u32) -> Atlas {
-        let (name, weight) = match face {
-            Face::Script => ("Arial Black", FW_NORMAL),
-            Face::Body => ("Segoe UI", FW_NORMAL),
-            Face::Bold => ("Segoe UI Semibold", FW_SEMIBOLD),
+        // The third value is the CJK pass's weight: the banner's script
+        // face never draws Chinese, so it skips it.
+        let (name, weight, cjk) = match face {
+            Face::Script => ("Arial Black", FW_NORMAL, None),
+            Face::Body => ("Segoe UI", FW_NORMAL, Some(FW_NORMAL as i32)),
+            Face::Bold => ("Segoe UI Semibold", FW_SEMIBOLD, Some(FW_SEMIBOLD as i32)),
         };
-        made(name, weight as i32, px).unwrap_or_else(|| crate::font::Dots.atlas(face, px))
+        made(name, weight as i32, px, cjk).unwrap_or_else(|| crate::font::Dots.atlas(face, px))
     }
 }
 
@@ -70,14 +77,9 @@ impl FontSource for Gdi {
 const SS: u32 = 2;
 
 /// `name` at `px` pixels of em height, or `None` if GDI made nothing.
-fn made(name: &str, weight: i32, px: u32) -> Option<Atlas> {
-    let name = wide(name);
-    let identity = MAT2 {
-        eM11: FIXED { fract: 0, value: 1 },
-        eM12: FIXED { fract: 0, value: 0 },
-        eM21: FIXED { fract: 0, value: 0 },
-        eM22: FIXED { fract: 0, value: 1 },
-    };
+/// `cjk` is the weight of the Chinese pass (the same face size, a CJK
+/// family); `None` leaves room for the characters as blanks.
+fn made(name: &str, weight: i32, px: u32, cjk: Option<i32>) -> Option<Atlas> {
     // SAFETY: plain GDI object creation and queries on a memory DC of our
     // own; every buffer is as large as GDI said; all objects are freed.
     unsafe {
@@ -87,22 +89,7 @@ fn made(name: &str, weight: i32, px: u32) -> Option<Atlas> {
         }
         // A negative height asks for the em (character) height; twice it
         // for the supersampled pass.
-        let font = CreateFontW(
-            -((px * SS) as i32),
-            0,
-            0,
-            0,
-            weight,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            OUT_TT_PRECIS as u32,
-            CLIP_DEFAULT_PRECIS as u32,
-            ANTIALIASED_QUALITY as u32,
-            DEFAULT_PITCH as u32,
-            name.as_ptr(),
-        );
+        let font = font_of(name, weight, px, DEFAULT_CHARSET as u32);
         if font.is_null() {
             DeleteDC(dc);
             return None;
@@ -110,70 +97,40 @@ fn made(name: &str, weight: i32, px: u32) -> Option<Atlas> {
         let old = SelectObject(dc, font);
         let mut metrics: TEXTMETRICW = std::mem::zeroed();
         GetTextMetricsW(dc, &mut metrics);
-        let mut glyphs = Vec::with_capacity(95 + crate::font::EXTRA.len());
+        let mut glyphs = Vec::with_capacity(95 + crate::font::EXTRA.len() + crate::font::CJK.len());
         for c in (32u32..=126).chain(crate::font::EXTRA.iter().map(|&c| c as u32)) {
-            let mut gm: GLYPHMETRICS = std::mem::zeroed();
-            let size = GetGlyphOutlineW(
-                dc,
-                c,
-                GGO_GRAY8_BITMAP,
-                &mut gm,
-                0,
-                std::ptr::null_mut(),
-                &identity,
-            );
-            if size == GDI_ERROR {
-                glyphs.push(Glyph::default());
-                continue;
-            }
-            let (w, h) = (gm.gmBlackBoxX.max(0) as u32, gm.gmBlackBoxY.max(0) as u32);
-            let mut alpha = Vec::new();
-            if size > 0 && w > 0 && h > 0 {
-                let mut raw = vec![0u8; size as usize];
-                GetGlyphOutlineW(
-                    dc,
-                    c,
-                    GGO_GRAY8_BITMAP,
-                    &mut gm,
-                    size,
-                    raw.as_mut_ptr().cast(),
-                    &identity,
-                );
-                // Rows of one byte a pixel, 0 to 64, each padded to four
-                // bytes; every SS by SS block averages back to one.
-                let pitch = w.next_multiple_of(4) as usize;
-                let (ow, oh) = (w.div_ceil(SS) as usize, h.div_ceil(SS) as usize);
-                alpha = Vec::with_capacity(ow * oh);
-                for oy in 0..oh {
-                    for ox in 0..ow {
-                        let mut sum = 0u32;
-                        let mut n = 0u32;
-                        for dy in 0..SS as usize {
-                            for dx in 0..SS as usize {
-                                let (sx, sy) = (ox * SS as usize + dx, oy * SS as usize + dy);
-                                if sx < w as usize && sy < h as usize {
-                                    sum += u32::from(raw[sy * pitch + sx]);
-                                    n += 1;
-                                }
-                            }
-                        }
-                        alpha.push((sum * 255 / 64 / n.max(1)) as u8);
-                    }
-                }
-            }
-            let blank = alpha.is_empty();
-            let back = |v: i32| (v as i64 / i64::from(SS)) as i32;
-            glyphs.push(Glyph {
-                width: if blank { 0 } else { w.div_ceil(SS) },
-                height: if blank { 0 } else { h.div_ceil(SS) },
-                left: back(gm.gmptGlyphOrigin.x),
-                top: back(gm.gmptGlyphOrigin.y),
-                advance: back(i32::from(gm.gmCellIncX)),
-                alpha,
-            });
+            glyphs.push(glyph(dc, c));
         }
         SelectObject(dc, old);
         DeleteObject(font);
+        // The Chinese characters, from the first CJK face that carries
+        // them; blank slots otherwise, so the lookup answers `?` rather
+        // than a box.
+        let mut cjk_glyphs = Vec::with_capacity(crate::font::CJK.len());
+        if let Some(cjk_weight) = cjk {
+            for face in CJK_FACES {
+                let font = font_of(face, cjk_weight, px, GB2312_CHARSET as u32);
+                if font.is_null() {
+                    continue;
+                }
+                let old = SelectObject(dc, font);
+                cjk_glyphs.clear();
+                cjk_glyphs.extend(crate::font::CJK.iter().map(|&c| glyph(dc, c as u32)));
+                SelectObject(dc, old);
+                DeleteObject(font);
+                if cjk_glyphs.iter().any(|g| !g.alpha.is_empty()) {
+                    break;
+                }
+            }
+            if cjk_glyphs.len() != crate::font::CJK.len()
+                || cjk_glyphs.iter().all(|g| g.alpha.is_empty())
+            {
+                cjk_glyphs = crate::font::CJK.iter().map(|_| Glyph::default()).collect();
+            }
+        } else {
+            cjk_glyphs = crate::font::CJK.iter().map(|_| Glyph::default()).collect();
+        }
+        glyphs.extend(cjk_glyphs);
         DeleteDC(dc);
         if glyphs.iter().all(|g| g.alpha.is_empty()) {
             return None;
@@ -186,6 +143,101 @@ fn made(name: &str, weight: i32, px: u32) -> Option<Atlas> {
     }
 }
 
+/// A font of `name` at `px` em height, supersampled for the averaging pass.
+unsafe fn font_of(name: &str, weight: i32, px: u32, charset: u32) -> HGDIOBJ {
+    let name = wide(name);
+    // SAFETY: the name is NUL-terminated and outlives the call.
+    unsafe {
+        CreateFontW(
+            -((px * SS) as i32),
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            charset,
+            OUT_TT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            ANTIALIASED_QUALITY as u32,
+            DEFAULT_PITCH as u32,
+            name.as_ptr(),
+        )
+    }
+}
+
+/// One character's supersampled coverage from the DC's selected font.
+unsafe fn glyph(dc: HDC, c: u32) -> Glyph {
+    let identity = MAT2 {
+        eM11: FIXED { fract: 0, value: 1 },
+        eM12: FIXED { fract: 0, value: 0 },
+        eM21: FIXED { fract: 0, value: 0 },
+        eM22: FIXED { fract: 0, value: 1 },
+    };
+    // SAFETY: every buffer is as large as GDI said.
+    unsafe {
+        let mut gm: GLYPHMETRICS = std::mem::zeroed();
+        let size = GetGlyphOutlineW(
+            dc,
+            c,
+            GGO_GRAY8_BITMAP,
+            &mut gm,
+            0,
+            std::ptr::null_mut(),
+            &identity,
+        );
+        if size == GDI_ERROR {
+            return Glyph::default();
+        }
+        let (w, h) = (gm.gmBlackBoxX, gm.gmBlackBoxY);
+        let mut alpha = Vec::new();
+        if size > 0 && w > 0 && h > 0 {
+            let mut raw = vec![0u8; size as usize];
+            GetGlyphOutlineW(
+                dc,
+                c,
+                GGO_GRAY8_BITMAP,
+                &mut gm,
+                size,
+                raw.as_mut_ptr().cast(),
+                &identity,
+            );
+            // Rows of one byte a pixel, 0 to 64, each padded to four
+            // bytes; every SS by SS block averages back to one.
+            let pitch = w.next_multiple_of(4) as usize;
+            let (ow, oh) = (w.div_ceil(SS) as usize, h.div_ceil(SS) as usize);
+            alpha = Vec::with_capacity(ow * oh);
+            for oy in 0..oh {
+                for ox in 0..ow {
+                    let mut sum = 0u32;
+                    let mut n = 0u32;
+                    for dy in 0..SS as usize {
+                        for dx in 0..SS as usize {
+                            let (sx, sy) = (ox * SS as usize + dx, oy * SS as usize + dy);
+                            if sx < w as usize && sy < h as usize {
+                                sum += u32::from(raw[sy * pitch + sx]);
+                                n += 1;
+                            }
+                        }
+                    }
+                    alpha.push((sum * 255 / 64 / n.max(1)) as u8);
+                }
+            }
+        }
+        let blank = alpha.is_empty();
+        let back = |v: i32| (v as i64 / i64::from(SS)) as i32;
+        Glyph {
+            width: if blank { 0 } else { w.div_ceil(SS) },
+            height: if blank { 0 } else { h.div_ceil(SS) },
+            left: back(gm.gmptGlyphOrigin.x),
+            top: back(gm.gmptGlyphOrigin.y),
+            advance: back(i32::from(gm.gmCellIncX)),
+            alpha,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,7 +245,10 @@ mod tests {
     #[test]
     fn system_fonts_give_glyphs() {
         let a = Gdi.atlas(Face::Body, 22);
-        assert_eq!(a.glyphs.len(), 95 + crate::font::EXTRA.len());
+        assert_eq!(
+            a.glyphs.len(),
+            95 + crate::font::EXTRA.len() + crate::font::CJK.len()
+        );
         // The dash and the star are real glyphs, not the question mark.
         assert!(
             a.glyph('\u{2014}').unwrap().advance > 0
@@ -203,5 +258,18 @@ mod tests {
         assert!(g.width > 4 && g.height > 4 && g.alpha.contains(&255));
         assert!(a.measure("CptnTrainer") > 40);
         assert!(a.glyph(' ').unwrap().advance > 0);
+    }
+
+    #[test]
+    fn system_fonts_give_chinese_glyphs() {
+        let a = Gdi.atlas(Face::Body, 22);
+        // A real ink shape with a full-width advance — not the fallback.
+        let g = a.glyph('中').unwrap();
+        assert!(g.advance > 0 && g.alpha.contains(&255), "{g:?}");
+        assert_ne!(a.measure("设置"), a.measure("??"));
+        // The rows the menu shows first.
+        for c in "搜索玩家车辆设置".chars() {
+            assert!(a.glyph(c).unwrap().advance > 0, "{c}");
+        }
     }
 }

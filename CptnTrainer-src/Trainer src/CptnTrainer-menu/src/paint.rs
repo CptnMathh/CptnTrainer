@@ -666,7 +666,9 @@ fn baseline(atlas: &Atlas, top: i32, height: i32) -> i32 {
     top + (height + cap) / 2
 }
 
-/// `text` broken into lines no wider than `width`.
+/// `text` broken into lines no wider than `width`: words first, then any
+/// line still too wide is split at the glyph — Chinese has no spaces to
+/// break on.
 fn wrap(atlas: &Atlas, text: &str, width: i32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -685,7 +687,28 @@ fn wrap(atlas: &Atlas, text: &str, width: i32) -> Vec<String> {
     if !line.is_empty() {
         lines.push(line);
     }
-    lines
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        if atlas.measure(&line) <= width {
+            out.push(line);
+            continue;
+        }
+        let mut part = String::new();
+        let mut used = 0;
+        for c in line.chars() {
+            let advance = atlas.glyph(c).map_or(0, |g| g.advance.max(0));
+            if used + advance > width && !part.is_empty() {
+                out.push(std::mem::take(&mut part));
+                used = 0;
+            }
+            part.push(c);
+            used += advance;
+        }
+        if !part.is_empty() {
+            out.push(part);
+        }
+    }
+    out
 }
 
 /// The checkbox toggle: a rimmed box, filled when on.
@@ -2814,5 +2837,16 @@ mod tests {
         let lines = wrap(&f.body, &view().footer, 400);
         assert!(lines.len() >= 2);
         assert!(lines.iter().all(|l| f.body.measure(l) <= 400));
+    }
+
+    #[test]
+    fn chinese_wraps_at_the_glyph() {
+        let f = Fonts::new(&Dots, 1.0);
+        let text = "这是一段没有空格的中文帮助文本，用来验证换行是否按字符断开";
+        let lines = wrap(&f.body, text, 120);
+        assert!(lines.len() > 1, "{lines:?}");
+        assert!(lines.iter().all(|l| f.body.measure(l) <= 120));
+        // Nothing is lost or reordered on the way.
+        assert_eq!(lines.concat(), text);
     }
 }
