@@ -476,6 +476,22 @@ lang!(fr,
     "Search every cheat, vehicle, place...   Ctrl+F" => "Cherche un cheat, un vehicule, un lieu...   Ctrl+F",
     "Pad input" => "Entree manette",
     "How the controller is read: XInput for Xbox pads, Windows.Gaming.Input for a DualSense or another pad XInput does not see. The switch is live." => "Comment la manette est lue : XInput pour les manettes Xbox, Windows.Gaming.Input pour une DualSense ou une autre manette que XInput ne voit pas. Le changement est immediat.",
+    // Entries merged forward from the current menu, including the speedometer page.
+    "Shows the vehicle's speed at the bottom of the screen, km/h and mph. Basic is the compact gauge; Complex adds the engine RPM and engaged gear read from the vehicle. Hidden in first person, where the dashboard shows it." => "Affiche la vitesse du véhicule en bas de l'écran, en km/h et mph. Basique est le compteur compact ; Complet ajoute le RPM moteur et le rapport engagé lus depuis le véhicule. Caché en première personne, où le tableau de bord l'affiche.",
+    "F3 (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order." => "F3 (manette : clic joystick droit) sur une ligne la met en favori : elle monte en haut de sa page, gardée entre sessions. Ceci remet chaque page dans son ordre.",
+    "No favourites yet: F3 on any row (or the pad's right-stick click) stars it — it leads its page and lands here." => "Pas encore de favoris : F3 sur une ligne (ou clic joystick droit) la met en favori — elle mène sa page et arrive ici.",
+    "Basic" => "Basique",
+    "Keeps the area around you empty: the sweep runs twice a second at the radius below." => "Garde les environs vides : le balayage tourne deux fois par seconde au rayon ci-dessous.",
+    "Complex" => "Complet",
+    "Your starred rows in one page: F, F3, the pad's right-stick click or the middle mouse click on any row adds or removes it here." => "Tes lignes favorites sur une page : F, F3, le clic joystick droit ou le clic molette sur une ligne l'ajoute ou la retire ici.",
+    "Clear area continuously" => "Nettoyage continu",
+    "Mode" => "Mode",
+    "Display type" => "Type d'affichage",
+    "Interface colour" => "Couleur d'interface",
+    "Mode, display style and interface colour for the vehicle speedometer." => "Mode, type d'affichage et couleur d'interface du compteur de vitesse.",
+    "None hides it. Basic shows the vehicle's real speed. Complete adds engine RPM and the engaged gear read from the powertrain." => "Aucun le cache. Basique affiche la vitesse réelle du véhicule. Complet ajoute le RPM moteur et le rapport engagé lu depuis la transmission.",
+    "Only Value is a digital readout; Old School is the analogue gauge cluster; Ultra Sport uses a curved bar above the digits." => "Only Value est un affichage numérique ; Old School est le cluster analogique ; Ultra Sport utilise une barre courbe au-dessus des chiffres.",
+    "The accent colour used by the speedometer interface." => "La couleur d'accent utilisée par l'interface du compteur.",
 );
 
 lang!(es,
@@ -852,6 +868,22 @@ lang!(es,
     "Camera & capture" => "Camara y captura",
     "Pad input" => "Entrada de mando",
     "How the controller is read: XInput for Xbox pads, Windows.Gaming.Input for a DualSense or another pad XInput does not see. The switch is live." => "Como se lee el mando: XInput para mandos Xbox, Windows.Gaming.Input para un DualSense u otro mando que XInput no ve. El cambio es inmediato.",
+    // Entries merged forward from the current menu, including the speedometer page.
+    "Shows the vehicle's speed at the bottom of the screen, km/h and mph. Basic is the compact gauge; Complex adds the engine RPM and engaged gear read from the vehicle. Hidden in first person, where the dashboard shows it." => "Muestra la velocidad del vehículo en la parte inferior de la pantalla, en km/h y mph. Básico es el medidor compacto; Completo añade el RPM del motor y la marcha engranada leídos desde el vehículo. Oculto en primera persona, donde lo muestra el tablero.",
+    "F3 (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order." => "F3 (mando: clic stick derecho) en una fila la marca: sube arriba de su página, guardada entre sesiones. Esto devuelve cada página a su orden.",
+    "No favourites yet: F3 on any row (or the pad's right-stick click) stars it — it leads its page and lands here." => "Sin favoritos aún: F3 en una fila (o clic stick derecho) la marca — lidera su página y llega aquí.",
+    "Basic" => "Básico",
+    "Keeps the area around you empty: the sweep runs twice a second at the radius below." => "Mantiene la zona vacía: el barrido se repite dos veces por segundo con el radio de abajo.",
+    "Complex" => "Completo",
+    "Your starred rows in one page: F, F3, the pad's right-stick click or the middle mouse click on any row adds or removes it here." => "Tus filas favoritas en una página: F, F3, el clic stick derecho o el clic central en una fila la añade o quita aquí.",
+    "Clear area continuously" => "Limpieza continua",
+    "Mode" => "Modo",
+    "Display type" => "Tipo de visualización",
+    "Interface colour" => "Color de interfaz",
+    "Mode, display style and interface colour for the vehicle speedometer." => "Modo, tipo de visualización y color de interfaz del velocímetro.",
+    "None hides it. Basic shows the vehicle's real speed. Complete adds engine RPM and the engaged gear read from the powertrain." => "Ninguno lo oculta. Básico muestra la velocidad real del vehiculo. Completo anade RPM del motor y marcha engranada leida del tren motriz.",
+    "Only Value is a digital readout; Old School is the analogue gauge cluster; Ultra Sport uses a curved bar above the digits." => "Only Value es una lectura digital; Old School es el clúster analógico; Ultra Sport usa una barra curva sobre los dígitos.",
+    "The accent colour used by the speedometer interface." => "El color de acento usado por la interfaz del velocímetro.",
 );
 
 lang!(zh,
@@ -1329,6 +1361,22 @@ lang!(zh,
     "How far right the menu sits, in pixels (kept between runs)." => "菜单位置向右偏移的像素（跨运行保留）",
     "Mods" => "模组",
     "Character" => "角色",
+    // Entries merged forward from the current menu, including the speedometer page.
+    "Shows the vehicle's speed at the bottom of the screen, km/h and mph. Basic is the compact gauge; Complex adds the engine RPM and engaged gear read from the vehicle. Hidden in first person, where the dashboard shows it." => "在屏幕底部显示车辆速度，单位为 km/h 和 mph。基础版是紧凑仪表；完整版添加从车辆读取的发动机转速和当前档位。第一人称隐藏，因为仪表盘已经显示。",
+    "F3 (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order." => "在任意行按 F3（手柄：右摇杆按下）将其收藏：它会移到页面顶部并跨会话保存。此操作会恢复每个页面的原始顺序。",
+    "No favourites yet: F3 on any row (or the pad's right-stick click) stars it — it leads its page and lands here." => "还没有收藏：在任意行按 F3（或手柄右摇杆按下）即可收藏——它会排在页面前面并显示在这里。",
+    "Basic" => "基础",
+    "Keeps the area around you empty: the sweep runs twice a second at the radius below." => "保持你周围区域为空：清扫会按下方半径每秒执行两次。",
+    "Complex" => "完整",
+    "Your starred rows in one page: F, F3, the pad's right-stick click or the middle mouse click on any row adds or removes it here." => "你收藏的行集中在一个页面：在任意行按 F、F3、手柄右摇杆按下或鼠标中键即可添加或移除。",
+    "Clear area continuously" => "持续清理区域",
+    "Mode" => "模式",
+    "Display type" => "显示类型",
+    "Interface colour" => "界面颜色",
+    "Mode, display style and interface colour for the vehicle speedometer." => "车辆速度表的模式、显示样式和界面颜色。",
+    "None hides it. Basic shows the vehicle's real speed. Complete adds engine RPM and the engaged gear read from the powertrain." => "无则隐藏。基本显示车辆真实速度。完整增加从动力系统读取的发动机转速和当前档位。",
+    "Only Value is a digital readout; Old School is the analogue gauge cluster; Ultra Sport uses a curved bar above the digits." => "仅数值为数字显示；Old School 为模拟仪表组；Ultra Sport 在数字上方使用弧形条。",
+    "The accent colour used by the speedometer interface." => "速度表界面使用的强调色。",
 );
 
 lang!(zh_hant,
@@ -1806,6 +1854,22 @@ lang!(zh_hant,
     "How far right the menu sits, in pixels (kept between runs)." => "選單位置向右偏移的畫素（跨執行保留）",
     "Mods" => "模組",
     "Character" => "角色",
+    // Entries merged forward from the current menu, including the speedometer page.
+    "Shows the vehicle's speed at the bottom of the screen, km/h and mph. Basic is the compact gauge; Complex adds the engine RPM and engaged gear read from the vehicle. Hidden in first person, where the dashboard shows it." => "在螢幕底部顯示車輛速度，單位為 km/h 和 mph。基礎版是緊湊儀錶；完整版新增從車輛讀取的引擎轉速和目前檔位。第一人稱隱藏，因為儀錶板已經顯示。",
+    "F3 (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order." => "在任意列按 F3（手把：右搖桿按下）將其收藏：它會移到頁面頂部並跨工作階段保存。此操作會恢復每個頁面的原始順序。",
+    "No favourites yet: F3 on any row (or the pad's right-stick click) stars it — it leads its page and lands here." => "還沒有收藏：在任意列按 F3（或手把右搖桿按下）即可收藏——它會排在頁面前面並顯示在這裡。",
+    "Basic" => "基礎",
+    "Keeps the area around you empty: the sweep runs twice a second at the radius below." => "保持你周圍區域為空：清掃會按下方半徑每秒執行兩次。",
+    "Complex" => "完整",
+    "Your starred rows in one page: F, F3, the pad's right-stick click or the middle mouse click on any row adds or removes it here." => "你收藏的列集中在一個頁面：在任意列按 F、F3、手把右搖桿按下或滑鼠中鍵即可新增或移除。",
+    "Clear area continuously" => "持續清理區域",
+    "Mode" => "模式",
+    "Display type" => "顯示類型",
+    "Interface colour" => "介面顏色",
+    "Mode, display style and interface colour for the vehicle speedometer." => "車輛速度表的模式、顯示樣式和介面顏色。",
+    "None hides it. Basic shows the vehicle's real speed. Complete adds engine RPM and the engaged gear read from the powertrain." => "無則隱藏。基本顯示車輛真實速度。完整新增從動力系統讀取的引擎轉速和目前檔位。",
+    "Only Value is a digital readout; Old School is the analogue gauge cluster; Ultra Sport uses a curved bar above the digits." => "僅數值為數位顯示；Old School 為類比儀錶組；Ultra Sport 在數字上方使用弧形條。",
+    "The accent colour used by the speedometer interface." => "速度表介面使用的強調色。",
 );
 
 #[cfg(test)]
@@ -1852,7 +1916,10 @@ mod tests {
         for name in NAMES {
             for c in name
                 .chars()
-                .filter(|c| (*c as u32) > 126 && !crate::font::EXTRA.contains(c))
+                .filter(|c| {
+                    let c = crate::font::Atlas::latin(*c);
+                    (c as u32) > 126 && !crate::font::EXTRA.contains(&c)
+                })
             {
                 assert!(
                     crate::font::CJK.binary_search(&c).is_ok(),
@@ -1874,7 +1941,10 @@ mod tests {
                 for table in tables {
                     for c in table(en)
                         .chars()
-                        .filter(|c| (*c as u32) > 126 && !crate::font::EXTRA.contains(c))
+                        .filter(|c| {
+                    let c = crate::font::Atlas::latin(*c);
+                    (c as u32) > 126 && !crate::font::EXTRA.contains(&c)
+                })
                     {
                         assert!(
                             crate::font::CJK.binary_search(&c).is_ok(),
