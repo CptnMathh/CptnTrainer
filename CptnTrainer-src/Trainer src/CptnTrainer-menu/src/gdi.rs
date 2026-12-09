@@ -39,7 +39,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     OUT_TT_PRECIS, SelectObject, TEXTMETRICW,
 };
 
-use crate::font::{Atlas, Face, FontSource, Glyph};
+use std::sync::Mutex;
+
+use crate::font::{Atlas, CjkGlyphs, Face, FontSource, Glyph};
 
 /// GDI's error return.
 const GDI_ERROR: u32 = u32::MAX;
@@ -77,8 +79,8 @@ impl FontSource for Gdi {
 const SS: u32 = 2;
 
 /// `name` at `px` pixels of em height, or `None` if GDI made nothing.
-/// `cjk` is the weight of the Chinese pass (the same face size, a CJK
-/// family); `None` leaves room for the characters as blanks.
+/// `cjk` is the weight of the lazy Chinese session (the same size, a CJK
+/// family); `None` leaves the atlas without Chinese glyphs.
 fn made(name: &str, weight: i32, px: u32, cjk: Option<i32>) -> Option<Atlas> {
     // SAFETY: plain GDI object creation and queries on a memory DC of our
     // own; every buffer is as large as GDI said; all objects are freed.
@@ -97,49 +99,132 @@ fn made(name: &str, weight: i32, px: u32, cjk: Option<i32>) -> Option<Atlas> {
         let old = SelectObject(dc, font);
         let mut metrics: TEXTMETRICW = std::mem::zeroed();
         GetTextMetricsW(dc, &mut metrics);
-        let mut glyphs = Vec::with_capacity(95 + crate::font::EXTRA.len() + crate::font::CJK.len());
+        let mut glyphs = Vec::with_capacity(95 + crate::font::EXTRA.len());
         for c in (32u32..=126).chain(crate::font::EXTRA.iter().map(|&c| c as u32)) {
             glyphs.push(glyph(dc, c));
         }
         SelectObject(dc, old);
         DeleteObject(font);
-        // The Chinese characters, from the first CJK face that carries
-        // them; blank slots otherwise, so the lookup answers `?` rather
-        // than a box.
-        let mut cjk_glyphs = Vec::with_capacity(crate::font::CJK.len());
-        if let Some(cjk_weight) = cjk {
-            for face in CJK_FACES {
-                let font = font_of(face, cjk_weight, px, GB2312_CHARSET as u32);
-                if font.is_null() {
-                    continue;
-                }
-                let old = SelectObject(dc, font);
-                cjk_glyphs.clear();
-                cjk_glyphs.extend(crate::font::CJK.iter().map(|&c| glyph(dc, c as u32)));
-                SelectObject(dc, old);
-                DeleteObject(font);
-                if cjk_glyphs.iter().any(|g| !g.alpha.is_empty()) {
-                    break;
-                }
-            }
-            if cjk_glyphs.len() != crate::font::CJK.len()
-                || cjk_glyphs.iter().all(|g| g.alpha.is_empty())
-            {
-                cjk_glyphs = crate::font::CJK.iter().map(|_| Glyph::default()).collect();
-            }
-        } else {
-            cjk_glyphs = crate::font::CJK.iter().map(|_| Glyph::default()).collect();
-        }
-        glyphs.extend(cjk_glyphs);
         DeleteDC(dc);
         if glyphs.iter().all(|g| g.alpha.is_empty()) {
             return None;
         }
+        // Chinese is deliberately lazy: creating this atlas only prepares a
+        // CJK GDI session. No glyph is rasterised until painting asks for it,
+        // so Latin-language users and HUD-only atlases pay no CJK cost.
+        let cjk_glyphs = cjk.map(|weight| {
+            let session = Mutex::new(LazyCjkSession::new(weight, px));
+            CjkGlyphs::new(
+                px as i32,
+                Box::new(move |c| {
+                    session
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .glyph(c)
+                }),
+            )
+        });
         Some(Atlas {
             glyphs,
             ascent: metrics.tmAscent / SS as i32,
             descent: metrics.tmDescent / SS as i32,
+            cjk: cjk_glyphs,
         })
+    }
+}
+
+/// The CJK rasterisation context of one atlas, created only when Chinese is
+/// first painted. Latin-language atlases therefore keep neither the extra DC
+/// nor the extra font handle.
+struct LazyCjkSession {
+    weight: i32,
+    px: u32,
+    session: Option<CjkSession>,
+    unavailable: bool,
+}
+
+impl LazyCjkSession {
+    fn new(weight: i32, px: u32) -> Self {
+        Self {
+            weight,
+            px,
+            session: None,
+            unavailable: false,
+        }
+    }
+
+    fn glyph(&mut self, c: char) -> Glyph {
+        if self.unavailable {
+            return Glyph::default();
+        }
+        if self.session.is_none() {
+            self.session = CjkSession::new(self.weight, self.px);
+            self.unavailable = self.session.is_none();
+        }
+        self.session
+            .as_mut()
+            .map(|session| session.glyph(c))
+            .unwrap_or_default()
+    }
+}
+
+/// One reusable CJK rasterisation context. The GDI objects live exactly as
+/// long as the atlas that owns the session; access is serialised by the
+/// closure's mutex, and the raw handles are never shared outside it.
+struct CjkSession {
+    dc: HDC,
+    font: HGDIOBJ,
+    old: HGDIOBJ,
+}
+
+// The session is only used behind a Mutex inside its owning atlas. GDI
+// object handles are process-local values; moving ownership of that wrapper
+// to another thread is safe as long as use remains serialised, which the
+// mutex guarantees.
+unsafe impl Send for CjkSession {}
+
+impl CjkSession {
+    fn new(weight: i32, px: u32) -> Option<Self> {
+        // SAFETY: plain GDI object creation and queries on a memory DC of
+        // our own; every object is released here or in Drop.
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            for face in CJK_FACES {
+                let font = font_of(face, weight, px, GB2312_CHARSET as u32);
+                if font.is_null() {
+                    continue;
+                }
+                let old = SelectObject(dc, font);
+                // Probe one common glyph. A completely missing shape means
+                // this face is useless; the probe is one glyph, not the table.
+                if !glyph(dc, '中' as u32).alpha.is_empty() {
+                    return Some(Self { dc, font, old });
+                }
+                SelectObject(dc, old);
+                DeleteObject(font);
+            }
+            DeleteDC(dc);
+            None
+        }
+    }
+
+    fn glyph(&mut self, c: char) -> Glyph {
+        // SAFETY: the session owns a live DC with its CJK font selected.
+        unsafe { glyph(self.dc, c as u32) }
+    }
+}
+
+impl Drop for CjkSession {
+    fn drop(&mut self) {
+        // SAFETY: the objects belong to this session and are released once.
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.font);
+            DeleteDC(self.dc);
+        }
     }
 }
 
@@ -245,10 +330,7 @@ mod tests {
     #[test]
     fn system_fonts_give_glyphs() {
         let a = Gdi.atlas(Face::Body, 22);
-        assert_eq!(
-            a.glyphs.len(),
-            95 + crate::font::EXTRA.len() + crate::font::CJK.len()
-        );
+        assert_eq!(a.glyphs.len(), 95 + crate::font::EXTRA.len());
         // The dash and the star are real glyphs, not the question mark.
         assert!(
             a.glyph('\u{2014}').unwrap().advance > 0
