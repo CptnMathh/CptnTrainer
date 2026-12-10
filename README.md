@@ -1,5 +1,3 @@
-UPDATE v3.1.0 soon, i make a lot optimisation but break a lot of stuff, im working on
-
 <div align="center">
 
 # CptnTrainer
