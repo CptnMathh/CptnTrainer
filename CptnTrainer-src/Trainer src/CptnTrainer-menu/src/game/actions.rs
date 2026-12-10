@@ -177,10 +177,6 @@ enum Request {
     /// (0-9), or jump back to it.
     SaveSlot(usize),
     TeleportSlot(usize),
-    /// palmline's spawn management: retire the last vehicle the
-    /// trainer spawned, or every one of them.
-    RemoveLastSpawn,
-    RemoveAllSpawns,
     /// The saved body spawned and taken (the script-thread spawn).
     PlaySaved,
     /// Save the model of the NPC the player currently controls to one
@@ -198,19 +194,13 @@ enum Request {
     /// palmline's bring-nearest: the closest vehicle moved to the
     /// player, on its wheels.
     BringNearestVehicle,
-    /// palmline's get-in-last-spawn: the player put at the wheel of
-    /// the newest spawned vehicle still around.
-    EnterLastSpawn,
     /// The player set at the map's active waypoint
     /// (IS_WAYPOINT_ACTIVE, then GET_ACTIVE_WAYPOINT_COORDS, then
     /// [`Request::Teleport`]).
     Waypoint,
-    /// palmline's unit controls: the engine flipped, the doors all
-    /// opened or shut, the lights cycled, the hazard lights set.
-    VehicleEngine,
+    /// palmline's doors control: one open door shuts them all,
+    /// otherwise every door opens.
     VehicleDoors,
-    VehicleLights,
-    VehicleHazards(bool),
     /// palmline's autopilot: the car driven to the map's waypoint
     /// (true), the driving task cleared (false).
     Autopilot(bool),
@@ -628,8 +618,6 @@ static STRUCK: Mutex<([u64; 2], u32)> = Mutex::new(([0; 2], 0));
 /// palmline's vehicle unit controls: the hazard lights and the lights
 /// mode (0 as the game has them, then forced on, then forced off), and
 /// the autopilot's state.
-static HAZARDS: AtomicBool = AtomicBool::new(false);
-static LIGHT_MODE: AtomicUsize = AtomicUsize::new(0);
 static AUTOPILOT: AtomicBool = AtomicBool::new(false);
 /// palmline's body-switching: the player's own ped while borrowed.
 static SWAP_ORIGINAL: Mutex<Option<[u64; 2]>> = Mutex::new(None);
@@ -728,6 +716,24 @@ static PED_SLOTS: [Mutex<Option<u64>>; 10] = [const { Mutex::new(None) }; 10];
 static PED_SLOT_INDEX: AtomicUsize = AtomicUsize::new(0);
 /// palmline's continuous car care toggles.
 static CAR_FIX_ON: AtomicBool = AtomicBool::new(false);
+
+/// The top speed row's multiplier as float bits: 1.0 is the game's own
+/// cap (the row's Off). Anything above is kept applied on the vehicle
+/// being driven — new vehicles included, like the toggle before it.
+static TOP_SPEED_MULT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
+/// What the keeper last applied, same bits: the return to Off is the
+/// one restoration pass, then silence.
+static TOP_SPEED_KEPT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
+
+/// The speed boost row's multiplier as float bits, same shape: 1.0 is
+/// the game's own pull.
+static BOOST_MULT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
+/// What the keeper last applied, same bits.
+static BOOST_KEPT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
+
+/// The boost row's multipliers, in the menu's order — the labels in
+/// tree.rs follow it exactly.
+const BOOST_VALUES: [f32; 5] = [1.0, 1.5, 2.0, 3.0, 5.0];
 static CAR_CLEAN_ON: AtomicBool = AtomicBool::new(false);
 /// palmline's fly: the toggle, the speed (f32 bits, 12 m/s like their
 /// Normal), and whether the gravity/ragdoll pin was planted.
@@ -2015,10 +2021,6 @@ const HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY: u64 = 0xEEBC_5379_8491_8413;
 const GET_ENTITY_HEALTH: u64 = 0x158C_3F08_7DC9_7878;
 const APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS: u64 = 0xACCB_24C8_CE25_8313;
 /// palmline's vehicle unit controls and autopilot.
-const SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
-const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
-const SET_VEHICLE_LIGHTS: u64 = 0x6AD3_5182_9D60_F5F1;
-const SET_VEHICLE_INDICATOR_LIGHTS: u64 = 0x1561_A233_A564_614A;
 const SET_VEHICLE_DOOR_OPEN: u64 = 0x5B98_DBED_AAF3_1C6D;
 const SET_VEHICLE_DOORS_SHUT: u64 = 0xA4EE_0DA5_5B00_329B;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
@@ -2114,7 +2116,6 @@ const GET_ID_OF_THIS_THREAD: u64 = 0x9410_969F_AAAD_A3CB;
 const SET_ON_GROUND_PROPERLY: u64 = 0xFE1F_80AD_8D9C_CCDA;
 /// palmline's TASK_ENTER_VEHICLE (their escort's get-in): ped, vehicle,
 /// timeout ms, seat (-1 driver), speed, flags (1 = warp in).
-const TASK_ENTER_VEHICLE: u64 = 0xB92F_6357_3DF1_AF55;
 /// palmline's punch: away at 18 m/s, up at 7.
 const PUSH: f32 = 18.0;
 const LIFT: f32 = 7.0;
@@ -2237,7 +2238,6 @@ struct Flag {
 }
 
 const F1: u64 = 1.0f32.to_bits() as u64;
-const F15: u64 = 1.5f32.to_bits() as u64;
 const F0: u64 = 0.0f32.to_bits() as u64;
 const F5: u64 = 5.0f32.to_bits() as u64;
 const F10: u64 = 10.0f32.to_bits() as u64;
@@ -2338,13 +2338,6 @@ static FLAGS: &[Flag] = &[
         target: NativeTarget::Vehicle,
         on: (SET_VEHICLE_DAMAGE_ENABLED, &[0]),
         off: (SET_VEHICLE_DAMAGE_ENABLED, &[1]),
-        keep: true,
-    },
-    Flag {
-        id: "vehicle.boost",
-        target: NativeTarget::Vehicle,
-        on: (SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS, &[F15, F15, F15]),
-        off: (SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS, &[F1, F1, F1]),
         keep: true,
     },
     // Fuel and nitro never burn: FUEL_KEEP tops the tank and the nitro up
@@ -2489,15 +2482,6 @@ static FLAGS: &[Flag] = &[
         target: NativeTarget::Vehicle,
         on: (SET_VEHICLE_TYRES_CAN_BURST, &[0]),
         off: (SET_VEHICLE_TYRES_CAN_BURST, &[1]),
-        keep: true,
-    },
-    // Top speed x1.5 while on, back to x1.0 off: the modifier native as a
-    // kept flag so the toggle holds it (kept up like the others).
-    Flag {
-        id: "vehicle.top_speed",
-        target: NativeTarget::Vehicle,
-        on: (MODIFY_VEHICLE_TOP_SPEED, &[F15]),
-        off: (MODIFY_VEHICLE_TOP_SPEED, &[F1]),
         keep: true,
     },
 ];
@@ -4129,45 +4113,6 @@ impl Game {
                     "The nearest vehicle ({d:.0} m away) is in front of you."
                 ))
             }
-            Request::EnterLastSpawn => {
-                let last = SPAWNED
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .last()
-                    .map(|&(v, _, _)| v);
-                let Some(veh) = last else {
-                    return Err("no spawned vehicle tracked".into());
-                };
-                // SAFETY: forwarded from this function's contract.
-                let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[veh[0], veh[1]]) }
-                    .is_ok_and(|r| r[0] & 0xff != 0);
-                if !alive {
-                    return Err("the last spawned vehicle is gone".into());
-                }
-                // SAFETY: as above.
-                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
-                if me[0] == 0 {
-                    return Err("no player reference".into());
-                }
-                // palmline's escort call: the driver seat, warp flag.
-                // SAFETY: as above; TASK_ENTER_VEHICLE's palmline arguments.
-                let _ = unsafe {
-                    self.native(
-                        TASK_ENTER_VEHICLE,
-                        &[
-                            me[0],
-                            me[1],
-                            veh[0],
-                            veh[1],
-                            20000,
-                            0xffff_ffff,
-                            2.0f32.to_bits() as u64,
-                            1,
-                        ],
-                    )
-                };
-                Ok("You are at the wheel of the last spawn.".into())
-            }
             Request::PlaySaved => {
                 let model = (*BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()))
                     .ok_or("no saved body: play as someone first")?;
@@ -4317,50 +4262,6 @@ impl Game {
                     "{} is loading; you take it when ready.",
                     entry.name
                 ))
-            }
-            Request::RemoveLastSpawn => {
-                // palmline's remove-last: the newest spawn the tracker
-                // still holds, retired wherever it now is.
-                let last = SPAWNED
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .last()
-                    .map(|&(v, h, r)| (v, h, r));
-                let Some((veh, _, _)) = last else {
-                    return Err("no spawned vehicle tracked".into());
-                };
-                // SAFETY: forwarded from this function's contract.
-                let gone = unsafe { self.retire_spawn(veh) };
-                if gone {
-                    SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).pop();
-                    Ok("The last spawned vehicle is gone.".into())
-                } else {
-                    Err("the last spawned vehicle would not retire".into())
-                }
-            }
-            Request::RemoveAllSpawns => {
-                let all: Vec<[u64; 2]> = SPAWNED
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .map(|&(v, _, _)| v)
-                    .collect();
-                if all.is_empty() {
-                    return Err("no spawned vehicles tracked".into());
-                }
-                let mut gone = 0;
-                for veh in &all {
-                    // SAFETY: forwarded from this function's contract.
-                    if unsafe { self.retire_spawn(*veh) } {
-                        gone += 1;
-                    }
-                }
-                SPAWNED
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|&(v, _, _)| !all.contains(&v) || gone == 0);
-                SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                Ok(format!("{gone} spawned vehicle(s) removed."))
             }
             Request::SaveSlot(i) => {
                 // palmline's multi-slot save: the player's place and
@@ -4859,32 +4760,6 @@ impl Game {
                     format!("{removed} tracker mods removed.")
                 })
             }
-            Request::VehicleEngine => {
-                // palmline's engine flip: its state read, then set the
-                // other way.
-                // SAFETY: forwarded from this function's contract.
-                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
-                if me[0] == 0 {
-                    return Err("no player reference".into());
-                }
-                // SAFETY: as above.
-                let veh = unsafe { self.player_vehicle(&me)? };
-                // SAFETY: as above.
-                let on = unsafe { self.native(IS_VEHICLE_ENGINE_ON, &[veh[0], veh[1]]) }
-                    .is_ok_and(|r| r[0] & 0xff != 0);
-                // SAFETY: as above; palmline's slots, the no-delay flag kept.
-                let _ = unsafe {
-                    self.native(
-                        SET_VEHICLE_ENGINE_ON,
-                        &[veh[0], veh[1], u64::from(!on), 1, u64::from(on)],
-                    )
-                };
-                Ok(if on {
-                    "Engine off.".into()
-                } else {
-                    "Engine on.".into()
-                })
-            }
             Request::VehicleDoors => {
                 // palmline's doors: one open door shuts them all,
                 // otherwise every door opens.
@@ -4913,46 +4788,6 @@ impl Game {
                     }
                     Ok("Doors open.".into())
                 }
-            }
-            Request::VehicleLights => {
-                // palmline's lights cycle: as the game has them, forced
-                // on, forced off.
-                // SAFETY: forwarded from this function's contract.
-                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
-                if me[0] == 0 {
-                    return Err("no player reference".into());
-                }
-                // SAFETY: as above.
-                let veh = unsafe { self.player_vehicle(&me)? };
-                let k = (LIGHT_MODE.load(Ordering::Relaxed) + 1) % 3;
-                // SAFETY: as above; palmline's values (0 game, 2 on, 1 off).
-                let _ =
-                    unsafe { self.native(SET_VEHICLE_LIGHTS, &[veh[0], veh[1], [0u64, 2, 1][k]]) };
-                LIGHT_MODE.store(k, Ordering::Relaxed);
-                Ok(format!(
-                    "Lights {}.",
-                    ["as the game has them", "forced on", "forced off"][k]
-                ))
-            }
-            Request::VehicleHazards(on) => {
-                // SAFETY: forwarded from this function's contract.
-                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
-                if me[0] == 0 {
-                    return Err("no player reference".into());
-                }
-                // SAFETY: as above.
-                let veh = unsafe { self.player_vehicle(&me)? };
-                for side in [0u64, 1] {
-                    // SAFETY: as above; palmline's two indicator sides.
-                    let _ = unsafe {
-                        self.native(
-                            SET_VEHICLE_INDICATOR_LIGHTS,
-                            &[veh[0], veh[1], side, u64::from(on)],
-                        )
-                    };
-                }
-                HAZARDS.store(on, Ordering::Relaxed);
-                Ok(format!("Hazard lights {}.", if on { "on" } else { "off" }))
             }
             Request::Autopilot(on) => {
                 // SAFETY: forwarded from this function's contract.
@@ -6473,49 +6308,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's spawn retirement, the spawn flow's own two-step:
-    /// the delete native guesses first, the drop under the map when
-    /// no guess is bound. True when the vehicle is as good as gone.
-    ///
-    /// # Safety
-    /// On the title's thread, from the deferred call.
-    unsafe fn retire_spawn(&self, veh: [u64; 2]) -> bool {
-        // SAFETY: forwarded from this method's contract.
-        let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[veh[0], veh[1]]) }
-            .is_ok_and(|r| r[0] & 0xff != 0);
-        if !alive {
-            return true;
-        }
-        for &hash in &DELETE_ENTITY {
-            if self.natives.find(hash).is_none() {
-                continue;
-            }
-            // SAFETY: as above; a delete guess takes the two slots.
-            if unsafe { self.native(hash, &[veh[0], veh[1]]) }.is_ok() {
-                return true;
-            }
-        }
-        // SAFETY: as above; the drop retires it where the delete does
-        // not reach.
-        let Some(pos) = unsafe { self.native(GET_ENTITY_COORDS, &[veh[0], veh[1], 1]) }.ok() else {
-            return false;
-        };
-        let xb = pos[0] as u32;
-        let yb = (pos[0] >> 32) as u32;
-        let zf = f32::from_bits(pos[1] as u32) - 500.0;
-        let place = [
-            u64::from(xb) | (u64::from(yb) << 32),
-            u64::from(zf.to_bits()),
-        ];
-        // SAFETY: as above.
-        let _ = unsafe {
-            self.native(
-                SET_ENTITY_COORDS,
-                &[veh[0], veh[1], place[0], place[1], 0, 0, 0, 1, 0],
-            )
-        };
-        true
-    }
 
     /// palmline's continuous car care: the fix on a slow cadence, the
     /// clean every frame — both on the car the player is using.
@@ -6533,6 +6325,32 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             Ok(v) if v[0] != 0 => v,
             _ => return,
         };
+        // The top speed cap: kept applied twice a second while the row
+        // sets one above the game's own, so a vehicle just entered gets
+        // it too; the return to Off is one restoration pass, then silence.
+        if frame.is_multiple_of(30) {
+            let mult = TOP_SPEED_MULT.load(Ordering::Relaxed);
+            let last = TOP_SPEED_KEPT.swap(mult, Ordering::Relaxed);
+            if mult != 1.0f32.to_bits() as usize || last != mult {
+                // SAFETY: as above; the multiplier as float bits.
+                let _ = unsafe {
+                    self.native(MODIFY_VEHICLE_TOP_SPEED, &[car[0], car[1], mult as u64])
+                };
+            }
+            // The acceleration pull, same keep shape: the native's three
+            // scales move together.
+            let boost = BOOST_MULT.load(Ordering::Relaxed);
+            let blast = BOOST_KEPT.swap(boost, Ordering::Relaxed);
+            if boost != 1.0f32.to_bits() as usize || blast != boost {
+                // SAFETY: as above.
+                let _ = unsafe {
+                    self.native(
+                        SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS,
+                        &[car[0], car[1], boost as u64, boost as u64, boost as u64],
+                    )
+                };
+            }
+        }
         let god = FLAGS_ON
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -12140,20 +11958,36 @@ fn available(id: &str) -> Option<Result<(), String>> {
         }
         "camera.freecam" => game.ready(&[], true),
         "preset.drive" | "preset.chaos" | "preset.calm" => game.ready(&[], true),
-        "vehicle.remove_last_spawn" | "vehicle.remove_all_spawns" => game.ready(&[], true),
-        "teleport.forward50"
-        | "teleport.up20"
-        | "vehicle.bring_nearest"
-        | "vehicle.enter_last_spawn" => game.ready(&[], true),
-        "vehicle.engine" | "vehicle.doors" | "vehicle.lights" | "vehicle.hazards" => {
+        "teleport.forward50" | "teleport.up20" | "vehicle.bring_nearest" => {
+            game.ready(&[], true)
+        }
+        "vehicle.boost" => game.ready(&[], true).and_then(|()| {
+            [
+                PLAYER_PED_ID,
+                GET_VEHICLE_PED_IS_USING,
+                SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS,
+            ]
+            .iter()
+            .all(|&hash| game.natives.find(hash).is_some())
+            .then_some(())
+            .ok_or_else(|| {
+                "Not in this executable: the title's natives for it were not found.".to_owned()
+            })
+        }),
+        "vehicle.top_speed" => game.ready(&[], true).and_then(|()| {
+            [PLAYER_PED_ID, GET_VEHICLE_PED_IS_USING, MODIFY_VEHICLE_TOP_SPEED]
+                .iter()
+                .all(|&hash| game.natives.find(hash).is_some())
+                .then_some(())
+                .ok_or_else(|| {
+                    "Not in this executable: the title's natives for it were not found.".to_owned()
+                })
+        }),
+        "vehicle.doors" => {
             game.ready(&[], true).and_then(|()| {
                 [
                     PLAYER_PED_ID,
                     GET_VEHICLE_PED_IS_IN,
-                    SET_VEHICLE_ENGINE_ON,
-                    IS_VEHICLE_ENGINE_ON,
-                    SET_VEHICLE_LIGHTS,
-                    SET_VEHICLE_INDICATOR_LIGHTS,
                     SET_VEHICLE_DOOR_OPEN,
                     SET_VEHICLE_DOORS_SHUT,
                     GET_VEHICLE_DOOR_ANGLE_RATIO,
@@ -12392,6 +12226,20 @@ fn value(id: &str) -> Option<Value> {
         ),
         "time.system" => Value::Bool(CLOCK_SYNC.load(Ordering::Relaxed)),
         "people.save_bodyswap" => Value::Bool(SAVE_BODY_SWAP.load(Ordering::Relaxed)),
+        "vehicle.top_speed" => {
+            Value::Bool(TOP_SPEED_MULT.load(Ordering::Relaxed) != 1.0f32.to_bits() as usize)
+        }
+        "vehicle.boost" => Value::Index({
+            let bits = BOOST_MULT.load(Ordering::Relaxed) as u32;
+            BOOST_VALUES
+                .iter()
+                .position(|m| m.to_bits() == bits)
+                .unwrap_or(0)
+        }),
+        // The outfit button's shown state is the real one: on means the
+        // body is stripped right now, so the row follows the strip
+        // watch, a body swap, whatever the game does.
+        "people.toggle_outfit" => Value::Bool(OUTFIT_STRIPPED.load(Ordering::Relaxed)),
         "weather.type" => {
             let shown = game.weather().and_then(|w| {
                 let hash = *w.hashes.get(w.next as usize)?;
@@ -12459,7 +12307,6 @@ fn value(id: &str) -> Option<Value> {
         "people.story_killable" => Value::Bool(KILLABLE_ON.load(Ordering::Relaxed)),
         "camera.freecam" => Value::Bool(FREECAM_ON.load(Ordering::Relaxed)),
         "people.guards_count" => Value::Index(GUARD_COUNT.load(Ordering::Relaxed)),
-        "vehicle.hazards" => Value::Bool(HAZARDS.load(Ordering::Relaxed)),
         "vehicle.autopilot" => Value::Bool(AUTOPILOT.load(Ordering::Relaxed)),
         "display.esp" => Value::Index(ESP_MODE.load(Ordering::Relaxed) % 4),
         "display.esp_range" => Value::Index(ESP_RANGE.load(Ordering::Relaxed) % ESP_RANGES_M.len()),
@@ -12752,6 +12599,25 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 )
             }
         }
+        ("vehicle.boost", Value::Index(i)) => {
+            let i = i.min(BOOST_VALUES.len() - 1);
+            let mult = BOOST_VALUES[i];
+            BOOST_MULT.store(mult.to_bits() as usize, Ordering::Relaxed);
+            Ok(Some(if i == 0 {
+                "Speed boost off: the game's own acceleration.".into()
+            } else {
+                format!("Acceleration x{mult} — kept applied, new vehicles included.")
+            }))
+        }
+        ("vehicle.top_speed", Value::Bool(on)) => {
+            let mult = if on { 10.0f32 } else { 1.0 };
+            TOP_SPEED_MULT.store(mult.to_bits() as usize, Ordering::Relaxed);
+            Ok(Some(if on {
+                "Top speed cap x10 — effectively uncapped; kept applied, new vehicles included.".into()
+            } else {
+                "Top speed back to the game's own cap.".into()
+            }))
+        }
         ("vehicle.drift_tier", Value::Index(tier)) => {
             DRIFT_TIER.store(tier.min(4), Ordering::Relaxed);
             // A new tier is a new pair: the keeper fits it right away on
@@ -12855,25 +12721,9 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 "Riot off: the turned ones calm down.".into()
             }))
         }
-        ("vehicle.engine", _) => asked(
-            Request::VehicleEngine,
-            "Asked the title to flip the engine.".into(),
-        ),
         ("vehicle.doors", _) => asked(
             Request::VehicleDoors,
             "Asked the title for the doors.".into(),
-        ),
-        ("vehicle.lights", _) => asked(
-            Request::VehicleLights,
-            "Asked the title to cycle the lights.".into(),
-        ),
-        ("vehicle.hazards", Value::Bool(on)) => asked(
-            Request::VehicleHazards(on),
-            if on {
-                "Hazard lights on.".into()
-            } else {
-                "Hazard lights off.".into()
-            },
         ),
         ("vehicle.autopilot", Value::Bool(on)) => asked(
             Request::Autopilot(on),
@@ -13070,10 +12920,6 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 "Freecam off.".into()
             }))
         }
-        ("vehicle.remove_last_spawn", _) => asked(
-            Request::RemoveLastSpawn,
-            "Asked the title to remove the last spawn.".into(),
-        ),
         ("teleport.forward50", _) => {
             asked(Request::NudgeForward, "Asked to jump 50 m forward.".into())
         }
@@ -13081,14 +12927,6 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ("vehicle.bring_nearest", _) => asked(
             Request::BringNearestVehicle,
             "Asked the title to bring the nearest vehicle.".into(),
-        ),
-        ("vehicle.enter_last_spawn", _) => asked(
-            Request::EnterLastSpawn,
-            "Asked the title to seat you in the last spawn.".into(),
-        ),
-        ("vehicle.remove_all_spawns", _) => asked(
-            Request::RemoveAllSpawns,
-            "Asked the title to remove every spawn.".into(),
         ),
         ("teleport.slot1", _) => asked(Request::TeleportSlot(0), "Asked to jump to slot 1.".into()),
         ("teleport.slot2", _) => asked(Request::TeleportSlot(1), "Asked to jump to slot 2.".into()),
