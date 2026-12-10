@@ -485,18 +485,19 @@ fn decode_engaged_gear(engaged: i32, count: i32, bike: bool) -> Option<i32> {
     } else {
         Some(engaged)
     };
-    // A bike's gearbox has no reverse: its forward gears sit at the
-    // very indices a car gives them, but its running idle — the
-    // negative a car reads as neutral — is the first gear slipping,
-    // and its zeroth slot is no reverse, just neutral.
+    // A bike's gearbox, read off a ride's transitions: at rest it
+    // settles at index 0 — the first gear with the clutch open — and
+    // index 1 is still that first gear's pull-away; the forward
+    // gears then sit one above their car index, the second on 2,
+    // the third on 3. The negative never occurs.
     decoded.map(|gear| {
         if !bike {
             return gear;
         }
-        match gear {
-            -1 => 1,
-            0 => -1,
-            n => n,
+        if gear <= 0 {
+            1
+        } else {
+            gear + 1
         }
     })
 }
@@ -9809,7 +9810,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 "drift mod: {:#010x} is installed after {} checks",
                 job.item, job.tries
             ));
-            crate::knobs::show_notice("Drift tyres: the vehicle accepted the fit.");
             return;
         }
         if job.tries >= 30 {
@@ -9817,9 +9817,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 "drift mod: vehicle refused {:#010x} (incompatible vehicle or unsupported tyre slot)",
                 job.item
             ));
-            crate::knobs::show_notice(
-                "The tyre fit was refused — try a tuner-compatible vehicle.",
-            );
             return;
         }
         job.due = frame + 10;
