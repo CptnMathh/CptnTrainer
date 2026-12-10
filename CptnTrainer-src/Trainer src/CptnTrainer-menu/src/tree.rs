@@ -2824,7 +2824,10 @@ impl Backend for CptnTrainer {
             ("menu.opacity", Value::Number(v)) => {
                 knobs::set_ui_look(4, v.round().clamp(10.0, 100.0) as usize)
             }
-            ("menu.scale", Value::Number(v)) => knobs::MENU_SCALE.set(v as f32),
+            ("menu.scale", Value::Number(v)) => {
+                knobs::MENU_SCALE.set(v as f32);
+                crate::settings::save_current();
+            }
             ("menu.preview_size", Value::Number(v)) => {
                 knobs::set_ui_look(7, (v.round().clamp(50.0, 300.0) / 10.0) as usize)
             }

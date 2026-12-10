@@ -225,6 +225,11 @@ pub fn start() {
         // loads on its first read.
         let saved = crate::settings::load();
         let _ = knobs::DETAILS_HUD.set(crate::settings::flag(&saved, "details_panel"));
+        if let Some(scale) = crate::settings::get(&saved, "menu_scale")
+            .and_then(|v| v.parse::<f32>().ok())
+        {
+            knobs::MENU_SCALE.set(scale.clamp(0.6, 1.6));
+        }
         #[cfg(windows)]
         {
             crate::game::set_speedo_mode(crate::settings::index_or_flag(&saved, "speedo"));
