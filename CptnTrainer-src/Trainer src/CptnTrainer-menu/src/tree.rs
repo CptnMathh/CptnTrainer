@@ -774,7 +774,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "menu.favourites",
                 "Favourites",
-                "Your starred rows in one page: F, F3, the pad's right-stick click or the middle mouse click on any row adds or removes it here.",
+                "Your starred rows in one page: H, the pad's right-stick click or the middle mouse click on any row adds or removes it here.",
             ),
             page(
                 "go.player",
@@ -2472,7 +2472,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "menu.favourites_clear",
                 "Clear favourites",
-                "F3 (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order.",
+                "H (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order.",
             ),
             Item::new(
                 "menu.language",
