@@ -12,7 +12,7 @@ Inject, press `F4`, `INSERT`, or `RB + A` on a controller and control the game f
 
 If this project helps you, please consider leaving a star. It keeps the work going.
 
-Discord : https://discord.gg/YJQW9bHbxh
+Discord : [https://discord.gg/YJQW9bHbxh](https://discord.gg/3skm5dxXZq)
 
 # DEMO
 
