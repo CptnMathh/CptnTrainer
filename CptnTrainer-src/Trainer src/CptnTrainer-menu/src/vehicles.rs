@@ -57,6 +57,26 @@ pub const KINDS: [&str; 7] = [
 /// shown last in their kind and greyed out.
 pub const FAILED_MODELS: &[&str] = &[];
 
+/// Whether a model key belongs to the two-wheeled kind — the
+/// speedometer's gearbox reading: a bike has no reverse, its indices
+/// slide one down against a car's. Keys are hashed once and sorted;
+/// models outside the roster answer false, the car's reading, which
+/// is the safe default — a car's decode is the proven one.
+pub fn is_bike_key(key: u64) -> bool {
+    use std::sync::OnceLock;
+    static KEYS: OnceLock<Vec<u64>> = OnceLock::new();
+    let keys = KEYS.get_or_init(|| {
+        let mut keys: Vec<u64> = VEHICLES
+            .iter()
+            .filter(|v| v.kind == "Motorcycles & bicycles")
+            .map(|v| crate::peds::model_key(v.model))
+            .collect();
+        keys.sort_unstable();
+        keys
+    });
+    keys.binary_search(&key).is_ok()
+}
+
 /// Every vehicle, in kind order then roster order.
 pub const VEHICLES: &[Vehicle] = &[
     Vehicle {

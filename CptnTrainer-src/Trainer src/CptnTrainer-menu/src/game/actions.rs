@@ -472,20 +472,33 @@ pub(crate) const SPEEDO_GEAR_DRIVE: i32 = 1000;
 /// gear numbers; negative selector states are neutral. The index count
 /// includes reverse, so a gearbox with at most one positive index is the
 /// single-ratio drive selector shown as D.
-fn decode_engaged_gear(engaged: i32, count: i32) -> Option<i32> {
+fn decode_engaged_gear(engaged: i32, count: i32, bike: bool) -> Option<i32> {
     if count <= 0 || count > 16 || engaged >= count {
         return None;
     }
-    if engaged < 0 {
-        return Some(-1);
-    }
-    if engaged == 0 {
-        return Some(0);
-    }
-    if count - 1 <= 1 {
+    let decoded = if engaged < 0 {
+        Some(-1)
+    } else if engaged == 0 {
+        Some(0)
+    } else if count - 1 <= 1 {
         return Some(SPEEDO_GEAR_DRIVE);
-    }
-    Some(engaged)
+    } else {
+        Some(engaged)
+    };
+    // A bike's gearbox has no reverse: its forward gears sit at the
+    // very indices a car gives them, but its running idle — the
+    // negative a car reads as neutral — is the first gear slipping,
+    // and its zeroth slot is no reverse, just neutral.
+    decoded.map(|gear| {
+        if !bike {
+            return gear;
+        }
+        match gear {
+            -1 => 1,
+            0 => -1,
+            n => n,
+        }
+    })
 }
 
 /// The speedometer snapshot the HUD draws.
@@ -9309,27 +9322,16 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let comp = unsafe { self.vehicle_powertrain(vehicle) }?;
         let count = mem::read_u32(comp + POWERTRAIN_GEAR_COUNT)? as i32;
         let engaged = mem::read_u32(comp + POWERTRAIN_ENGAGED_GEAR)? as i32;
-        // Diagnostic, transition-logged: the raw gearbox state — the
-        // engaged index, its pair at +0xDC, the selector range and the
-        // index count — so the real meaning of each value is read off
-        // a drive instead of guessed.
-        static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
-        let second = mem::read_u32(comp + POWERTRAIN_ENGAGED_GEAR + 8).unwrap_or(0) as i32;
-        let range_lo = mem::read_u32(comp + POWERTRAIN_GEAR_COUNT + 4).unwrap_or(0) as i32;
-        let range_hi = mem::read_u32(comp + POWERTRAIN_GEAR_COUNT + 8).unwrap_or(0) as i32;
-        let byte = |v: i32, shift: u64| ((v as u8) as u64) << shift;
-        let packed = byte(engaged, 32)
-            | byte(second, 24)
-            | byte(range_lo, 16)
-            | byte(range_hi, 8)
-            | byte(count, 0);
-        if LAST.swap(packed, Ordering::Relaxed) != packed {
-            let speed = f32::from_bits(SPEEDO_SPEED.load(Ordering::Relaxed));
-            crate::app::diag(&format!(
-                "speedo gear raw: engaged={engaged} second={second} range={range_lo}..{range_hi} count={count} speed={speed:.1}"
-            ));
-        }
-        decode_engaged_gear(engaged, count)
+        // The bike reading happens here, on the speedometer's own
+        // sampling: the model answers once per gear read, nothing
+        // loops or caches it anywhere else. A model outside the
+        // roster — or a failed read — is a car: that decode is the
+        // proven one.
+        let model = unsafe { self.native(ENTITY_MODEL, &[vehicle[0], vehicle[1]]) }
+            .ok()
+            .map(|r| r[0]);
+        let bike = model.is_some_and(crate::vehicles::is_bike_key);
+        decode_engaged_gear(engaged, count, bike)
     }
 
     /// The power-source angular velocity the title's dashboard itself
