@@ -33,14 +33,8 @@
 //! ============================================================================
 
 pub mod actions;
-pub mod dones;
-pub mod mods;
-pub mod peds;
-pub mod previews;
-pub mod probe;
-pub mod spots;
-pub mod vehicles;
 mod app;
+pub mod dones;
 pub mod font;
 #[cfg(windows)]
 pub(crate) mod game;
@@ -50,15 +44,21 @@ pub mod input;
 pub mod knobs;
 pub mod lang;
 pub mod model;
+pub mod mods;
 pub mod overlay;
 pub mod paint;
+pub mod peds;
 pub mod png;
 #[cfg(windows)]
 pub mod poll;
+pub mod previews;
+pub mod probe;
 pub mod settings;
+pub mod spots;
 pub mod sysinfo;
 pub mod tree;
 mod vector;
+pub mod vehicles;
 
 pub use app::{
     App, Frame, VISIBLE, enabled, frame, is_open, preview, scale_for, set_height, set_output,

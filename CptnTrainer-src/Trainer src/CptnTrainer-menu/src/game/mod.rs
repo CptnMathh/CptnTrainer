@@ -34,6 +34,8 @@
 
 mod actions;
 mod mem;
+mod metaped;
+pub(super) mod money;
 mod natives;
 mod pattern;
 mod pe;
@@ -41,9 +43,12 @@ mod scriptthread;
 mod sites;
 
 pub(crate) use actions::{
-    esp_marks, esp_state, extra_saves, kept_toggles, noclip_on, renamable, rename_slot,
-    restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo, slot_suffix, speedo,
-    speedo_on, weapon_catalog,
+    SPEEDO_GEAR_DRIVE, esp_marks, esp_state, extra_saves, kept_toggles, noclip_on, renamable,
+    rename_slot,
+    restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo_colour,
+    set_speedo_mode, set_speedo_refresh, set_speedo_style, set_speedo_text_colour, set_speedo_units,
+    slot_suffix, speedo, speedo_colour, speedo_mode, speedo_refresh, speedo_style,
+    speedo_text_colour, speedo_units, Speedo, weapon_catalog,
 };
 
 /// The title module's base in this process, once the driver found it
@@ -89,7 +94,7 @@ fn version_string(path: &std::path::Path) -> Option<String> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
- // SAFETY: plain Win32 version queries on a null-terminated path.
+    // SAFETY: plain Win32 version queries on a null-terminated path.
     unsafe {
         let mut handle = 0u32;
         let size = GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle);
@@ -162,7 +167,6 @@ pub(crate) fn module_name() -> Option<String> {
 }
 
 /// The title module's base, or `None` before the driver found it.
-#[allow(dead_code)]
 pub(crate) fn module_base() -> Option<usize> {
     match MODULE_BASE.load(std::sync::atomic::Ordering::Relaxed) {
         0 => None,
@@ -198,10 +202,10 @@ impl Drop for HeldThreads {
 fn resume_all(ids: &[u32]) {
     use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
     for &id in ids {
- // SAFETY: opens the thread of this process for resume only.
+        // SAFETY: opens the thread of this process for resume only.
         let t = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, id) };
         if !t.is_null() {
- // SAFETY: resumes the suspended thread once.
+            // SAFETY: resumes the suspended thread once.
             unsafe {
                 ResumeThread(t);
                 windows_sys::Win32::Foundation::CloseHandle(t);
@@ -224,7 +228,7 @@ pub(crate) fn hold_threads() -> HeldThreads {
     }
     let me = unsafe { GetCurrentThreadId() };
     let mut ids = Vec::new();
- // SAFETY: a snapshot of this process's threads; the entry is ours.
+    // SAFETY: a snapshot of this process's threads; the entry is ours.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if snap as isize != -1 {
@@ -234,7 +238,7 @@ pub(crate) fn hold_threads() -> HeldThreads {
                 loop {
                     if entry.th32OwnerProcessID == GetCurrentProcessId() && entry.th32ThreadID != me
                     {
- // SAFETY: opens the thread for suspend only.
+                        // SAFETY: opens the thread for suspend only.
                         let t = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
                         if !t.is_null() {
                             SuspendThread(t);
@@ -263,7 +267,7 @@ fn find_module() -> Option<usize> {
         CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
         TH32CS_SNAPMODULE32,
     };
- // SAFETY: a snapshot of this process's modules.
+    // SAFETY: a snapshot of this process's modules.
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, 0) };
     if snap as isize == -1 {
         return None;
@@ -271,7 +275,7 @@ fn find_module() -> Option<usize> {
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
     let mut found = None;
- // SAFETY: filled by the snapshot calls.
+    // SAFETY: filled by the snapshot calls.
     unsafe {
         if Module32FirstW(snap, &mut entry) != 0 {
             loop {
@@ -281,9 +285,9 @@ fn find_module() -> Option<usize> {
                     .position(|&c| c == 0)
                     .unwrap_or(entry.szModule.len());
                 let name = String::from_utf16_lossy(&entry.szModule[..len]).to_ascii_lowercase();
- // Any port's image: `*-image-*.dll`, `darner-image-*.dll`,
- // `foxhound-image-*.dll`… the game's executable is always the
- // largest of them.
+                // Any port's image: `*-image-*.dll`, `darner-image-*.dll`,
+                // `foxhound-image-*.dll`… the game's executable is always the
+                // largest of them.
                 if name.contains("-image-")
                     && name.ends_with(".dll")
                     && found
@@ -341,26 +345,26 @@ pub fn start() {
         let spawned = std::thread::Builder::new()
             .name("CptnTrainer-game-actions".into())
             .spawn(|| {
- // The module is mapped before the first frame; give the loader
- // a moment, then look for up to two minutes.
+                // The module is mapped before the first frame; give the loader
+                // a moment, then look for up to two minutes.
                 for _ in 0..240 {
                     if actions::quit_requested() {
                         return;
                     }
                     if let Some((base, info)) = title_image() {
                         MODULE_BASE.store(base, std::sync::atomic::Ordering::Relaxed);
- // SAFETY: `base` is the mapped image `info` was parsed
- // from; `install` holds every other thread for its one
- // patch to the title's code.
+                        // SAFETY: `base` is the mapped image `info` was parsed
+                        // from; `install` holds every other thread for its one
+                        // patch to the title's code.
                         let (found, hooked) = unsafe {
                             sites::install(base, &info, actions::frame_hook as *const () as usize)
                         };
- // SAFETY: the sites were found in this image and the
- // hook is in (or `start` says why not); the natives'
- // scan only reads the image.
+                        // SAFETY: the sites were found in this image and the
+                        // hook is in (or `start` says why not); the natives'
+                        // scan only reads the image.
                         unsafe { actions::start(base, &info, found, hooked) };
- // The money scan is not started here: it runs only on
- // demand, when the menu first asks about the money.
+                        // The money scan is not started here: it runs only on
+                        // demand, when the menu first asks about the money.
                         return;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -385,8 +389,8 @@ pub fn start() {
 /// not be put back, in which case this module must stay loaded.
 pub fn shutdown() -> bool {
     actions::quit();
- // The module-wait thread, when it is still looking for the title:
- // it must not outlive the module it runs in.
+    // The module-wait thread, when it is still looking for the title:
+    // it must not outlive the module it runs in.
     if let Some(thread) = WAIT_THREAD
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -396,23 +400,23 @@ pub fn shutdown() -> bool {
     }
     #[cfg(windows)]
     unsafe {
- // The script-thread hook first: restored after the drain (the
- // drain's own natives need it), before the cheat-update hook —
- // an unrestored one jumps into this module's empty space every
- // frame once unloaded.
+        // The script-thread hook first: restored after the drain (the
+        // drain's own natives need it), before the cheat-update hook —
+        // an unrestored one jumps into this module's empty space every
+        // frame once unloaded.
         let scripts_clear = scriptthread::uninstall();
         let clean = sites::uninstall();
         if clean {
             std::thread::sleep(std::time::Duration::from_millis(250));
             sites::free_stub();
         }
- // Entries the title's deferred queue still holds must find a
- // `ret`, not this module's code, once it is gone.
+        // Entries the title's deferred queue still holds must find a
+        // `ret`, not this module's code, once it is gone.
         actions::quiet_closures();
- // A job still inside the module when it unmapped was the
- // uninject crash: staying loaded inert beats taking the game
- // down — the hooks are restored either way, so nothing of the
- // trainer shows any more.
+        // A job still inside the module when it unmapped was the
+        // uninject crash: staying loaded inert beats taking the game
+        // down — the hooks are restored either way, so nothing of the
+        // trainer shows any more.
         return clean && scripts_clear;
     }
     #[cfg(not(windows))]

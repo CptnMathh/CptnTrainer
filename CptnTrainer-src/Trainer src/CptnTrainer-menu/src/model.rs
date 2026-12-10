@@ -112,7 +112,7 @@ pub trait Backend {
         None
     }
     /// Left/Right reached item `id`: fetch what the scroll needs
-    /// (the wallet is scanned once).
+    /// (the wallet's memory scan runs here, once).
     fn wake(&self, _id: Id) {}
     /// Whether item `id`'s number or choice waits for Select: its
     /// arrows only move a pick shown on the row and Enter applies it —
@@ -420,7 +420,7 @@ impl Menu {
         Some(v)
     }
 
-    /// F3 / the pad's Y: the selected row in or out of the favourites.
+    /// F3 / the pad's right-stick click: the selected row in or out of the favourites.
     pub fn toggle_favourite(&mut self) -> bool {
         if !self.open || self.entry_typing() {
             return false;
@@ -499,6 +499,17 @@ impl Menu {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Closes the menu without toggling it back open. Whether anything changed.
+    pub fn close(&mut self) -> bool {
+        if !self.open {
+            return false;
+        }
+        self.close_entry();
+        self.open = false;
+        self.message = None;
+        true
     }
 
     /// Replaces the pages (the Lua mods' pages come and go at a reload).
@@ -1379,7 +1390,7 @@ impl Menu {
                 Err(why) => (why, true),
             },
             (None, None) if c.page == FAV_PAGE => (
-                crate::lang::tr("No favourites yet: F3 on any row (or the pad's Y) stars it — it leads its page and lands here.").into(),
+                crate::lang::tr("No favourites yet: F3 on any row (or the pad's right-stick click) stars it — it leads its page and lands here.").into(),
                 false,
             ),
             (None, None) if searching => (
@@ -1649,6 +1660,23 @@ mod tests {
         assert!(m.is_open());
         assert!(m.handle(Input::Toggle, &mut b));
         assert!(!m.is_open());
+    }
+
+    #[test]
+    fn close_only_closes_an_open_menu_once() {
+        let mut b = Fake::default();
+        let mut m = Menu::new(
+            vec![Page {
+                title: "P",
+                items: vec![Item::new("t", "T", "", Kind::Toggle)],
+            }],
+            3,
+        );
+        assert!(!m.close());
+        m.handle(Input::Toggle, &mut b);
+        assert!(m.close());
+        assert!(!m.is_open());
+        assert!(!m.close());
     }
 
     #[test]

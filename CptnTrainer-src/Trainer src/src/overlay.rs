@@ -43,7 +43,8 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, W
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt,
     ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    GetDC, GetStockObject, HBITMAP, HDC, ReleaseDC, SRCCOPY, SelectObject,
+    GetDC, GetMonitorInfoW, GetStockObject, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -75,6 +76,10 @@ const TICK: Duration = Duration::from_millis(8);
 const PC_TICK: Duration = Duration::from_millis(4);
 /// How often the game's window is found again (its rect can change).
 const FIND_EVERY: Duration = Duration::from_millis(500);
+/// How often the surfaces' relative order is verified while they are up.
+/// Doing it at pointer pace only floods the window system; ordering does
+/// not meaningfully change faster than this.
+const ORDER_EVERY: Duration = Duration::from_millis(100);
 /// The highlight band's slide is given up after this (as the GPU's).
 const AWAY: f32 = 0.25;
 
@@ -108,19 +113,35 @@ struct Surface {
     band: f32,
     place: (usize, usize, usize),
     last: Option<Instant>,
+    /// The band interval last composited into the bitmap.
+    composited_band: Option<(f32, f32)>,
     /// The picture version last uploaded.
     shown: u64,
+    /// Whether the window is visible. ShowWindow is only called on a real
+    /// transition: repeating it is a real window-system operation on every
+    /// platform, and a particularly expensive one under compatibility layers.
+    visible: bool,
+    /// Whether the presented window is cropped to the picture's visible
+    /// pixels. The HUD surface is the game's whole size while its content
+    /// is a few small panels: presented whole, the transparent window
+    /// occludes the game for the window system — with frame generation
+    /// (lsfg-vk) the swapchain then starves and the game stays black.
+    crop: bool,
+    /// The visible pixels' box in the bitmap, valid for `shown`.
+    bbox: Option<(i32, i32, i32, i32)>,
 }
 
 impl Surface {
-    fn new(title: &str) -> Option<Surface> {
+    fn new(title: &str, topmost: bool, crop: bool) -> Option<Surface> {
         unsafe {
-            // Not topmost: the surfaces are glued directly above the
-            // game's window in the z-order instead (see the loop), so
-            // other windows — browsers, capture tools — cover them
-            // like they cover the game.
+            // Interactive menu surfaces are topmost: activating another
+            // window and then the game must never put the game back over
+            // an open menu. Passive surfaces are not topmost; the loop
+            // glues those directly above the game instead.
+            let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let style = if topmost { style | WS_EX_TOPMOST } else { style };
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                style,
                 CLASS.as_ptr(),
                 wide(title).as_ptr(),
                 WS_POPUP,
@@ -139,7 +160,8 @@ impl Surface {
             // No display affinity: the surfaces stay in every capture —
             // screenshots and recordings show the menu like any other
             // window (the trainer's own screenshot hides them itself).
-            ShowWindow(hwnd, SW_HIDE);
+            // No initial ShowWindow: a window created without WS_VISIBLE is
+            // already hidden.
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             if dc.is_null() {
                 return None;
@@ -155,7 +177,11 @@ impl Surface {
                 band: 0.0,
                 place: (usize::MAX, 0, 0),
                 last: None,
+                composited_band: None,
                 shown: 0,
+                visible: false,
+                crop,
+                bbox: None,
             })
         }
     }
@@ -202,6 +228,7 @@ impl Surface {
         self.bits = bits.cast();
         self.width = width as i32;
         self.height = height as i32;
+        self.composited_band = None;
     }
 
     /// The band's top on this frame: snapped on a new page, scroll or a
@@ -233,24 +260,81 @@ impl Surface {
         let band = self.band_top(layers);
         let band_end = band + layers.row_height as f32;
         let animating = layers.rows > 0 && (band - layers.band_top() as f32).abs() > 0.5;
-        let moved = at != self.at
-            || self.width != layers.width as i32
-            || self.height != layers.height as i32;
-        if !moved && self.shown == version && !animating {
+        let current_band = (band, band_end);
+        let band_changed = self.composited_band != Some(current_band);
+        let resized = self.width != layers.width as i32 || self.height != layers.height as i32;
+        let moved = at != self.at || resized;
+        let same_picture = self.shown == version && !resized && self.composited_band.is_some();
+        if !moved && same_picture && !animating && !band_changed {
             return animating;
         }
         self.fit(layers.width, layers.height);
         if self.bits.is_null() {
             return animating;
         }
-        ShowWindow(self.hwnd, SW_SHOWNA);
-        composite(self.bits, layers, (band, band_end));
+        let mut pixels_changed = false;
+        if same_picture {
+            if animating || band_changed {
+                // Only the rows entering or leaving the moving band can
+                // differ from the bitmap already in the window. During a
+                // slide this is a few dozen rows instead of the whole panel.
+                let previous = self.composited_band.unwrap_or(current_band);
+                let top = previous.0.min(current_band.0);
+                let bottom = previous.1.max(current_band.1);
+                let y0 = (top.floor() as i32 - 1).max(0) as usize;
+                let y1 = (bottom.ceil() as i32 + 1).clamp(0, layers.height as i32) as usize;
+                composite_rows(self.bits, layers, current_band, y0, y1);
+                pixels_changed = true;
+            }
+            // A pure move needs the UpdateLayeredWindow call below, but no
+            // pixel copy at all: the bitmap already contains this picture.
+        } else {
+            composite(self.bits, layers, current_band);
+            pixels_changed = true;
+        }
+        // The crop surfaces (the HUD): the window is cut to what is really
+        // painted instead of spanning the game. A fully transparent frame
+        // shows no window at all. The box is rescanned only when pixels
+        // changed; a pure move reuses it.
+        let mut origin = (0, 0);
+        let mut extent = (self.width, self.height);
+        if self.crop {
+            if pixels_changed || self.bbox.is_none() {
+                self.bbox = unsafe { alpha_bbox(self.bits, self.width, self.height) };
+            }
+            let Some((x0, y0, x1, y1)) = self.bbox else {
+                // Nothing painted: no window. The picture's bookkeeping is
+                // still kept — without it the same empty frame would be
+                // composited and scanned again on every tick instead of
+                // hitting the early return above like any quiet frame.
+                if self.visible {
+                    ShowWindow(self.hwnd, SW_HIDE);
+                    self.visible = false;
+                }
+                self.at = at;
+                self.shown = version;
+                self.composited_band = Some(current_band);
+                return animating;
+            };
+            origin = (x0, y0);
+            extent = ((x1 - x0).max(1), (y1 - y0).max(1));
+        }
+        if !self.visible {
+            ShowWindow(self.hwnd, SW_SHOWNA);
+            self.visible = true;
+        }
         let size = SIZE {
-            cx: self.width,
-            cy: self.height,
+            cx: extent.0,
+            cy: extent.1,
         };
-        let dst = POINT { x: at.0, y: at.1 };
-        let src = POINT { x: 0, y: 0 };
+        let dst = POINT {
+            x: at.0 + origin.0,
+            y: at.1 + origin.1,
+        };
+        let src = POINT {
+            x: origin.0,
+            y: origin.1,
+        };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
@@ -270,15 +354,21 @@ impl Surface {
         );
         self.at = at;
         self.shown = version;
+        self.composited_band = Some(current_band);
         animating
     }
 
-    /// Hides the window.
+    /// Hides the window when it is not already hidden.
     fn hide(&mut self) {
-        unsafe {
-            ShowWindow(self.hwnd, SW_HIDE);
+        if self.visible {
+            unsafe {
+                ShowWindow(self.hwnd, SW_HIDE);
+            }
+            self.visible = false;
         }
         self.shown = 0;
+        self.composited_band = None;
+        self.bbox = None;
         self.at = (i32::MIN, i32::MIN);
     }
 }
@@ -296,27 +386,18 @@ pub fn run() {
     unsafe {
         timeBeginPeriod(1);
         register_class();
-        let Some(menu) = Surface::new("CptnTrainer menu") else {
+        let Some(menu) = Surface::new("CptnTrainer menu", true, false) else {
             return;
         };
-        let Some(mods) = Surface::new("CptnTrainer overlay") else {
+        let Some(mods) = Surface::new("CptnTrainer overlay", false, true) else {
             return;
         };
-        let Some(pointer) = Surface::new("CptnTrainer pointer") else {
+        let Some(pointer) = Surface::new("CptnTrainer pointer", true, false) else {
             return;
         };
-        // The menu's surface stays above the mods' panels' (both are
-        // topmost): the mods' window is inserted right under the menu's,
-        // once — reordering every frame would flicker against presents.
-        SetWindowPos(
-            mods.hwnd,
-            menu.hwnd,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
+        // Menu and pointer are topmost, so they are already above the
+        // passive mods surface by z-order band; no cross-band ordering is
+        // needed here.
         hooks::install();
         knobs::provide_screenshots();
         knobs::provide_uninject();
@@ -333,20 +414,27 @@ pub fn run() {
         let mut game = GameWindow::default();
         let mut last_find = Instant::now() - FIND_EVERY;
         let mut last_z = Instant::now() - FIND_EVERY;
-        let mut surfaces_topmost = false;
+        let mut last_order = Instant::now() - ORDER_EVERY;
+        let mut mods_topmost = false;
         let mut had_window = false;
+        let mut capture_excluded = false;
+        let mut scaler: Option<RECT> = None;
+        let mut scaler_gone = 0u32;
         loop {
             if cptn_trainer_menu::knobs::uninject_asked() {
                 break;
             }
             // The New PC menu follows the mouse: a faster beat while up.
             let pc_up = knobs::pc_open();
-            if pc_up {
+            if pc_up && title_in_front() {
                 // The title's confinement is lifted every beat, whether
                 // the import detours reached its ClipCursor or not: a
                 // dynamically resolved lock is undone at most a beat
                 // after the title re-applies it — the pointer stays the
-                // player's for the menu's whole life.
+                // player's for the menu's whole life. Only the foreground
+                // title owns the clip: while another window is in front a
+                // focus change or that window may own it instead, and the
+                // trainer must not fight them.
                 // SAFETY: a plain call with a null rectangle (unclip).
                 windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null());
             }
@@ -367,6 +455,60 @@ pub fn run() {
                     }
                     _ => {}
                 }
+                // A scaler's output (Lossless Scaling) photographs the
+                // game window's area with the surfaces in it and shows
+                // that copy scaled up next to the real windows — the
+                // doubled, blurry menu. Only while such an output covers
+                // the game are the surfaces out of captures: screenshots
+                // and recordings keep them the rest of the time.
+                let detected = game.hwnd.and_then(|hwnd| scaler_output(hwnd));
+                // Only a real blow-up counts: an output no larger than
+                // the game itself scales nothing — there is no doubled
+                // picture to fix then, and the view must never jump for
+                // a look-alike fullscreen window (another app's overlay).
+                let detected = match (detected, game.rect) {
+                    (Some(out), Some((_, _, gw, gh))) if gw > 0 && gh > 0 => {
+                        let ow = (out.right - out.left) as f32;
+                        let oh = (out.bottom - out.top) as f32;
+                        if (ow / gw as f32).min(oh / gh as f32) < 1.15 {
+                            None
+                        } else {
+                            Some(out)
+                        }
+                    }
+                    (other, _) => other,
+                };
+                // The output's z-order can drop under the game for a
+                // scan (a click, a focus change): scaling is held until
+                // a few scans in a row see it gone, so the surfaces'
+                // place and size never flap — a flapping view is a HUD
+                // that appears and disappears.
+                if detected.is_some() {
+                    scaler = detected;
+                    scaler_gone = 0;
+                } else if scaler.is_some() {
+                    scaler_gone += 1;
+                    if scaler_gone >= 3 {
+                        scaler = None;
+                    }
+                }
+                let scaling = scaler.is_some();
+                if scaling != capture_excluded {
+                    capture_excluded = scaling;
+                    let affinity = if scaling {
+                        WDA_EXCLUDEFROMCAPTURE
+                    } else {
+                        WDA_NONE
+                    };
+                    for surface in [&overlay.menu, &overlay.mods, &overlay.pointer] {
+                        SetWindowDisplayAffinity(surface.hwnd, affinity);
+                    }
+                    log(if scaling {
+                        "scaler output over the game: surfaces excluded from capture"
+                    } else {
+                        "no scaler over the game: surfaces capturable"
+                    });
+                }
             }
             let Some(rect) = game.rect else {
                 overlay.menu.hide();
@@ -375,16 +517,29 @@ pub fn run() {
                 knobs::set_game_rect(None);
                 continue;
             };
+            // What the surfaces dress. Normally the game's own client
+            // area; while a scaler blows the game up over its output,
+            // the scaled picture instead — the small window behind the
+            // output is not what the player looks at. Everything is
+            // proportional to this rectangle (the fonts rasterize
+            // crisply at every size), so the menu and panels land on
+            // the scaled game at the scaled size. Only the screenshots
+            // keep the real window's rectangle: the capture reads the
+            // window itself, not the scaler's picture.
+            let view = match scaler {
+                Some(out) => scaled_view(rect, out),
+                None => rect,
+            };
             // The mouse hook keeps only what lands inside this window.
             knobs::set_game_rect(Some((
-                rect.0,
-                rect.1,
-                rect.0 + rect.2 as i32,
-                rect.1 + rect.3 as i32,
+                view.0,
+                view.1,
+                view.0 + view.2 as i32,
+                view.1 + view.3 as i32,
             )));
-            let height = rect.3.max(1);
+            let height = view.3.max(1);
             cptn_trainer_menu::set_height(height);
-            cptn_trainer_menu::set_output(rect.2, height);
+            cptn_trainer_menu::set_output(view.2, height);
             let work = cptn_trainer_menu::work();
             if work & knobs::SHOT != 0 {
                 // Out of the shot: the surfaces would photograph themselves.
@@ -402,8 +557,8 @@ pub fn run() {
                 let scale = frame.layers.scale;
                 let (left, top) = paint::origin();
                 let at = (
-                    rect.0 + (left * scale).round() as i32,
-                    rect.1 + (top * scale).round() as i32,
+                    view.0 + (left * scale).round() as i32,
+                    view.1 + (top * scale).round() as i32,
                 );
                 overlay.menu.present(&frame.layers, frame.version, at);
                 knobs::set_menu_at(Some(at));
@@ -417,9 +572,9 @@ pub fn run() {
             // read from the cursor every beat — the menu's picture is
             // never uploaded again for it.
             let mut pointer_now = false;
-            if shown_now && knobs::pc_layout() && title_in_front() {
+            if shown_now && knobs::pc_layout() {
                 let mut p = POINT { x: 0, y: 0 };
-                let (gx, gy, gw, gh) = (rect.0, rect.1, rect.2 as i32, rect.3 as i32);
+                let (gx, gy, gw, gh) = (view.0, view.1, view.2 as i32, view.3 as i32);
                 if GetCursorPos(&mut p) != 0
                     && p.x >= gx
                     && p.y >= gy
@@ -441,17 +596,20 @@ pub fn run() {
             if !pointer_now {
                 overlay.pointer.hide();
             }
+            let order_due = last_order.elapsed() >= ORDER_EVERY;
+            if order_due {
+                last_order = Instant::now();
+            }
             // Right above the menu, always.
-            if pointer_now && GetWindow(overlay.menu.hwnd, GW_HWNDPREV) != overlay.pointer.hwnd {
+            if pointer_now
+                && order_due
+                && GetWindow(overlay.menu.hwnd, GW_HWNDPREV) != overlay.pointer.hwnd
+            {
                 let above = GetWindow(overlay.menu.hwnd, GW_HWNDPREV);
                 SetWindowPos(
                     overlay.pointer.hwnd,
                     if above.is_null() {
-                        if surfaces_topmost {
-                            HWND_TOPMOST
-                        } else {
-                            HWND_TOP
-                        }
+                        HWND_TOPMOST
                     } else {
                         above
                     },
@@ -462,14 +620,14 @@ pub fn run() {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING,
                 );
             }
-            // The mods' and FPS panel's drawing, on its own origin.
+            // The mods' and HUD drawing, on its own origin.
             let mut mods_now = false;
             if work & knobs::LUA_DRAW != 0
                 && let Some(frame) = cptn_trainer_menu::overlay::frame()
             {
                 let at = match frame.origin {
-                    Some((x, y)) => (rect.0 + x, rect.1 + y),
-                    None => (rect.0, rect.1),
+                    Some((x, y)) => (view.0 + x, view.1 + y),
+                    None => (view.0, view.1),
                 };
                 overlay.mods.present(&frame.layers, frame.version, at);
                 mods_now = true;
@@ -481,7 +639,7 @@ pub fn run() {
             // Checked, not forced: `GW_HWNDPREV` answers the window above
             // the mods' one; only a real disorder earns a SetWindowPos,
             // so presents never fight a constant reinsert.
-            if shown_now && mods_now {
+            if shown_now && mods_now && order_due && game.topmost {
                 if GetWindow(overlay.mods.hwnd, GW_HWNDPREV) != overlay.menu.hwnd {
                     SetWindowPos(
                         overlay.mods.hwnd,
@@ -509,39 +667,35 @@ pub fn run() {
                 && let Some(game_hwnd) = game.hwnd
             {
                 last_z = Instant::now();
-                // Band match: a topmost game needs topmost surfaces (a
-                // normal window can never sit above it); a normal game
-                // gets the surfaces glued right over it instead.
-                if game.topmost != surfaces_topmost {
-                    surfaces_topmost = game.topmost;
-                    for hwnd in [overlay.menu.hwnd, overlay.mods.hwnd, overlay.pointer.hwnd] {
-                        SetWindowPos(
-                            hwnd,
-                            if game.topmost {
-                                HWND_TOPMOST
-                            } else {
-                                HWND_NOTOPMOST
-                            },
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE
-                                | SWP_NOSIZE
-                                | SWP_NOACTIVATE
-                                | SWP_NOREDRAW
-                                | SWP_NOSENDCHANGING,
-                        );
-                    }
+                // Band match: a topmost game needs a topmost passive
+                // surface (a normal window can never sit above it). The
+                // menu and pointer stay topmost independently: an open
+                // menu must survive focus changes instead of falling
+                // behind the game.
+                if game.topmost != mods_topmost {
+                    mods_topmost = game.topmost;
+                    SetWindowPos(
+                        overlay.mods.hwnd,
+                        if game.topmost {
+                            HWND_TOPMOST
+                        } else {
+                            HWND_NOTOPMOST
+                        },
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE
+                            | SWP_NOSIZE
+                            | SWP_NOACTIVATE
+                            | SWP_NOREDRAW
+                            | SWP_NOSENDCHANGING,
+                    );
                 }
-                if !game.topmost && (shown_now || mods_now) {
-                    let bottom = if mods_now {
-                        overlay.mods.hwnd
-                    } else {
-                        overlay.menu.hwnd
-                    };
-                    if GetWindow(bottom, GW_HWNDNEXT) != game_hwnd {
-                        let above = GetWindow(game_hwnd, GW_HWNDPREV);
+                if !game.topmost && mods_now {
+                    let bottom = overlay.mods.hwnd;
+                    if next_visible_after(bottom) != game_hwnd {
+                        let above = visible_above(game_hwnd);
                         if !above.is_null() && above != bottom {
                             SetWindowPos(
                                 bottom,
@@ -607,6 +761,32 @@ pub fn run() {
     }
 }
 
+/// The next visible window under `hwnd` in the z-order. Hidden windows
+/// keep z-order slots but neither paint nor occlude; the trainer's menu
+/// surfaces stay topmost even while hidden, so ordering decisions must
+/// look through them.
+/// # Safety
+/// Plain window queries.
+unsafe fn next_visible_after(hwnd: HWND) -> HWND {
+    let mut at = GetWindow(hwnd, GW_HWNDNEXT);
+    while !at.is_null() && IsWindowVisible(at) == 0 {
+        at = GetWindow(at, GW_HWNDNEXT);
+    }
+    at
+}
+
+/// The nearest visible window above `hwnd` in the z-order, or null when
+/// `hwnd` is the top visible window of its band.
+/// # Safety
+/// Plain window queries.
+unsafe fn visible_above(hwnd: HWND) -> HWND {
+    let mut at = GetWindow(hwnd, GW_HWNDPREV);
+    while !at.is_null() && IsWindowVisible(at) == 0 {
+        at = GetWindow(at, GW_HWNDPREV);
+    }
+    at
+}
+
 /// Whether the window in front is the title's (one of this process's).
 fn title_in_front() -> bool {
     let mut process = 0;
@@ -647,27 +827,71 @@ unsafe fn unload() {
 /// `UpdateLayeredWindow` wants): each row takes the selected layer inside
 /// the highlight band, the other outside it.
 /// # Safety
-/// `out` is the surface's `width`x`height` bitmap; `layers.pixels` holds
-/// `height` rows of `2 * width` RGBA pixels.
-unsafe fn composite(out: *mut u8, layers: &Layers, band: (f32, f32)) {
+/// `out` is the surface's `width`x`height` bitmap; each layer holds
+/// `width * height` RGBA pixels. Writes rows `y0..y1` only.
+/// # Safety
+/// `out` must be the surface's bitmap memory, large enough for the layer.
+unsafe fn composite_rows(
+    out: *mut u8,
+    layers: &Layers,
+    band: (f32, f32),
+    y0: usize,
+    y1: usize,
+) {
     let w = layers.width as usize;
     let h = layers.height as usize;
-    let src = layers.pixels.as_ptr();
-    for y in 0..h {
-        let layer = usize::from(layers.rows > 0 && band.0 <= y as f32 && (y as f32) < band.1);
+    for y in y0..y1.min(h) {
+        let selected = layers.rows > 0 && band.0 <= y as f32 && (y as f32) < band.1;
+        let src = if selected {
+            layers.selected.as_ptr()
+        } else {
+            layers.normal.as_ptr()
+        };
         for x in 0..w {
-            // SAFETY: forwarded from this function's contract.
-            let p = unsafe { src.add((y * 2 * w + layer * w + x) * 4) };
-            // SAFETY: forwarded from this function's contract.
-            let d = unsafe { out.add((y * w + x) * 4) };
+            let at = (y * w + x) * 4;
+            // SAFETY: the layers are exactly width*height RGBA pixels and
+            // `out` is the matching bitmap. Windows targets are little-endian:
+            // one unaligned u32 swaps R and B without four byte-wise copies.
             unsafe {
-                *d = *p.add(2);
-                *d.add(1) = *p.add(1);
-                *d.add(2) = *p.add(0);
-                *d.add(3) = *p.add(3);
+                let p = (src.add(at) as *const u32).read_unaligned();
+                let bgra = (p & 0xff00_ff00) | ((p & 0x0000_00ff) << 16) | ((p >> 16) & 0x0000_00ff);
+                (out.add(at) as *mut u32).write_unaligned(bgra);
             }
         }
     }
+}
+
+/// Composite the whole picture.
+/// # Safety
+/// As [`composite_rows`].
+unsafe fn composite(out: *mut u8, layers: &Layers, band: (f32, f32)) {
+    composite_rows(out, layers, band, 0, layers.height as usize);
+}
+
+/// The bounding box `(x0, y0, x1, y1)` of the bitmap's visible pixels,
+/// or `None` when every pixel is transparent. The bitmap is premultiplied
+/// BGRA: a fully transparent pixel is all zero, so one u32 test answers
+/// both color and alpha at once. The scan is a memory-linear pass, far
+/// cheaper than the composite write that precedes it.
+/// # Safety
+/// `bits` is the surface's `width`x`height` 32-bit bitmap.
+unsafe fn alpha_bbox(bits: *const u8, width: i32, height: i32) -> Option<(i32, i32, i32, i32)> {
+    let (w, h) = (width.max(0) as usize, height.max(0) as usize);
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+    for y in 0..h {
+        // SAFETY: the bitmap is w*h u32 pixels; row y is inside it.
+        let row = unsafe { bits.add(y * w * 4) } as *const u32;
+        for x in 0..w {
+            // SAFETY: x is inside the row.
+            if unsafe { row.add(x).read_unaligned() } != 0 {
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0).then_some((x0 as i32, y0 as i32, x1 as i32, y1 as i32))
 }
 
 /// The game's window: its client area's screen rectangle, found again
@@ -747,6 +971,98 @@ fn client_rect(hwnd: HWND) -> Option<(i32, i32, u32, u32)> {
             (rc.bottom - rc.top).max(0) as u32,
         ))
     }
+}
+
+/// Whether `win` covers the whole monitor rectangle (a few pixels of
+/// slack: fullscreen outputs are borderless but not always exact).
+fn covers_monitor(win: RECT, mon: RECT) -> bool {
+    const SLACK: i32 = 8;
+    win.left <= mon.left + SLACK
+        && win.top <= mon.top + SLACK
+        && win.right >= mon.right - SLACK
+        && win.bottom >= mon.bottom - SLACK
+}
+
+/// `scaler_output`'s enumeration state, passed through the callback's
+/// lparam.
+struct Scan {
+    /// The game's window: the scan stops there — windows under it do
+    /// not cover it.
+    game: HWND,
+    /// The monitor rectangle a scaler's output fills.
+    monitor: RECT,
+    /// This process (the game and the trainer's own surfaces share it).
+    pid: u32,
+    /// The covering output's rectangle once found.
+    found: Option<RECT>,
+}
+
+/// `EnumWindows`' callback for [`scaler_output`]. Enumeration is in
+/// z-order, top first: the scan only looks at what sits above the game.
+unsafe extern "system" fn above_scan(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let scan = &mut *(lparam as *mut Scan);
+    if scan.found.is_some() || hwnd == scan.game {
+        return 0;
+    }
+    let mut theirs = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut theirs);
+    if theirs == scan.pid || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return 1;
+    }
+    let mut rc = RECT::default();
+    if GetWindowRect(hwnd, &mut rc) != 0 && covers_monitor(rc, scan.monitor) {
+        scan.found = Some(rc);
+        return 0;
+    }
+    1
+}
+
+/// The rectangle of a foreign fullscreen window covering the game's
+/// monitor above the game's window — a scaler's output, as Lossless
+/// Scaling's is when it scales — if there is one. Anything overlapping
+/// the game window, the trainer's surfaces included, is then
+/// photographed into the scaled picture and shown twice on screen:
+/// once baked in and scaled up (blurry), once as the real crisp
+/// windows. While this is on the surfaces are excluded from capture,
+/// which kills the baked copy, and they dress the scaled picture
+/// instead of the hidden window; the rest of the time they stay in
+/// every capture like any window.
+fn scaler_output(game: HWND) -> Option<RECT> {
+    unsafe {
+        let monitor = MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..std::mem::zeroed()
+        };
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        let mut scan = Scan {
+            game,
+            monitor: info.rcMonitor,
+            pid: GetCurrentProcessId(),
+            found: None,
+        };
+        EnumWindows(Some(above_scan), &mut scan as *mut Scan as LPARAM);
+        scan.found
+    }
+}
+
+/// Where the game's picture lands inside a scaler's output, the
+/// scalers' aspect-preserving default: the window scaled uniformly as
+/// large as fits, centered (black bars fill what is left).
+fn scaled_view(rect: (i32, i32, u32, u32), out: RECT) -> (i32, i32, u32, u32) {
+    let (gw, gh) = (rect.2 as f32, rect.3 as f32);
+    let (ow, oh) = ((out.right - out.left) as f32, (out.bottom - out.top) as f32);
+    if gw <= 0.0 || gh <= 0.0 || ow <= 1.0 || oh <= 1.0 {
+        return rect;
+    }
+    let scale = (ow / gw).min(oh / gh);
+    let w = (gw * scale).round().max(1.0);
+    let h = (gh * scale).round().max(1.0);
+    let x = out.left as f32 + (ow - w) / 2.0;
+    let y = out.top as f32 + (oh - h) / 2.0;
+    (x.round() as i32, y.round() as i32, w as u32, h as u32)
 }
 
 /// A screenshot asked for from the menu: the game's client area, saved
@@ -955,4 +1271,162 @@ fn wide(text: &str) -> Vec<u16> {
 /// The DLL is up (logged once, for the injector's benefit too).
 pub(crate) fn started() {
     log("loaded");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn scaled_view_places_the_blown_up_picture() {
+        let out = RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        };
+        // 1920x1080 scaled to a 2560x1440 output: same aspect, fills.
+        assert_eq!(scaled_view((320, 180, 1920, 1080), out), (0, 0, 2560, 1440));
+        // 1280x720: same aspect at exactly half — fills too.
+        assert_eq!(scaled_view((100, 100, 1280, 720), out), (0, 0, 2560, 1440));
+        // A 4:3 window keeps its aspect: pillarboxed in the middle.
+        assert_eq!(scaled_view((0, 0, 1024, 768), out), (320, 0, 1920, 1440));
+        // An output not at the origin (second monitor) offsets the view.
+        let out2 = RECT {
+            left: 2560,
+            top: 0,
+            right: 5120,
+            bottom: 1440,
+        };
+        assert_eq!(scaled_view((0, 0, 1024, 768), out2), (2880, 0, 1920, 1440));
+        // A degenerate size never divides by zero: the real rect stays.
+        assert_eq!(scaled_view((5, 6, 0, 0), out), (5, 6, 0, 0));
+    }
+
+    #[test]
+    fn covers_monitor_reads_a_fullscreen_output() {
+        let mon = RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        };
+        let rect = |l, t, r, b| RECT {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+        };
+        // The scaler's exact fullscreen output, and one a few pixels
+        // over or under (borderless outputs are not always exact).
+        assert!(covers_monitor(rect(0, 0, 2560, 1440), mon));
+        assert!(covers_monitor(rect(-2, -2, 2562, 1442), mon));
+        assert!(covers_monitor(rect(2, 2, 2558, 1438), mon));
+        // A maximized window above a visible taskbar is not fullscreen:
+        // it must not read as a scaler's output.
+        assert!(!covers_monitor(rect(0, 0, 2560, 1392), mon));
+        // The game's own windowed rectangle is not one either.
+        assert!(!covers_monitor(rect(320, 180, 2240, 1260), mon));
+        // On a second monitor the monitor rectangle is offset.
+        let mon2 = RECT {
+            left: 2560,
+            top: 0,
+            right: 5120,
+            bottom: 1440,
+        };
+        assert!(covers_monitor(rect(2560, 0, 5120, 1440), mon2));
+        assert!(!covers_monitor(rect(0, 0, 2560, 1440), mon2));
+    }
+
+    #[test]
+    fn alpha_bbox_frames_only_the_visible_pixels() {
+        // 8x8, one visible pixel at (5, 2) and one at (2, 6): the box is
+        // (2, 2)-(6, 7). Premultiplied invisible pixels are all zero.
+        let mut bmp = vec![0u8; 8 * 8 * 4];
+        let put = |bmp: &mut Vec<u8>, x: usize, y: usize| {
+            let at = (y * 8 + x) * 4;
+            bmp[at + 3] = 200;
+        };
+        put(&mut bmp, 5, 2);
+        put(&mut bmp, 2, 6);
+        assert_eq!(
+            unsafe { alpha_bbox(bmp.as_ptr(), 8, 8) },
+            Some((2, 2, 6, 7))
+        );
+        // An empty frame has no box: the surface hides instead of
+        // covering the game with a transparent window.
+        assert_eq!(unsafe { alpha_bbox(vec![0u8; 8 * 8 * 4].as_ptr(), 8, 8) }, None);
+        // A colorless-but-present alpha counts (black text pixels).
+        let mut dark = vec![0u8; 4 * 4];
+        dark[3] = 255;
+        assert_eq!(unsafe { alpha_bbox(dark.as_ptr(), 2, 2) }, Some((0, 0, 1, 1)));
+    }
+
+    fn test_layers() -> Layers {
+        let mut normal = Vec::new();
+        let mut selected = Vec::new();
+        for y in 0..4u8 {
+            for x in 0..2u8 {
+                normal.extend_from_slice(&[10 + y, 20 + x, 30, 240]);
+                selected.extend_from_slice(&[110 + y, 120 + x, 130, 250]);
+            }
+        }
+        Layers {
+            width: 2,
+            height: 4,
+            normal: Arc::new(normal),
+            selected: Arc::new(selected),
+            rows_top: 1,
+            row_height: 1,
+            rows: 1,
+            highlight: 0,
+            ..Layers::default()
+        }
+    }
+
+    #[test]
+    fn composite_swaps_rgba_to_bgra_and_picks_the_band_layer() {
+        let layers = test_layers();
+        let mut out = vec![0u8; 2 * 4 * 4];
+        unsafe { composite_rows(out.as_mut_ptr(), &layers, (1.0, 2.0), 0, 4) };
+        // Row 0 is the normal layer, RGBA [10, 20, 30, 240] as BGRA.
+        assert_eq!(&out[..4], &[30, 20, 10, 240]);
+        // Row 1 is inside the highlight band and uses the selected layer.
+        let at = (1 * 2 * 4) as usize;
+        assert_eq!(&out[at..at + 4], &[130, 120, 111, 250]);
+    }
+
+    #[test]
+    fn composite_rows_leaves_rows_outside_its_range_untouched() {
+        let layers = test_layers();
+        let mut out = vec![77u8; 2 * 4 * 4];
+        unsafe { composite_rows(out.as_mut_ptr(), &layers, (1.0, 2.0), 1, 2) };
+        assert!(out[..2 * 4].iter().all(|&b| b == 77));
+        assert!(out[2 * 2 * 4..].iter().all(|&b| b == 77));
+    }
+
+    #[test]
+    fn partial_band_updates_match_a_full_recomposite() {
+        let layers = test_layers();
+        for (old, new) in [
+            ((1.0, 2.0), (1.4, 2.4)),
+            ((1.8, 2.8), (0.7, 1.7)),
+            ((0.2, 1.2), (2.6, 3.6)),
+            ((-1.0, 0.5), (3.5, 5.0)),
+        ] {
+            let mut actual = vec![0u8; 2 * 4 * 4];
+            let mut expected = vec![0u8; 2 * 4 * 4];
+            unsafe {
+                composite_rows(actual.as_mut_ptr(), &layers, old, 0, 4);
+                composite_rows(expected.as_mut_ptr(), &layers, new, 0, 4);
+                let top = old.0.min(new.0);
+                let bottom = old.1.max(new.1);
+                let y0 = (top.floor() as i32 - 1).max(0) as usize;
+                let y1 = (bottom.ceil() as i32 + 1).clamp(0, layers.height as i32) as usize;
+                composite_rows(actual.as_mut_ptr(), &layers, new, y0, y1);
+            }
+            assert_eq!(actual, expected, "old {old:?}, new {new:?}");
+        }
+    }
 }

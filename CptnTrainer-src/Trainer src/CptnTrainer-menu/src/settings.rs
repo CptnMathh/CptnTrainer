@@ -97,6 +97,14 @@ pub fn flag(pairs: &[(String, String)], key: &str) -> bool {
     get(pairs, key).is_some_and(|v| matches!(v, "1" | "true" | "on"))
 }
 
+/// A numeric setting that used to be a boolean: the number wins when it
+/// parses, while the old `1/true/on` values migrate to index 1.
+pub fn index_or_flag(pairs: &[(String, String)], key: &str) -> usize {
+    get(pairs, key)
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| usize::from(flag(pairs, key)))
+}
+
 /// Writes the whole settings file from the live values: the menu's
 /// position and the three toggles. Called whenever one of them changes.
 pub fn save_current() {
@@ -107,17 +115,26 @@ pub fn save_current() {
         ("menu_top".into(), format!("{top}")),
         ("menu_side".into(), format!("{side}")),
         (
-            "fps_panel".into(),
-            on(crate::knobs::FPS_HUD.get().unwrap_or(false)),
-        ),
-        (
             "details_panel".into(),
             on(crate::knobs::DETAILS_HUD.get().unwrap_or(false)),
         ),
         ("logs".into(), on(logs_on())),
     ];
     #[cfg(windows)]
-    lines.push(("speedo".into(), on(crate::game::speedo_on())));
+    {
+        lines.push(("speedo".into(), crate::game::speedo_mode().to_string()));
+        lines.push(("speedo_style".into(), crate::game::speedo_style().to_string()));
+        lines.push(("speedo_colour".into(), crate::game::speedo_colour().to_string()));
+        lines.push((
+            "speedo_text_colour".into(),
+            crate::game::speedo_text_colour().to_string(),
+        ));
+        lines.push(("speedo_units".into(), crate::game::speedo_units().to_string()));
+        lines.push((
+            "speedo_refresh".into(),
+            crate::game::speedo_refresh().to_string(),
+        ));
+    }
     #[cfg(windows)]
     {
         let (esp_mode, esp_range) = crate::game::esp_state();
@@ -224,5 +241,22 @@ pub fn save(lines: &[(String, String)]) {
     }
     if let Ok(mut file) = std::fs::File::create(&path) {
         let _ = file.write_all(text.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::index_or_flag;
+
+    #[test]
+    fn numeric_settings_migrate_their_old_boolean_values() {
+        let pairs = |v: &str| vec![("speedo".to_owned(), v.to_owned())];
+        assert_eq!(index_or_flag(&pairs("0"), "speedo"), 0);
+        assert_eq!(index_or_flag(&pairs("1"), "speedo"), 1);
+        assert_eq!(index_or_flag(&pairs("2"), "speedo"), 2);
+        assert_eq!(index_or_flag(&pairs("true"), "speedo"), 1);
+        assert_eq!(index_or_flag(&pairs("on"), "speedo"), 1);
+        assert_eq!(index_or_flag(&pairs("off"), "speedo"), 0);
+        assert_eq!(index_or_flag(&[], "speedo"), 0);
     }
 }

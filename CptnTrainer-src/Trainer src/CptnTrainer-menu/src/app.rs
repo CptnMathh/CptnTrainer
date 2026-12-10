@@ -85,9 +85,6 @@ fn trainer_env() -> bool {
 /// change under a running process; this can).
 static TRAINER_ON: AtomicBool = AtomicBool::new(true);
 
-/// The FPS panel's switch (`display.panel`): the menu's own, always there.
-static FPS_HUD_ON: AtomicBool = AtomicBool::new(false);
-
 /// Whether the trainer's cheats may run this instant: `CPTNTRAINER_TRAINER`
 /// allows it and the Settings switch is on. The menu itself stays
 /// reachable either way, so the switch can be flipped back.
@@ -187,7 +184,7 @@ pub(crate) fn quit_requested() -> bool {
     QUIT.load(Ordering::Relaxed)
 }
 
-/// Stops the menu's and the FPS panel's threads and waits for them: the
+/// Stops the menu's and the HUD threads and waits for them: the
 /// injected build calls it before it restores the title and unloads.
 /// The game actions' side is [`crate::game::shutdown`]'s.
 pub fn shutdown() {
@@ -216,13 +213,6 @@ pub fn start() {
         return;
     }
     STARTED.call_once(|| {
-        knobs::FPS_HUD.provide(
-            || FPS_HUD_ON.load(Ordering::Relaxed),
-            |on| {
-                FPS_HUD_ON.store(on, Ordering::Relaxed);
-                Ok(())
-            },
-        );
         knobs::DETAILS_HUD.provide(
             || DETAILS_HUD_ON.load(Ordering::Relaxed),
             |on| {
@@ -234,10 +224,36 @@ pub fn start() {
         // the log toggle back on as they were left; the menu's position
         // loads on its first read.
         let saved = crate::settings::load();
-        let _ = knobs::FPS_HUD.set(crate::settings::flag(&saved, "fps_panel"));
         let _ = knobs::DETAILS_HUD.set(crate::settings::flag(&saved, "details_panel"));
         #[cfg(windows)]
-        crate::game::set_speedo(crate::settings::flag(&saved, "speedo"));
+        {
+            crate::game::set_speedo_mode(crate::settings::index_or_flag(&saved, "speedo"));
+            crate::game::set_speedo_style(
+                crate::settings::get(&saved, "speedo_style")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(1),
+            );
+            crate::game::set_speedo_colour(
+                crate::settings::get(&saved, "speedo_colour")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0),
+            );
+            crate::game::set_speedo_text_colour(
+                crate::settings::get(&saved, "speedo_text_colour")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(5),
+            );
+            crate::game::set_speedo_units(
+                crate::settings::get(&saved, "speedo_units")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0),
+            );
+            crate::game::set_speedo_refresh(
+                crate::settings::get(&saved, "speedo_refresh")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(2),
+            );
+        }
         #[cfg(windows)]
         crate::game::set_esp(
             crate::settings::get(&saved, "esp_mode")
@@ -409,96 +425,115 @@ fn separator(cmds: &mut Vec<crate::overlay::Cmd>, x: f32, y: f32, w: f32) {
     });
 }
 
-/// The FPS panel's thread: twice a second it publishes the corner drawing
-/// ([`crate::overlay`]) while `display.panel` is on, and clears it when
-/// off; `display.details` adds the big diagnostic readout under it.
+/// The HUD thread: it publishes the boot note, notices, noclip hints,
+/// speedometer, ESP and the optional details readout through [`crate::overlay`].
 #[cfg(windows)]
 fn hud() {
     use crate::overlay::{Cmd, publish};
     use crate::probe;
     // The boot note: once per launch, a dozen seconds — how to open the
-    // trainer, in plain white at the top left like the FPS panel.
+    // trainer, in plain white at the top left.
     let mut boot_until = Some(Instant::now() + Duration::from_secs(17));
     let mut last = Instant::now();
-    let mut seen = knobs::frames();
-    let mut seen_fg = knobs::fg_frames();
     let mut was_on = false;
-    let mut was_fps = false;
     let mut was_details = false;
-    let mut last_diag = Instant::now();
-    let mut pads = crate::poll::Pads::default();
     let mut smooth_speed: Option<f32> = None;
+    let mut smooth_rpm: Option<f32> = None;
     let mut needle_fill = 0.0_f32;
+    let mut rpm_needle_fill = 0.0_f32;
+    let mut shown_gear: Option<i32> = None;
+    let mut gear_shift: Option<(i32, i32, Instant)> = None;
+    let mut retained_speedo: Option<crate::game::Speedo> = None;
+    let mut speedo_alpha = 0.0_f32;
+    let mut details_cmds: Vec<Cmd> = Vec::new();
+    let mut details_built: Option<Instant> = None;
+    let mut process_cost = Duration::ZERO;
     let animation_start = Instant::now();
     loop {
         if quit_requested() {
             return;
         }
-        // Keep the dashboard animation at display-like cadence while it
+        // Keep the dashboard animation at its configured cadence while it
         // is visible; the game sample itself is refreshed by the game loop.
         let speedo = crate::game::speedo();
         let esp = crate::game::esp_marks();
-        std::thread::sleep(Duration::from_millis(
-            if speedo.is_some() {
-                33
-            } else if !esp.is_empty() {
-                50
-            } else {
-                500
-            },
-        ));
-        let now = Instant::now();
-        let dt = now.duration_since(last).as_secs_f32().max(0.001);
-        let rt = if speedo.is_some() {
-            pads.sticks().map(|axes| axes.5).unwrap_or(0.0).clamp(0.0, 1.0)
+        let speedo_frame = Duration::from_millis(match crate::game::speedo_refresh() {
+            0 => 100,
+            1 => 50,
+            3 => 22,
+            4 => 16,
+            _ => 33,
+        });
+        let frame = if speedo.is_some() || speedo_alpha > 0.01 {
+            speedo_frame
+        } else if !esp.is_empty() {
+            Duration::from_millis(50)
         } else {
-            smooth_speed = None;
-            0.0
+            Duration::from_millis(500)
         };
-        let speedo_draw = speedo.map(|(target, top)| {
-            let current = smooth_speed.get_or_insert(target);
+        // Painting and upload time count toward the selected period: subtracting
+        // the previous iteration's work keeps 30 Hz near 30 Hz instead of
+        // silently turning 33 ms of sleep plus rasterisation into a lower rate.
+        std::thread::sleep(frame.saturating_sub(process_cost));
+        let process_start = Instant::now();
+        let now = process_start;
+        let dt = now.duration_since(last).as_secs_f32().max(0.001);
+        if let Some(current) = speedo {
+            retained_speedo = Some(current);
+        }
+        let alpha_target = if speedo.is_some() { 1.0 } else { 0.0 };
+        let alpha_blend = 1.0 - (-dt * 8.0).exp();
+        speedo_alpha += (alpha_target - speedo_alpha) * alpha_blend;
+        let active_speedo = speedo.or_else(|| {
+            (speedo_alpha > 0.01).then_some(retained_speedo).flatten()
+        });
+        let gear_animation = active_speedo.and_then(|s| s.gear).and_then(|gear| {
+            if let Some(previous) = shown_gear
+                && previous != gear
+            {
+                gear_shift = Some((previous, gear, now));
+            }
+            shown_gear = Some(gear);
+            gear_shift.and_then(|(from, to, start)| {
+                let p = (now.duration_since(start).as_secs_f32() / 0.42).clamp(0.0, 1.0);
+                let direction = match (gear_wheel_index(from), gear_wheel_index(to)) {
+                    (Some(a), Some(b)) if b < a => -1.0,
+                    _ => 1.0,
+                };
+                (p < 1.0).then(|| (speedo_gear_text(from), speedo_gear_text(to), p, direction))
+            })
+        });
+        if active_speedo.is_none() {
+            smooth_speed = None;
+            smooth_rpm = None;
+        }
+        let speedo_draw = active_speedo.map(|speedo| {
+            if speedo.rpm.is_none() {
+                smooth_rpm = None;
+                rpm_needle_fill = 0.0;
+            }
+            let current = smooth_speed.get_or_insert(speedo.kmh);
             // Exponential smoothing removes native sampling steps without
             // making the needle feel disconnected from the accelerator.
-            let blend = 1.0 - (-dt * 14.0).exp();
-            *current += (target - *current) * blend;
-            (*current, top, rt)
+            let blend = 1.0 - (-dt * 16.0).exp();
+            *current += (speedo.kmh - *current) * blend;
+            let rpm_blend = 1.0 - (-dt * 48.0).exp();
+            let rpm = speedo.rpm.map(|target| {
+                let rpm = smooth_rpm.get_or_insert(target);
+                *rpm += (target - *rpm) * rpm_blend;
+                *rpm
+            });
+            (speedo, *current, rpm)
         });
-        let fps_on = FPS_HUD_ON.load(Ordering::Relaxed);
         let details_on = DETAILS_HUD_ON.load(Ordering::Relaxed);
-        if fps_on != was_fps || details_on != was_details {
-            diag(&format!(
-                "hud: fps_panel={fps_on} details_panel={details_on}"
-            ));
-            was_fps = fps_on;
+        if details_on != was_details {
+            diag(&format!("hud: details_panel={details_on}"));
             was_details = details_on;
         }
-        // The wire only while a panel is on: the producer refreshes its
-        // slow fields for `wanted`, nothing otherwise.
-        probe::want(fps_on || details_on);
-        let wire = if fps_on || details_on {
-            probe::snapshot()
-        } else {
-            None
-        };
-        // Native FPS: the wire's present count across modules (the DLL's
-        // own counters are fed by nothing), else this module's.
-        let (frames, fg_frames) = wire
-            .map(|w| (w.frames, w.fg_frames))
-            .unwrap_or_else(|| (knobs::frames(), knobs::fg_frames()));
-        let fps = (frames - seen) as f32 / dt;
-        let fg_fps = (fg_frames - seen_fg) as f32 / dt;
+        // The wire only while the details panel is on: the producer refreshes
+        // its slow fields for `wanted`, nothing otherwise.
+        probe::want(details_on);
         last = now;
-        seen = frames;
-        seen_fg = fg_frames;
-        // Once in a while: what the FPS panel is actually fed, so a
-        // stuck counter shows in the log instead of guessing.
-        if now.duration_since(last_diag) > Duration::from_secs(10) {
-            last_diag = now;
-            diag(&format!(
-                "hud: fps={fps:.0} fg={fg_fps:.0} frames={frames} fg_frames={fg_frames} wire={}",
-                wire.is_some()
-            ));
-        }
         let boot = boot_until.is_some_and(|t| now < t);
         if boot_until.is_some_and(|t| now >= t) {
             boot_until = None;
@@ -506,8 +541,7 @@ fn hud() {
         // The noclip hints stay up while it flies, menu closed or not.
         let noclip = crate::game::noclip_on();
         let note = knobs::notice();
-        if !fps_on
-            && !details_on
+        if !details_on
             && !boot
             && !noclip
             && note.is_none()
@@ -518,6 +552,7 @@ fn hud() {
                 publish(&[]);
                 was_on = false;
             }
+            process_cost = process_start.elapsed();
             continue;
         }
         was_on = true;
@@ -532,50 +567,8 @@ fn hud() {
                 colour: [255, 255, 255, 255],
             });
         }
-        if fps_on {
-            // Only the rates: native FPS, and the generated one while
-            // frame generation puts more frames on screen. The box hugs
-            // its text, measured on the glyph atlas.
-            let fps_text = if frames == 0 {
-                // No frame counter reaches a bare injected DLL: « - »
-                // rather than a misleading 0.
-                "- FPS".to_owned()
-            } else {
-                format!("{fps:.0} FPS")
-            };
-            let fg = (fg_fps > 1.0).then(|| format!("FG {fg_fps:.0} FPS"));
-            let w = (text_w(&fps_text, 22.0) + 18.0)
-                .max(fg.as_deref().map_or(0.0, |t| text_w(t, 15.0) + 18.0))
-                .max(64.0);
-            let h = if fg.is_some() { 68.0 } else { 46.0 };
-            cmds.extend([
-                Cmd::Rect {
-                    x: 24.0,
-                    y: 48.0,
-                    w,
-                    h,
-                    colour: [12, 10, 18, 165],
-                },
-                Cmd::Text {
-                    x: 32.0,
-                    y: 56.0,
-                    text: fps_text,
-                    size: 22.0,
-                    colour: [255, 190, 110, 255],
-                },
-            ]);
-            if let Some(text) = fg {
-                cmds.push(Cmd::Text {
-                    x: 32.0,
-                    y: 84.0,
-                    text,
-                    size: 15.0,
-                    colour: [140, 220, 255, 255],
-                });
-            }
-        }
         if noclip {
-            // Plain white box under the FPS panel: the fly controls,
+            // Plain white box near the top left: the fly controls,
             // PC and pad, for as long as noclip is on.
             cmds.extend([
                 Cmd::Rect {
@@ -640,18 +633,32 @@ fn hud() {
             });
         }
         if details_on {
-            // A panic here must not kill this thread: the FPS panel and
-            // the rest of the HUD share it — it is skipped, logged once.
-            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                details_panel(&mut cmds, wire.as_ref());
-            }));
-            if built.is_err() {
-                static PANICKED: std::sync::atomic::AtomicBool =
-                    std::sync::atomic::AtomicBool::new(false);
-                if !PANICKED.swap(true, Ordering::Relaxed) {
-                    diag("hud: the details panel panicked — skipped, the rest goes on");
+            // Details is deliberately slower than the dashboard: the expensive
+            // PDH/file/process reads are rebuilt at most twice a second, while
+            // the already-formatted commands are reused on faster HUD ticks.
+            if details_built.is_none_or(|built| {
+                now.duration_since(built) >= Duration::from_millis(500)
+            }) {
+                details_cmds.clear();
+                let wire = probe::snapshot();
+                // A panic here must not kill this thread: the rest of the HUD
+                // shares it — the details panel is skipped, logged once.
+                let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    details_panel(&mut details_cmds, wire.as_ref());
+                }));
+                if built.is_err() {
+                    static PANICKED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !PANICKED.swap(true, Ordering::Relaxed) {
+                        diag("hud: the details panel panicked — skipped, the rest goes on");
+                    }
                 }
+                details_built = Some(now);
             }
+            cmds.extend(details_cmds.iter().cloned());
+        } else if !details_cmds.is_empty() || details_built.is_some() {
+            details_cmds.clear();
+            details_built = None;
         }
         for m in &esp {
             // palmline's ESP frame: a 2 px box in the entity's colour,
@@ -712,92 +719,652 @@ fn hud() {
                 });
             }
         }
-        if let Some((kmh, top, rt)) = speedo_draw {
-            // A compact analogue instrument with a round dark dial,
-            // continuous stroked arc, instrument ticks, and a proper needle.
-            let cx = 960.0_f32;
-            let pivot_y = 1037.0_f32;
-            let radius = 76.0_f32;
-            cmds.push(Cmd::SemiCircle {
-                x: cx,
-                y: pivot_y,
-                radius: 91.0,
-                colour: [8, 12, 18, 205],
-            });
-            let speed_text = format!("{kmh:.0}");
-            let units = format!("km/h — {:.0} mph", kmh / 1.609_344);
-            let pivot_x = cx;
-            let actual_fill = (kmh / top).clamp(0.0, 1.0);
-            // RT adds a restrained throttle response to the needle. It rises
-            // smoothly while held, then returns quickly to the real speed on
-            // release and eases into a stable position.
-            let needle_target = (actual_fill + rt * 0.105).clamp(0.0, 1.0);
-            let response = if rt > 0.025 {
-                6.0
-            } else if needle_target < needle_fill {
-                18.0
+        if let Some((speedo, smooth_kmh, smooth_rpm)) = speedo_draw {
+            let speedo_cmd_start = cmds.len();
+            // The digits are always instantaneous; only needles and bars are
+            // smoothed. The scale is fixed, so the needle pins beyond 300 km/h.
+            let accent = speedo_accent(speedo.colour);
+            let text_colour = speedo_accent(speedo.text_colour);
+            let (display_speed, units) = if speedo.units == 1 {
+                (speedo.kmh / 1.609_344, "MPH")
             } else {
-                3.5
+                (speedo.kmh, "KM/H")
             };
-            needle_fill += (needle_target - needle_fill) * (1.0 - (-dt * response).exp());
-            let fill = needle_fill.clamp(0.0, 1.0);
-            let point = |f: f32, r: f32| {
-                let a = std::f32::consts::PI * (1.0 - f);
-                (pivot_x + a.cos() * r, pivot_y - a.sin() * r)
-            };
-            let tint = |f: f32| {
-                if f < 0.68 {
-                    let t = f / 0.68;
-                    [(48.0 + 34.0*t) as u8, (190.0 + 25.0*t) as u8, (178.0 - 45.0*t) as u8, 255]
-                } else {
-                    let t = ((f - 0.68) / 0.32).clamp(0.0, 1.0);
-                    [(82.0 + 157.0*t) as u8, (215.0 - 151.0*t) as u8, (133.0 - 100.0*t) as u8, 255]
-                }
-            };
-            const ARC_STEPS: usize = 96;
-            for i in 0..ARC_STEPS {
-                let a = i as f32 / ARC_STEPS as f32;
-                let b = (i + 1) as f32 / ARC_STEPS as f32;
-                let (x1, y1) = point(a, radius);
-                let (x2, y2) = point(b, radius);
-                let colour = if b <= fill { tint((a + b) * 0.5) } else { [54, 68, 78, 210] };
-                cmds.push(Cmd::Line { x1, y1, x2, y2, width: 4.0, colour });
+            let speed_text = format!("{display_speed:.0}");
+            let pivot_y = 1070.0_f32;
+            let speed_target = (smooth_kmh / speedo.top_kmh).clamp(0.0, 1.0);
+                    let response = if speed_target < needle_fill { 6.0 } else { 8.0 };
+            needle_fill += (speed_target - needle_fill) * (1.0 - (-dt * response).exp());
+            let speed_fill = needle_fill.clamp(0.0, 1.0);
+            let rpm_top = ((speedo.rpm_top.unwrap_or(9000.0) / 1000.0).ceil() * 1000.0)
+                .clamp(1000.0, 20_000.0);
+            let rpm_fill_direct = smooth_rpm
+                .map(|rpm| (rpm / rpm_top).clamp(0.0, 1.0));
+            if let Some(fill) = rpm_fill_direct {
+                rpm_needle_fill += (fill - rpm_needle_fill) * (1.0 - (-dt * 48.0).exp());
             }
-
-            // Fine divisions every 20 km/h; longer, brighter marks each 100.
-            let divisions = (top / 20.0).round().clamp(1.0, 20.0) as usize;
-            for i in 0..=divisions {
-                let f = i as f32 / divisions as f32;
-                let major = i.is_multiple_of(5) || i == divisions;
-                let (x1, y1) = point(f, if major { 91.0 } else { 88.0 });
-                let (x2, y2) = point(f, if major { 75.0 } else { 81.0 });
-                cmds.push(Cmd::Line {
-                    x1, y1, x2, y2, width: if major { 2.0 } else { 1.0 },
-                    colour: if major { [210, 220, 224, 240] } else { [135, 153, 165, 190] },
-                });
-            }
-            let tw = text_w(&speed_text, 29.0);
-            cmds.push(Cmd::Text { x: cx - tw/2.0, y: pivot_y - 51.0, text: speed_text, size: 29.0, colour: [245, 249, 250, 255] });
-            let uw = text_w(&units, 12.0);
-            cmds.push(Cmd::Text { x: cx - uw/2.0, y: pivot_y - 22.0, text: units, size: 12.0, colour: [153, 176, 187, 255] });
-
-            // Continuous, round-capped needle. Vibration stays subtle and
-            // grows with road speed plus the analog RT trigger pressure.
+            let rpm_fill = rpm_needle_fill.clamp(0.0, 1.0);
             let t = animation_start.elapsed().as_secs_f32();
-            let phase = t * (2.5 + fill * 3.0 + rt * 2.0);
-            let amplitude = 0.001 + fill * 0.008 + rt * 0.004;
-            let tremble = (phase.sin() + (phase * 1.73).sin() * 0.28) * amplitude;
-            let needle_ang = std::f32::consts::PI * (1.0 - fill) + tremble;
-            let (sn, cn) = needle_ang.sin_cos();
-            let tip_x = pivot_x + cn * 65.0;
-            let tip_y = pivot_y - sn * 65.0;
-            cmds.push(Cmd::Line { x1: pivot_x, y1: pivot_y, x2: tip_x, y2: tip_y, width: 3.2, colour: [241, 95, 74, 255] });
-            cmds.push(Cmd::Circle { x: pivot_x, y: pivot_y, radius: 7.0, width: 0.0, colour: [229, 239, 241, 255] });
-            cmds.push(Cmd::Circle { x: pivot_x, y: pivot_y, radius: 8.5, width: 1.5, colour: [35, 54, 63, 255] });
-        }
 
-        publish(&cmds);
+            match speedo.style {
+                0 => digital_speedo_cmds(
+                    &mut cmds,
+                    &speed_text,
+                    &units,
+                    smooth_rpm,
+                    speedo.gear,
+                    speedo.mode == 2,
+                    accent,
+                    text_colour,
+                ),
+                2 => ultra_speedo_cmds(
+                    &mut cmds,
+                    &speed_text,
+                    &units,
+                    speed_fill + limit_flutter(speed_fill, t),
+                    smooth_rpm,
+                    rpm_fill_direct.unwrap_or(speed_fill),
+                    speedo.gear,
+                    accent,
+                    text_colour,
+                    speedo.mode == 2,
+                    t,
+                    gear_animation.as_ref().map(|(from, to, p, direction)| {
+                        (from.as_str(), to.as_str(), *p, *direction)
+                    }),
+                ),
+                _ if speedo.mode == 1 => {
+                    let phase = t * (2.5 + speed_fill * 3.0);
+                    let tremble = (phase.sin() + (phase * 1.73).sin() * 0.28)
+                        * (0.001 + limit_flutter(speed_fill, t).abs() * 1.8);
+                    gauge_cmds(
+                        &mut cmds,
+                        960.0,
+                        pivot_y,
+                        76.0,
+                        speed_fill,
+                        15,
+                        5,
+                        speed_text,
+                        units.to_owned(),
+                        tremble,
+                        accent,
+                        text_colour,
+                    );
+                }
+                _ => {
+                    // Old School Complete: the two instruments sit closer, with
+                    // the gearbox indicator in the centre like a real cluster.
+                    let radius = 76.0_f32;
+                    let speed_cx = 830.0_f32;
+                    let rpm_cx = 1090.0_f32;
+                    let speed_phase = t * (2.5 + speed_fill * 3.0);
+                    let speed_tremble = (speed_phase.sin() + (speed_phase * 1.73).sin() * 0.28)
+                        * (0.001 + limit_flutter(speed_fill, t).abs() * 1.8);
+                    gauge_cmds(
+                        &mut cmds,
+                        speed_cx,
+                        pivot_y,
+                        radius,
+                        speed_fill,
+                        15,
+                        5,
+                        speed_text,
+                        units.to_owned(),
+                        speed_tremble,
+                        accent,
+                        text_colour,
+                    );
+
+                    if let Some(rpm) = smooth_rpm {
+                        let rpm_phase = t * (3.0 + rpm_fill * 5.0);
+                        let rpm_tremble = (rpm_phase.sin() + (rpm_phase * 1.61).sin() * 0.24)
+                            * (0.001 + rpm_fill * 0.006);
+                        gauge_cmds(
+                            &mut cmds,
+                            rpm_cx,
+                            pivot_y,
+                            radius,
+                            rpm_fill,
+                            (rpm_top / 1000.0).round().clamp(1.0, 20.0) as usize,
+                            3,
+                            format!("{:.1}", rpm / 1000.0),
+                            "x1000 rpm".into(),
+                            rpm_tremble,
+                            accent,
+                            text_colour,
+                        );
+                    } else {
+                        gauge_cmds(
+                            &mut cmds,
+                            rpm_cx,
+                            pivot_y,
+                            radius,
+                            0.0,
+                            9,
+                            3,
+                            "--".into(),
+                            "rpm unavailable".into(),
+                            0.0,
+                            accent,
+                            text_colour,
+                        );
+                    }
+
+                    if let Some(gear) = speedo.gear {
+                        gear_badge_cmds(
+                            &mut cmds,
+                            960.0,
+                            pivot_y - 64.0,
+                            gear,
+                            accent,
+                            text_colour,
+                            gear_animation.as_ref().map(|(from, to, p, direction)| {
+                                (from.as_str(), to.as_str(), *p, *direction)
+                            }),
+                        );
+                    }
+                }
+            }
+            fade_speedo_commands(&mut cmds[speedo_cmd_start..], speedo_alpha);
+        }        publish(&cmds);
+        process_cost = process_start.elapsed();
     }
+}
+
+#[cfg(windows)]
+fn fade_speedo_commands(commands: &mut [crate::overlay::Cmd], opacity: f32) {
+    let opacity = opacity.clamp(0.0, 1.0);
+    for command in commands {
+        let colour = match command {
+            crate::overlay::Cmd::Text { colour, .. }
+            | crate::overlay::Cmd::Rect { colour, .. }
+            | crate::overlay::Cmd::Line { colour, .. }
+            | crate::overlay::Cmd::Circle { colour, .. }
+            | crate::overlay::Cmd::SemiCircle { colour, .. } => colour,
+        };
+        colour[3] = (f32::from(colour[3]) * opacity) as u8;
+    }
+}
+
+/// The speedometer menu's interface accent palettes.
+#[cfg(windows)]
+fn speedo_accent(index: usize) -> [u8; 4] {
+    match index {
+        1 => [255, 145, 48, 255],
+        2 => [255, 72, 72, 255],
+        3 => [80, 235, 135, 255],
+        4 => [174, 106, 255, 255],
+        5 => [245, 249, 250, 255],
+        6 => [255, 205, 72, 255],
+        7 => [255, 104, 190, 255],
+        _ => [72, 215, 178, 255],
+    }
+}
+
+/// The gearbox label as the vehicle itself presents it: reverse, neutral,
+/// drive for a single-ratio selector, or the numbered forward gear.
+#[cfg(windows)]
+fn speedo_gear_text(gear: i32) -> String {
+    if gear == 0 {
+        "R".into()
+    } else if gear < 0 {
+        "N".into()
+    } else if gear == crate::game::SPEEDO_GEAR_DRIVE {
+        "D".into()
+    } else {
+        gear.to_string()
+    }
+}
+
+/// Position on the physical selector drum: R, N, then forward gears.
+#[cfg(windows)]
+fn gear_wheel_index(gear: i32) -> Option<i32> {
+    match gear {
+        0 => Some(0),
+        -1 => Some(1),
+        crate::game::SPEEDO_GEAR_DRIVE => None,
+        1..=8 => Some(gear + 1),
+        _ => None,
+    }
+}
+
+/// The small central gearbox badge of the instrument cluster.
+#[cfg(windows)]
+fn gear_badge_cmds(
+    cmds: &mut Vec<crate::overlay::Cmd>,
+    centre_x: f32,
+    y: f32,
+    gear: i32,
+    accent: [u8; 4],
+    text_colour: [u8; 4],
+    gear_animation: Option<(&str, &str, f32, f32)>,
+) {
+    use crate::overlay::Cmd;
+    cmds.push(Cmd::Rect {
+        x: centre_x - 36.0,
+        y,
+        w: 72.0,
+        h: 70.0,
+        colour: [8, 12, 18, 190],
+    });
+    cmds.push(Cmd::Rect {
+        x: centre_x - 36.0,
+        y,
+        w: 72.0,
+        h: 2.0,
+        colour: accent,
+    });
+    let label = "GEAR";
+    let lw = text_w(label, 10.0);
+    cmds.push(Cmd::Text {
+        x: centre_x - lw / 2.0,
+        y: y + 6.0,
+        text: label.into(),
+        size: 10.0,
+        colour: [153, 176, 187, 230],
+    });
+    if let Some((from, to, p, direction)) = gear_animation {
+        let eased = gear_roll_ease(p);
+        let centre = y + 23.0;
+        for (text, yy, alpha) in [
+            (from, centre + direction * eased * 11.0, 1.0 - p),
+            (to, centre - direction * (1.0 - eased) * 11.0, p),
+        ] {
+            let width = text_w(text, 24.0);
+            cmds.push(Cmd::Text {
+                x: centre_x - width / 2.0,
+                y: yy,
+                text: text.into(),
+                size: 24.0,
+                colour: [text_colour[0], text_colour[1], text_colour[2], (alpha * 255.0) as u8],
+            });
+        }
+    } else {
+        let gear_text = speedo_gear_text(gear);
+        let gw = text_w(&gear_text, 24.0);
+        cmds.push(Cmd::Text {
+            x: centre_x - gw / 2.0,
+            y: y + 18.0,
+            text: gear_text,
+            size: 24.0,
+            colour: text_colour,
+        });
+    }
+}
+
+#[cfg(windows)]
+fn gear_roll_ease(p: f32) -> f32 {
+    let p = p.clamp(0.0, 1.0);
+    if p < 0.78 {
+        let q = p / 0.78;
+        (q * q * (3.0 - 2.0 * q)) * 0.78
+    } else {
+        let tail = (p - 0.78) / 0.22;
+        0.78 + 0.22 * tail + tail.sin() * (1.0 - tail) * 0.045
+    }
+}
+
+/// Move each selected interface colour toward a suitable hot-zone colour.
+/// White and cool hues resolve to red; red resolves to orange.
+#[cfg(windows)]
+fn speedo_heat_colour(base: [u8; 4], amount: f32) -> [u8; 4] {
+    let hot = if base[0] > 190 && base[1] < 125 {
+        [255.0, 157.0, 52.0]
+    } else if base[1] > base[0] && base[1] > base[2] {
+        [255.0, 165.0, 48.0]
+    } else {
+        [255.0, 54.0, 48.0]
+    };
+    let t = ((amount.clamp(0.0, 1.0) - 0.55) / 0.45).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    [
+        (f32::from(base[0]) + (hot[0] - f32::from(base[0])) * t) as u8,
+        (f32::from(base[1]) + (hot[1] - f32::from(base[1])) * t) as u8,
+        (f32::from(base[2]) + (hot[2] - f32::from(base[2])) * t) as u8,
+        255,
+    ]
+}
+
+/// The digital-only speedometer: a compact panel with the same complete-mode
+/// RPM and gear data, but no analogue instruments.
+#[cfg(windows)]
+fn digital_speedo_cmds(
+    cmds: &mut Vec<crate::overlay::Cmd>,
+    speed_text: &str,
+    units: &str,
+    rpm: Option<f32>,
+    gear: Option<i32>,
+    complete: bool,
+    accent: [u8; 4],
+    text_colour: [u8; 4],
+) {
+    use crate::overlay::Cmd;
+    let cx = 960.0_f32;
+    let panel_y = if complete { 982.0_f32 } else { 1000.0_f32 };
+    let panel_w = if complete { 244.0_f32 } else { 176.0_f32 };
+    let panel_h = if complete { 82.0_f32 } else { 62.0_f32 };
+    cmds.push(Cmd::Rect {
+        x: cx - panel_w / 2.0,
+        y: panel_y,
+        w: panel_w,
+        h: panel_h,
+        colour: [8, 12, 18, 184],
+    });
+    cmds.push(Cmd::Rect {
+        x: cx - panel_w / 2.0,
+        y: panel_y,
+        w: panel_w,
+        h: 2.0,
+        colour: accent,
+    });
+    let sw = text_w(speed_text, if complete { 42.0 } else { 38.0 });
+    cmds.push(Cmd::Text {
+        x: cx - sw / 2.0,
+        y: panel_y + if complete { 7.0 } else { 4.0 },
+        text: speed_text.into(),
+        size: if complete { 42.0 } else { 38.0 },
+        colour: text_colour,
+    });
+    let unit_size = 10.0;
+    let uw = text_w(units, unit_size);
+    cmds.push(Cmd::Text {
+        x: cx - uw / 2.0,
+        y: panel_y + if complete { 56.0 } else { 43.0 },
+        text: units.into(),
+        size: unit_size,
+        colour: [text_colour[0], text_colour[1], text_colour[2], 190],
+    });
+    if complete {
+        let label_colour = [153, 176, 187, 230];
+        if let Some(gear) = gear {
+            cmds.push(Cmd::Text {
+                x: cx - panel_w / 2.0 + 14.0,
+                y: panel_y + 15.0,
+                text: "GEAR".into(),
+                size: 9.0,
+                colour: label_colour,
+            });
+            let gear_text = speedo_gear_text(gear);
+            cmds.push(Cmd::Text {
+                x: cx - panel_w / 2.0 + 14.0,
+                y: panel_y + 31.0,
+                text: gear_text,
+                size: 23.0,
+                colour: text_colour,
+            });
+        }
+        let rpm_text = rpm.map_or("--".into(), |v| format!("{:.1}", v / 1000.0));
+        let rw = text_w(&rpm_text, 18.0);
+        let right = cx + panel_w / 2.0 - 14.0;
+        cmds.push(Cmd::Text {
+            x: right - text_w("x1000 RPM", 8.0),
+            y: panel_y + 15.0,
+            text: "x1000 RPM".into(),
+            size: 8.0,
+            colour: label_colour,
+        });
+        cmds.push(Cmd::Text {
+            x: right - rw,
+            y: panel_y + 32.0,
+            text: rpm_text,
+            size: 18.0,
+            colour: text_colour,
+        });
+        let track_x = cx - 52.0;
+        let track_y = panel_y + 69.0;
+        let track_w = 104.0;
+        cmds.push(Cmd::Rect { x: track_x, y: track_y, w: track_w, h: 3.0, colour: [48, 59, 69, 200] });
+        cmds.push(Cmd::Rect { x: track_x, y: track_y, w: track_w * rpm.map_or(0.0, |v| (v / 9000.0).clamp(0.0, 1.0)), h: 3.0, colour: accent });
+    }
+}
+
+/// A small, irregular needle flutter against the fixed speed limiter.
+#[cfg(windows)]
+fn limit_flutter(fill: f32, t: f32) -> f32 {
+    let amount = ((fill - 0.94) / 0.06).clamp(0.0, 1.0);
+    if amount == 0.0 {
+        return 0.0;
+    }
+    let wave = (t * 31.0).sin() * 0.65 + (t * 47.3).sin() * 0.35;
+    wave * amount * 0.018
+}
+
+/// A compact, driver-focused digital cluster inspired by modern hypercar
+/// dashboards: central speed, a prominent gear, and an RPM shift-light band.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn ultra_speedo_cmds(
+    cmds: &mut Vec<crate::overlay::Cmd>,
+    speed_text: &str,
+    units: &str,
+    speed_fill: f32,
+    rpm: Option<f32>,
+    rpm_fill: f32,
+    gear: Option<i32>,
+    accent: [u8; 4],
+    text_colour: [u8; 4],
+    complete: bool,
+    t: f32,
+    gear_animation: Option<(&str, &str, f32, f32)>,
+) {
+    use crate::overlay::Cmd;
+    let cx = 960.0_f32;
+    let left = cx - 206.0;
+    let top = 944.0;
+    let width = 412.0;
+    let height = 122.0;
+    let fill = if complete { rpm_fill } else { speed_fill }.clamp(0.0, 1.0);
+    let rpm_top = rpm.map_or(0.0, |v| v / 1000.0);
+    let rpm_text = if rpm.is_some() { format!("{rpm_top:.1}") } else { "--".into() };
+
+    // Smoked glass plate with a thin red crown and quiet side rails.
+    cmds.push(Cmd::Rect {
+        x: left,
+        y: top,
+        w: width,
+        h: height,
+        colour: [5, 8, 13, 218],
+    });
+    cmds.push(Cmd::Rect {
+        x: left + 1.0,
+        y: top + 1.0,
+        w: width - 2.0,
+        h: 2.0,
+        colour: [accent[0], accent[1], accent[2], 245],
+    });
+    // Segmented tachometer: restrained white through mid-range, amber then
+    // red at the top end, with a live shift-light pulse near the limiter.
+    let led_count = 24;
+    let led_x = left + 24.0;
+    let led_y = top + 22.0;
+    let led_gap = 3.0;
+    let led_w = (width - 48.0 - led_gap * (led_count as f32 - 1.0)) / led_count as f32;
+    for i in 0..led_count {
+        let threshold = (i + 1) as f32 / led_count as f32;
+        let active = threshold <= fill;
+        let gradient = speedo_heat_colour(accent, threshold);
+        let color = if active {
+            gradient
+        } else {
+            [gradient[0] / 4, gradient[1] / 4, gradient[2] / 4, 190]
+        };
+        let x = led_x + i as f32 * (led_w + led_gap);
+        cmds.push(Cmd::Rect { x, y: led_y, w: led_w, h: 7.0, colour: color });
+    }
+    let redline_flash = fill > 0.92 && (t * 13.0).sin() > 0.15;
+    if redline_flash {
+        cmds.push(Cmd::Rect {
+            x: led_x + 21.0 * (led_w + led_gap),
+            y: led_y - 4.0,
+            w: 3.0 * led_w + 2.0 * led_gap,
+            h: 2.0,
+            colour: [255, 62, 54, 230],
+        });
+    }
+    if complete {
+        let labels = ["0", "2", "4", "6", "8", "10"];
+        for (i, label) in labels.iter().enumerate() {
+            let x = led_x + (width - 48.0) * i as f32 / (labels.len() - 1) as f32;
+            cmds.push(Cmd::Line {
+                x1: x,
+                y1: top + 34.0,
+                x2: x,
+                y2: top + 39.0,
+                width: 1.0,
+                colour: [128, 143, 153, 170],
+            });
+            cmds.push(Cmd::Text {
+                x: x - text_w(label, 8.0) / 2.0,
+                y: top + 41.0,
+                text: (*label).into(),
+                size: 8.0,
+                colour: [128, 143, 153, 190],
+            });
+        }
+    }
+
+    // Main readout: gear is a distinct left-hand capsule, speed owns the
+    // visual centre, RPM stays grouped with its scale at the right.
+    if complete {
+        cmds.push(Cmd::Rect { x: left + 18.0, y: top + 62.0, w: 62.0, h: 52.0, colour: [22, 27, 33, 235] });
+        cmds.push(Cmd::Rect { x: left + 18.0, y: top + 62.0, w: 2.0, h: 52.0, colour: [accent[0], accent[1], accent[2], 255] });
+        cmds.push(Cmd::Text {
+            x: left + 27.0,
+            y: top + 66.0,
+            text: "GEAR".into(),
+            size: 8.0,
+            colour: [139, 151, 160, 230],
+        });
+        if let Some((from, to, p, direction)) = gear_animation {
+            // Adjacent selector positions roll in opposite directions.
+            let eased = gear_roll_ease(p);
+            let centre_y = top + 80.0;
+            let from_y = centre_y + direction * eased * 9.0;
+            let to_y = centre_y - direction * (1.0 - eased) * 9.0;
+            let fw = text_w(from, 27.0);
+            let tw = text_w(to, 27.0);
+            cmds.push(Cmd::Text { x: left + 49.0 - fw / 2.0, y: from_y, text: from.into(), size: 27.0, colour: [text_colour[0], text_colour[1], text_colour[2], ((1.0 - eased) * 255.0) as u8] });
+            cmds.push(Cmd::Text { x: left + 49.0 - tw / 2.0, y: to_y, text: to.into(), size: 27.0, colour: [text_colour[0], text_colour[1], text_colour[2], (eased * 255.0) as u8] });
+        } else {
+            let gear_text = gear.map_or("—".into(), speedo_gear_text);
+            let gw = text_w(&gear_text, 25.0);
+            cmds.push(Cmd::Text { x: left + 49.0 - gw / 2.0, y: top + 78.0, text: gear_text, size: 25.0, colour: text_colour });
+        }
+    }
+    let sw = text_w(speed_text, 43.0);
+    cmds.push(Cmd::Text {
+        x: cx - sw / 2.0,
+        y: top + 64.0,
+        text: speed_text.into(),
+        size: 43.0,
+        colour: text_colour,
+    });
+    let unit_size = 8.0;
+    let uw = text_w(units, unit_size);
+    cmds.push(Cmd::Text {
+        x: cx - uw / 2.0,
+        y: top + 108.0,
+        text: units.into(),
+        size: unit_size,
+        colour: [text_colour[0], text_colour[1], text_colour[2], 190],
+    });
+    if complete {
+        cmds.push(Cmd::Line { x1: left + 95.0, y1: top + 67.0, x2: left + 95.0, y2: top + 105.0, width: 1.0, colour: [73, 83, 91, 190] });
+        cmds.push(Cmd::Line { x1: left + 316.0, y1: top + 67.0, x2: left + 316.0, y2: top + 105.0, width: 1.0, colour: [73, 83, 91, 190] });
+    }
+    if complete {
+        cmds.push(Cmd::Text { x: left + 329.0, y: top + 66.0, text: "RPM".into(), size: 8.0, colour: [139, 151, 160, 230] });
+        let rw = text_w(&rpm_text, 24.0);
+        cmds.push(Cmd::Text {
+            x: left + 392.0 - rw,
+            y: top + 78.0,
+            text: rpm_text,
+            size: 24.0,
+            colour: text_colour,
+        });
+        cmds.push(Cmd::Text { x: left + 329.0, y: top + 99.0, text: "×1000 r/min".into(), size: 8.0, colour: [139, 151, 160, 210] });
+    }
+}
+/// One analogue instrument of the speedometer HUD: backing, stroked arc,
+/// divisions, digital readout and needle. Coordinates use the overlay's
+/// 1920x1080 logical space.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn gauge_cmds(
+    cmds: &mut Vec<crate::overlay::Cmd>,
+    cx: f32,
+    pivot_y: f32,
+    radius: f32,
+    fill: f32,
+    divisions: usize,
+    major_every: usize,
+    value: String,
+    units: String,
+    tremble: f32,
+    accent: [u8; 4],
+    text_colour: [u8; 4],
+) {
+    use crate::overlay::Cmd;
+    cmds.push(Cmd::SemiCircle {
+        x: cx,
+        y: pivot_y,
+        radius: radius + 15.0,
+        colour: [8, 12, 18, 205],
+    });
+    let fill = fill.clamp(0.0, 1.0);
+    let point = |f: f32, r: f32| {
+        let a = std::f32::consts::PI * (1.0 - f);
+        (cx + a.cos() * r, pivot_y - a.sin() * r)
+    };
+    const ARC_STEPS: usize = 96;
+    for i in 0..ARC_STEPS {
+        let a = i as f32 / ARC_STEPS as f32;
+        let b = (i + 1) as f32 / ARC_STEPS as f32;
+        let (x1, y1) = point(a, radius);
+        let (x2, y2) = point(b, radius);
+        let colour = if b <= fill {
+            speedo_heat_colour(accent, (a + b) * 0.5)
+        } else {
+            [54, 68, 78, 210]
+        };
+        cmds.push(Cmd::Line { x1, y1, x2, y2, width: 4.0, colour });
+    }
+    for i in 0..=divisions.max(1) {
+        let f = i as f32 / divisions.max(1) as f32;
+        let major = i.is_multiple_of(major_every.max(1)) || i == divisions;
+        let (x1, y1) = point(f, radius + if major { 15.0 } else { 12.0 });
+        let (x2, y2) = point(f, radius - if major { 1.0 } else { -5.0 });
+        cmds.push(Cmd::Line {
+            x1, y1, x2, y2, width: if major { 2.0 } else { 1.0 },
+            colour: if major { [210, 220, 224, 240] } else { [135, 153, 165, 190] },
+        });
+    }
+    let value_size = radius * 0.38;
+    let tw = text_w(&value, value_size);
+    cmds.push(Cmd::Text {
+        x: cx - tw / 2.0,
+        y: pivot_y - radius * 0.67,
+        text: value,
+        size: value_size,
+        colour: text_colour,
+    });
+    let unit_size = (radius * 0.16).max(10.0);
+    let uw = text_w(&units, unit_size);
+    cmds.push(Cmd::Text {
+        x: cx - uw / 2.0,
+        y: pivot_y - radius * 0.29,
+        text: units,
+        size: unit_size,
+        colour: [text_colour[0], text_colour[1], text_colour[2], 175],
+    });
+    let needle_ang = std::f32::consts::PI * (1.0 - fill) + tremble;
+    let (sn, cn) = needle_ang.sin_cos();
+    let tip_x = cx + cn * (radius - 11.0);
+    let tip_y = pivot_y - sn * (radius - 11.0);
+    cmds.push(Cmd::Line { x1: cx, y1: pivot_y, x2: tip_x, y2: tip_y, width: 3.2, colour: accent });
+    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 7.0, width: 0.0, colour: [229, 239, 241, 255] });
+    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 8.5, width: 1.5, colour: accent });
 }
 
 /// `text`'s width in 1080-line units at `size`, measured on the body
@@ -991,7 +1558,7 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
         h,
         colour: [10, 8, 16, 150],
     });
-    // the title violet header band.
+    // GTA6 violet header band.
     cmds.push(Cmd::Rect {
         x,
         y,
@@ -1323,13 +1890,28 @@ struct PcMouse {
 #[cfg(windows)]
 impl PcMouse {
     /// Forgets everything: the menu closed or left the PC layout. A
-    /// drag cut short sends nothing.
+    /// drag cut short sends nothing. The physical button states stay
+    /// current, so a button already held outside does not become a fresh
+    /// click when the cursor comes back.
     fn reset(&mut self, app: &mut App) {
         if self.drag.is_some() {
             app.menu.cancel_preview();
         }
-        *self = PcMouse::default();
+        let left = Self::button(0, crate::input::VK_LBUTTON);
+        let right = Self::button(1, crate::input::VK_RBUTTON);
+        let middle = Self::button(2, 0x04);
+        *self = PcMouse {
+            left,
+            right,
+            middle,
+            ..PcMouse::default()
+        };
         knobs::set_cursor(None);
+    }
+
+    /// The hook's view of a mouse button when it runs, else the key state.
+    fn button(bit: u8, vk: u8) -> bool {
+        knobs::ll_button(bit).unwrap_or_else(|| crate::poll::down(vk))
     }
 
     /// One sample: hover, clicks, drags and the wheel, answered on the
@@ -1353,9 +1935,9 @@ impl PcMouse {
         // The hook's view first: the presses it keeps from the title
         // never reach the key state.
         let on_title = knobs::title_under_mouse();
-        let left = knobs::ll_button(0).unwrap_or_else(|| crate::poll::down(VK_LBUTTON));
-        let right = knobs::ll_button(1).unwrap_or_else(|| crate::poll::down(VK_RBUTTON));
-        let middle = crate::poll::down(0x04);
+        let left = Self::button(0, VK_LBUTTON);
+        let right = Self::button(1, VK_RBUTTON);
+        let middle = Self::button(2, 0x04);
         let pressed = on_title && left && !self.left;
         let right_pressed = on_title && right && !self.right;
         let middle_pressed = on_title && middle && !self.middle;
@@ -1434,11 +2016,13 @@ impl PcMouse {
 
 /// The text entry's keys, as presses: letters, digits, space, Backspace
 /// and Escape on the keyboard; Ctrl+F opens the search, F2 renames the
-/// row; on the pad LB/RB pick a letter, X types it, Y deletes.
+/// row, H stars it; on the pad the right-stick click stars it.
 #[cfg(windows)]
 struct TextKeys {
     down: [bool; 256],
     pad: u16,
+    primed: bool,
+    keys_stale: bool,
 }
 
 #[cfg(windows)]
@@ -1447,6 +2031,8 @@ impl Default for TextKeys {
         TextKeys {
             down: [false; 256],
             pad: 0,
+            primed: false,
+            keys_stale: false,
         }
     }
 }
@@ -1457,7 +2043,6 @@ impl TextKeys {
     const VK_SPACE: u8 = 0x20;
     const VK_CONTROL: u8 = 0x11;
     const VK_F2: u8 = 0x71;
-    const VK_F3: u8 = 0x72;
     const VK_MINUS: u8 = 0xBD;
 
     fn edge(&mut self, vk: u8) -> bool {
@@ -1466,44 +2051,66 @@ impl TextKeys {
         now && !was
     }
 
+    /// Catches every tracked key edge up with the physical state without
+    /// acting on any of them.
+    fn sync_keyboard(&mut self) {
+        for vk in (b'0'..=b'9').chain(b'A'..=b'Z').chain([
+            Self::VK_SPACE,
+            Self::VK_MINUS,
+            Self::VK_ESCAPE,
+            Self::VK_F2,
+            crate::input::VK_BACK,
+        ]) {
+            self.edge(vk);
+        }
+    }
+
+    /// The menu is closed: the first sample after it opens is a baseline,
+    /// never a press that was already held outside it.
+    fn unprime(&mut self) {
+        self.primed = false;
+    }
+
     fn step(&mut self, app: &mut App, focused: bool, pad: u16) -> bool {
+        if !self.primed {
+            self.sync_keyboard();
+            self.pad = pad;
+            self.primed = true;
+            self.keys_stale = false;
+        }
         let mut changed = false;
         let pressed = pad & !self.pad;
         self.pad = pad;
         let typing = app.menu.entry_typing();
-        if !typing && pressed & crate::input::PAD_Y != 0 {
+        if !typing && pressed & crate::input::PAD_R3 != 0 {
             changed |= app.menu.toggle_favourite();
         }
         // Typing is the keyboard's: the pad writes nothing. Its B backs
         // out of an entry through the usual input path.
         if !focused {
+            self.keys_stale = true;
             return changed;
+        }
+        if self.keys_stale {
+            self.sync_keyboard();
+            self.keys_stale = false;
         }
         let ctrl = crate::poll::down(Self::VK_CONTROL);
         if ctrl && self.edge(b'F') {
             return app.menu.search_open() | changed;
         }
-        // A bare F stars the row — the edge is not consumed while typing,
-        // so the letter still writes into a rename or the search.
-        if !typing && self.edge(b'F') {
+        // A bare H stars the row — the edge is not consumed while typing,
+        // so the letter still writes into a rename or the search. F is the
+        // game's own again.
+        if !typing && self.edge(b'H') {
             changed |= app.menu.toggle_favourite();
         }
         if self.edge(Self::VK_F2) {
             changed |= app.menu.rename_selected(&app.backend);
         }
-        if self.edge(Self::VK_F3) {
-            changed |= app.menu.toggle_favourite();
-        }
         if !typing {
             // Keep the edges current so a held key does not type at once.
-            for vk in (b'0'..=b'9').chain(b'A'..=b'Z').chain([
-                Self::VK_SPACE,
-                Self::VK_MINUS,
-                Self::VK_ESCAPE,
-                crate::input::VK_BACK,
-            ]) {
-                self.edge(vk);
-            }
+            self.sync_keyboard();
             return changed;
         }
         let shift = crate::poll::down(0x10);
@@ -1560,10 +2167,18 @@ fn run() {
         let focused = crate::poll::focused() && !knobs::keyboard_elsewhere();
         let pad = pads.buttons();
         let mut changed = false;
+        // Losing the foreground means the player clicked or alt-tabbed away:
+        // close the menu at once so the next click on the title belongs to
+        // the game, rather than first having to dismiss a still-open overlay.
+        if app.menu.is_open() && !crate::poll::focused() {
+            changed |= app.menu.close();
+        }
         // The text entry (search, rename): its keys first, kept from the
         // menu's own navigation — Backspace deletes instead of going back.
         if app.menu.is_open() {
             changed |= text.step(&mut app, focused, pad);
+        } else {
+            text.unprime();
         }
         let preset_chord = focused
             .then(|| {
@@ -1701,6 +2316,15 @@ fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speedo_gear_labels_follow_the_vehicle_selector() {
+        assert_eq!(speedo_gear_text(0), "R");
+        assert_eq!(speedo_gear_text(-1), "N");
+        assert_eq!(speedo_gear_text(crate::game::SPEEDO_GEAR_DRIVE), "D");
+        assert_eq!(speedo_gear_text(1), "1");
+        assert_eq!(speedo_gear_text(8), "8");
+    }
 
     #[test]
     fn a_preview_is_painted_and_repaints_only_on_change() {

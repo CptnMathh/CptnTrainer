@@ -49,8 +49,9 @@ use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::XboxController::XINPUT_STATE;
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GWL_EXSTYLE, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
-    HC_ACTION, MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+    CallNextHookEx, GWL_EXSTYLE, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HC_ACTION, MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW,
+    UnhookWindowsHookEx,
     WH_MOUSE_LL, WS_EX_TRANSPARENT, WindowFromPoint,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -69,12 +70,13 @@ static REAL_XINPUT: AtomicUsize = AtomicUsize::new(0);
 static KEY_HOLD: AtomicU16 = AtomicU16::new(0);
 /// The virtual keys the menu masks while open, as [`KEY_HOLD`] bits.
 const MASKED_VKS: [i32; 7] = [0x08, 0x0D, 0x25, 0x26, 0x27, 0x28, 0x2E];
-/// The pad buttons the menu masks while open (A, B, the d-pad) that
-/// were down at the close: they stay hidden until let go.
+/// The pad buttons the menu masks while open that were down at the
+/// close: they stay hidden until let go.
 static PAD_HOLD: AtomicU16 = AtomicU16::new(0);
-/// XInput_GAMEPAD_A | B | X | Y | LB | RB | the d-pad: the menu's own
-/// (X/Y/LB/RB type letters and star favourites while it is open).
-const PAD_MASK: u16 = 0xF30F;
+/// The pad buttons the menu consumes while open. Buttons it does not
+/// consume — X, Y, LB, the sticks and triggers among them — still reach
+/// the title.
+const PAD_MASK: u16 = cptn_trainer_menu::input::PAD_MENU;
 /// The mouse's buttons (left, right, middle, X1, X2): the New PC menu's
 /// own while it is open.
 const MOUSE_VKS: [i32; 5] = [0x01, 0x02, 0x04, 0x05, 0x06];
@@ -94,16 +96,22 @@ pub fn install() {
 }
 
 /// Again, for the modules loaded since (the pads' dll on its first use):
-/// the import tables are small and the patch writes the same detour, so
-/// scanning every call is cheap and keeps late modules covered.
+/// one pass patches every target, and already-patched slots are left alone,
+/// so repeating it keeps late modules covered without rewriting them all.
 pub fn ensure() {
     unsafe {
         let mut gaks = 0usize;
         let mut xinput = 0usize;
+        let mut targets = [ImportTarget { name: "", detour: 0 }; 5];
+        let mut target_count = 0usize;
         if let Some(addr) = proc("user32.dll", "GetAsyncKeyState") {
             gaks = addr;
             REAL_GAKS.store(addr, Ordering::Relaxed);
-            patch_imports("GetAsyncKeyState", gak_detour as *const () as usize);
+            targets[target_count] = ImportTarget {
+                name: "GetAsyncKeyState",
+                detour: gak_detour as *const () as usize,
+            };
+            target_count += 1;
         }
         for dll in [
             "xinput1_4.dll",
@@ -114,14 +122,19 @@ pub fn ensure() {
             if let Some(addr) = proc(dll, "XInputGetState") {
                 xinput = addr;
                 REAL_XINPUT.store(addr, Ordering::Relaxed);
-                patch_imports("XInputGetState", xinput_detour as *const () as usize);
+                targets[target_count] = ImportTarget {
+                    name: "XInputGetState",
+                    detour: xinput_detour as *const () as usize,
+                };
+                target_count += 1;
                 break;
             }
         }
         // The New PC menu's mouse: the title must neither re-centre
         // nor confine the pointer, nor see its moves and clicks, while
         // that menu is open.
-        for (name, real, detour) in [
+        let mut mouse_targets = [usize::MAX; 3];
+        for (mouse_index, (name, real, detour)) in [
             (
                 "SetCursorPos",
                 &REAL_SET_CURSOR,
@@ -137,16 +150,29 @@ pub fn ensure() {
                 &REAL_RAW_INPUT,
                 raw_input_detour as *const () as usize,
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if let Some(addr) = proc("user32.dll", name) {
                 real.store(addr, Ordering::Relaxed);
-                let slots = patch_imports(name, detour);
-                if slots == 0 {
-                    // The title resolves it dynamically: the detour never
-                    // fires and the lock survives — the unlock beat in
-                    // overlay.rs is what frees the pointer then.
-                    log(&format!("mouse hook: {name} patched no import — dynamic resolution likely"));
-                }
+                mouse_targets[mouse_index] = target_count;
+                targets[target_count] = ImportTarget { name, detour };
+                target_count += 1;
+            }
+        }
+        let mut patched = [0usize; 5];
+        patch_imports_many(&targets[..target_count], &mut patched[..target_count]);
+        for (mouse_index, name) in ["SetCursorPos", "ClipCursor", "GetRawInputData"]
+            .into_iter()
+            .enumerate()
+        {
+            let target = mouse_targets[mouse_index];
+            if target != usize::MAX && patched[target] == 0 {
+                // The title resolves it dynamically: the detour never
+                // fires and the lock survives — the unlock beat in
+                // overlay.rs is what frees the pointer then.
+                log(&format!("mouse hook: {name} patched no import — dynamic resolution likely"));
             }
         }
         // The menu reads the real functions itself: its own import slots
@@ -196,9 +222,8 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let msg = wparam as u32;
         // The buttons' state is followed always: a press that began
         // before the menu opened ends right. The gesture bits cover
-        // all five buttons; only the left and right are told to the
-        // menu, the rest exist so their releases share their presses'
-        // fate.
+        // all five buttons; the menu reads them so a press the hook
+        // keeps from the title never reaches the key state.
         let gesture = match msg {
             WM_LBUTTONDOWN => Some((0u32, true)),
             WM_LBUTTONUP => Some((0u32, false)),
@@ -211,9 +236,7 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
             _ => None,
         };
         if let Some((bit, down)) = gesture {
-            if bit < 2 {
-                knobs::set_ll_button(bit as u8, down);
-            }
+            knobs::set_ll_button(bit as u8, down);
         }
         // A release follows its press's fate, whatever is under the
         // cursor now: the bit the press left decides, and clears.
@@ -381,12 +404,22 @@ pub fn uninstall_mouse_ll() {
 pub fn uninstall() {
     uninstall_mouse_ll();
     unsafe {
+        let mut targets = [ImportTarget { name: "", detour: 0 }; 5];
+        let mut target_count = 0usize;
         if let Some(addr) = proc("user32.dll", "GetAsyncKeyState") {
-            patch_imports("GetAsyncKeyState", addr);
+            targets[target_count] = ImportTarget {
+                name: "GetAsyncKeyState",
+                detour: addr,
+            };
+            target_count += 1;
         }
         for name in MOUSE_HOOKS {
             if let Some(addr) = proc("user32.dll", name) {
-                patch_imports(name, addr);
+                targets[target_count] = ImportTarget {
+                    name,
+                    detour: addr,
+                };
+                target_count += 1;
             }
         }
         for dll in [
@@ -396,10 +429,16 @@ pub fn uninstall() {
             "xinputuap.dll",
         ] {
             if let Some(addr) = proc(dll, "XInputGetState") {
-                patch_imports("XInputGetState", addr);
+                targets[target_count] = ImportTarget {
+                    name: "XInputGetState",
+                    detour: addr,
+                };
+                target_count += 1;
                 break;
             }
         }
+        let mut restored = [0usize; 5];
+        patch_imports_many(&targets[..target_count], &mut restored[..target_count]);
     }
 }
 
@@ -460,12 +499,11 @@ unsafe extern "system" fn gak_detour(vk: i32) -> i16 {
     physical
 }
 
-/// `XInputGetState`, with the pad's A and B buttons and its d-pad hidden
-/// while the menu is open — they are the menu's own; every other input
-/// (sticks, triggers, the rest) still reaches the game. The menu reads
+/// `XInputGetState`, with the pad buttons the menu consumes hidden while
+/// it is open; every other input still reaches the game. The menu reads
 /// the real function through `poll`'s own pointer. A menu button still
 /// held when the menu closes stays hidden until it is let go, so the
-/// B that closed the menu never reaches the title.
+/// press that closed the menu never reaches the title.
 #[inline(never)]
 unsafe extern "system" fn xinput_detour(index: u32, state: *mut XINPUT_STATE) -> u32 {
     let real: unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32 =
@@ -507,14 +545,32 @@ unsafe extern "system" fn set_cursor_detour(x: i32, y: i32) -> i32 {
     real(x, y)
 }
 
+/// Whether the foreground window belongs to this process. The cursor's
+/// clip is a shared resource: only the foreground title may be unlocked
+/// actively; in the background the title's confinement is suppressed
+/// without clearing a foreign window's own clip.
+fn foreground_is_here() -> bool {
+    let mut process = 0u32;
+    // SAFETY: plain queries; a null window gives process 0.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
+        process == GetCurrentProcessId()
+    }
+}
+
 /// `ClipCursor`: while the New PC menu is open the title's confinement
-/// is lifted instead — the pointer must reach the whole menu.
+/// never applies. In the foreground it is actively lifted; in the
+/// background the call is only answered done, leaving other windows'
+/// cursor clipping alone.
 #[inline(never)]
 unsafe extern "system" fn clip_cursor_detour(rect: *const c_void) -> i32 {
     let real: unsafe extern "system" fn(*const c_void) -> i32 =
         std::mem::transmute(REAL_CLIP_CURSOR.load(Ordering::Relaxed));
-    if cptn_trainer_menu::knobs::pc_open() {
-        return real(std::ptr::null());
+    if cptn_trainer_menu::knobs::pc_open() && !rect.is_null() {
+        if foreground_is_here() {
+            return real(std::ptr::null());
+        }
+        return 1;
     }
     real(rect)
 }
@@ -582,22 +638,36 @@ unsafe extern "system" fn raw_input_detour(
     result
 }
 
-/// Points every import named `name` in every loaded module of this process
-/// at `detour`. Answers how many slots were patched.
-unsafe fn patch_imports(name: &str, detour: usize) -> usize {
+#[derive(Clone, Copy)]
+struct ImportTarget<'a> {
+    name: &'a str,
+    detour: usize,
+}
+
+/// Points every import matching one of `targets` in every loaded module at
+/// that target's detour, with one module snapshot for the whole batch.
+/// `patched` counts the slots holding the wanted detour, whether they were
+/// written now or had survived since an earlier pass.
+unsafe fn patch_imports_many(targets: &[ImportTarget<'_>], patched: &mut [usize]) {
+    if targets.len() != patched.len() {
+        return;
+    }
+    patched.fill(0);
+    if targets.is_empty() {
+        return;
+    }
     let pid = GetCurrentProcessId();
     let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
     if snap == INVALID_HANDLE_VALUE {
-        return 0;
+        return;
     }
     let mut entry: MODULEENTRY32W = std::mem::zeroed();
     entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
-    let mut patched = 0usize;
     if Module32FirstW(snap, &mut entry) != 0 {
         loop {
             let base = entry.modBaseAddr as usize;
             if base != 0 {
-                patched += patch_module(base, name, detour);
+                patch_module(base, targets, patched);
             }
             if Module32NextW(snap, &mut entry) == 0 {
                 break;
@@ -605,15 +675,13 @@ unsafe fn patch_imports(name: &str, detour: usize) -> usize {
         }
     }
     windows_sys::Win32::Foundation::CloseHandle(snap);
-    patched
 }
 
-/// The import slots named `name` of the module at `base`.
-unsafe fn patch_module(base: usize, name: &str, detour: usize) -> usize {
+/// The import slots matching `targets` of the module at `base`.
+unsafe fn patch_module(base: usize, targets: &[ImportTarget<'_>], patched: &mut [usize]) {
     let Some((desc, _size)) = import_directory(base) else {
-        return 0;
+        return;
     };
-    let mut patched = 0;
     let mut at = desc;
     loop {
         // IMAGE_IMPORT_DESCRIPTOR, 20 bytes.
@@ -636,20 +704,29 @@ unsafe fn patch_module(base: usize, name: &str, detour: usize) -> usize {
                 break;
             }
             // Ordinal imports have the high bit set; ours are by name.
-            if entry & (1 << 63) == 0 && import_name_is(base, entry as u32, name.as_bytes()) {
-                let slot = (base + first_thunk as usize).wrapping_add(i * 8);
-                let mut old: PAGE_PROTECTION_FLAGS = 0;
-                if VirtualProtect(slot as *mut _, 8, PAGE_EXECUTE_READWRITE, &mut old) != 0 {
-                    (slot as *mut usize).write_unaligned(detour);
-                    VirtualProtect(slot as *mut _, 8, old, &mut old);
-                    patched += 1;
+            if entry & (1 << 63) == 0 {
+                for (target_index, target) in targets.iter().enumerate() {
+                    if !import_name_is(base, entry as u32, target.name.as_bytes()) {
+                        continue;
+                    }
+                    let slot = (base + first_thunk as usize).wrapping_add(i * 8);
+                    if (slot as *const usize).read_unaligned() == target.detour {
+                        patched[target_index] += 1;
+                        break;
+                    }
+                    let mut old: PAGE_PROTECTION_FLAGS = 0;
+                    if VirtualProtect(slot as *mut _, 8, PAGE_EXECUTE_READWRITE, &mut old) != 0 {
+                        (slot as *mut usize).write_unaligned(target.detour);
+                        VirtualProtect(slot as *mut _, 8, old, &mut old);
+                        patched[target_index] += 1;
+                    }
+                    break;
                 }
             }
             i += 1;
         }
         at += 20;
     }
-    patched
 }
 
 /// The import directory (descriptors) of the module at `base`.
@@ -687,4 +764,154 @@ unsafe fn import_name_is(base: usize, rva: u32, name: &[u8]) -> bool {
 /// `text` as a null-terminated UTF-16 string.
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ImportTarget, PAD_MASK, patch_module};
+    use cptn_trainer_menu::input::{PAD_MENU, PAD_R3, PAD_Y};
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree,
+    };
+
+    struct FakeModule {
+        base: usize,
+        memory: *mut c_void,
+    }
+
+    impl FakeModule {
+        fn new() -> Self {
+            unsafe {
+                let memory = VirtualAlloc(
+                    std::ptr::null(),
+                    0x1000,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_EXECUTE_READWRITE,
+                );
+                assert!(!memory.is_null());
+                let module = Self {
+                    base: memory as usize,
+                    memory,
+                };
+                module.write_u32(0x3C, 0x80);
+                module.write_u16(0x80 + 24, 0x20B);
+                module.write_u32(0x80 + 24 + 112 + 8, 0x200);
+                module.write_u32(0x80 + 24 + 112 + 8 + 4, 0x20);
+                module.write_u32(0x200, 0x300);
+                module.write_u32(0x200 + 12, 0x500);
+                module.write_u32(0x200 + 16, 0x400);
+                module.write_u64(0x300, 0x600);
+                module.write_u64(0x308, 0x620);
+                module.write_u64(0x310, 0x640);
+                module.write_u64(0x400, 0x1111);
+                module.write_u64(0x408, 0x2222);
+                module.write_u64(0x410, 0x3333);
+                module.write_import_name(0x600, b"GetAsyncKeyState");
+                module.write_import_name(0x620, b"ClipCursor");
+                module.write_import_name(0x640, b"ClipCursorExtra");
+                module
+            }
+        }
+
+        fn write_u16(&self, rva: usize, value: u16) {
+            unsafe { ((self.base + rva) as *mut u16).write_unaligned(value) };
+        }
+
+        fn write_u32(&self, rva: usize, value: u32) {
+            unsafe { ((self.base + rva) as *mut u32).write_unaligned(value) };
+        }
+
+        fn write_u64(&self, rva: usize, value: u64) {
+            unsafe { ((self.base + rva) as *mut u64).write_unaligned(value) };
+        }
+
+        fn read_u64(&self, rva: usize) -> u64 {
+            unsafe { ((self.base + rva) as *const u64).read_unaligned() }
+        }
+
+        fn write_import_name(&self, rva: usize, name: &[u8]) {
+            self.write_u16(rva, 0);
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    name.as_ptr(),
+                    (self.base + rva + 2) as *mut u8,
+                    name.len(),
+                );
+                ((self.base + rva + 2 + name.len()) as *mut u8).write(0);
+            }
+        }
+    }
+
+    impl Drop for FakeModule {
+        fn drop(&mut self) {
+            unsafe { VirtualFree(self.memory, 0, MEM_RELEASE) };
+        }
+    }
+
+    #[test]
+    fn open_menu_hides_r3_but_not_y_from_the_title() {
+        assert_eq!(PAD_MASK, PAD_MENU);
+        assert_ne!(PAD_MASK & PAD_R3, 0);
+        assert_eq!(PAD_MASK & PAD_Y, 0);
+    }
+
+    #[test]
+    fn import_batch_patches_every_target_and_leaves_near_matches() {
+        let module = FakeModule::new();
+        let targets = [
+            ImportTarget {
+                name: "GetAsyncKeyState",
+                detour: 0xAAAA,
+            },
+            ImportTarget {
+                name: "ClipCursor",
+                detour: 0xBBBB,
+            },
+        ];
+        let mut patched = [0usize; 2];
+        unsafe { patch_module(module.base, &targets, &mut patched) };
+        assert_eq!(patched, [1, 1]);
+        assert_eq!(module.read_u64(0x400), 0xAAAA);
+        assert_eq!(module.read_u64(0x408), 0xBBBB);
+        assert_eq!(module.read_u64(0x410), 0x3333);
+    }
+
+    #[test]
+    fn import_batch_accepts_current_detours_and_repairs_reverted_slots() {
+        let module = FakeModule::new();
+        let targets = [
+            ImportTarget {
+                name: "GetAsyncKeyState",
+                detour: 0xAAAA,
+            },
+            ImportTarget {
+                name: "ClipCursor",
+                detour: 0xBBBB,
+            },
+        ];
+        let mut patched = [0usize; 2];
+        unsafe { patch_module(module.base, &targets, &mut patched) };
+        module.write_u64(0x400, 0x1111);
+        patched.fill(0);
+        unsafe { patch_module(module.base, &targets, &mut patched) };
+        assert_eq!(patched, [1, 1]);
+        assert_eq!(module.read_u64(0x400), 0xAAAA);
+        assert_eq!(module.read_u64(0x408), 0xBBBB);
+        let restore = [
+            ImportTarget {
+                name: "GetAsyncKeyState",
+                detour: 0x1111,
+            },
+            ImportTarget {
+                name: "ClipCursor",
+                detour: 0x2222,
+            },
+        ];
+        patched.fill(0);
+        unsafe { patch_module(module.base, &restore, &mut patched) };
+        assert_eq!(patched, [1, 1]);
+        assert_eq!(module.read_u64(0x400), 0x1111);
+        assert_eq!(module.read_u64(0x408), 0x2222);
+    }
 }

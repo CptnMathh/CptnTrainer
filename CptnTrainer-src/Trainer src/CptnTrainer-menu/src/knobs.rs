@@ -194,7 +194,7 @@ pub struct GameHook {
     /// Does it (asks the title's thread to): a line for the menu.
     pub apply: fn(id: &str, value: crate::model::Value) -> Option<Result<Option<String>, String>>,
     /// Left/Right moved item `id`'s draft: fetch what the scroll needs
-    /// (the wallet is scanned once).
+    /// (the wallet's memory scan runs here, once).
     pub wake: fn(id: &str),
 }
 
@@ -228,43 +228,10 @@ pub enum Cap {
     Fps(u32),
 }
 
-/// The FPS and memory panel (diagnostics builds; F3 flips it too).
-pub static PANEL: Owned<bool> = Owned::new();
-/// The trainer's own frame-rate and memory panel, top left, in every
-/// build: the menu's thread provides it ([`crate::app::start`]).
-pub static FPS_HUD: Owned<bool> = Owned::new();
 /// The details panel's switch (`display.details`): the big diagnostic
-/// readout under the FPS panel, while on.
+/// readout, while on.
 pub static DETAILS_HUD: Owned<bool> = Owned::new();
 
-/// Presents counted for the FPS panel's rate; the renderer's present
-/// pace calls [`note_frame`] once per present.
-static FRAMES: AtomicU64 = AtomicU64::new(0);
-
-/// One more presented frame (called on the present's thread).
-pub fn note_frame() {
-    FRAMES.fetch_add(1, Ordering::Relaxed);
-}
-
-/// The presents counted since the start.
-pub fn frames() -> u64 {
-    FRAMES.load(Ordering::Relaxed)
-}
-
-/// Frames the upscaler's frame generation actually put on the screen
-/// (more than the game's own presents when it is on); the renderer's
-/// present path counts them for the FPS panel's "FG" line.
-static FG_FRAMES: AtomicU64 = AtomicU64::new(0);
-
-/// `n` more frames shown by frame generation.
-pub fn note_fg_frames(n: u64) {
-    FG_FRAMES.fetch_add(n, Ordering::Relaxed);
-}
-
-/// The frame-generation frames counted since the start.
-pub fn fg_frames() -> u64 {
-    FG_FRAMES.load(Ordering::Relaxed)
-}
 /// The frame recorder (diagnostics builds with `CPTNTRAINER_CAPTURE`): every
 /// presented frame saved while on.
 pub static RECORD: Owned<bool> = Owned::new();
@@ -380,9 +347,9 @@ fn ui_load() -> u64 {
     let colors = num("ui_palette")
         .or_else(|| {
             num("ui_colors").map(|v| match v {
-                0 => 2, // Match followed the visual: the title look
+                0 => 2, // Match followed the visual: the GTA6 look
                 1 => 0, // Minimalist grey -> Discord dark
-                _ => 1, // the classic trainer -> Base
+                _ => 1, // GTA5 -> Base
             })
         })
         .unwrap_or(1)
@@ -861,8 +828,9 @@ pub fn cursor() -> Option<(i32, i32)> {
 }
 
 /// The mouse buttons as the low-level mouse hook saw them (bit 0 the
-/// left, bit 1 the right), bit 7 set while the hook runs: a press the
-/// hook keeps from the title never reaches `GetAsyncKeyState`.
+/// left, bit 1 the right, bit 2 the middle, bits 3 and 4 X1/X2), bit 7
+/// set while the hook runs: a press the hook keeps from the title never
+/// reaches `GetAsyncKeyState`.
 static LL_BUTTONS: AtomicU8 = AtomicU8::new(0);
 
 pub fn set_ll_button(bit: u8, down: bool) {

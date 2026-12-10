@@ -55,7 +55,7 @@ unsafe extern "system" {
 /// Fills `out` from `address`; false when any part is not readable.
 pub fn read(address: usize, out: &mut [u8]) -> bool {
     let mut got = 0usize;
- // SAFETY: a read of the own process into a buffer of `out.len()` bytes.
+    // SAFETY: a read of the own process into a buffer of `out.len()` bytes.
     let ok = unsafe {
         ReadProcessMemory(
             GetCurrentProcess(),
@@ -89,7 +89,7 @@ pub fn read_u32(address: usize) -> Option<u32> {
 /// Writes `data` at `address`; false when any part is not writable.
 pub fn write(address: usize, data: &[u8]) -> bool {
     let mut put = 0usize;
- // SAFETY: a write into the own process from a buffer of `data.len()` bytes.
+    // SAFETY: a write into the own process from a buffer of `data.len()` bytes.
     let ok = unsafe {
         WriteProcessMemory(
             GetCurrentProcess(),

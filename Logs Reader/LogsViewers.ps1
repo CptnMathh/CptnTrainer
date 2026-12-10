@@ -16,7 +16,7 @@
 
 # ---------------- CONFIGURATION ----------------
 
-$script:LogPath     = Join-Path $env:LOCALAPPDATA "victory\CptnTrainer\CptnTrainer.log"
+$script:LogPath     = "C:\Users\kinde\AppData\Local\victory\CptnTrainer\CptnTrainer.log"
 $script:RefreshRate = 120      # ms entre deux lectures du fichier
 $script:WheelLines  = 3        # lignes par cran de molette
 

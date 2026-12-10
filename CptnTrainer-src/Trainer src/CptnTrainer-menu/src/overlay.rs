@@ -227,20 +227,16 @@ impl Painter {
                 }
             }
         }
-        // Two layers side by side (the renderer's quad reads the second
-        // inside a highlight band; there is none here): both the same.
-        let row = (w * 4) as usize;
-        let mut pixels = Vec::with_capacity(2 * canvas.px.len());
-        for line in canvas.px.chunks_exact(row) {
-            pixels.extend_from_slice(line);
-            pixels.extend_from_slice(line);
-        }
+        // There is no highlight band here: both layers share the same
+        // allocation.
+        let pixels = Arc::new(canvas.px);
         Some(Painted {
             origin: (x0, y0),
             layers: Layers {
                 width: w,
                 height: h,
-                pixels,
+                normal: pixels.clone(),
+                selected: pixels,
                 scale,
                 ..Layers::default()
             },
@@ -328,8 +324,13 @@ mod tests {
 
     fn pixel(p: &Painted, layer: usize, x: u32, y: u32) -> [u8; 4] {
         let w = p.layers.width as usize;
-        let at = (y as usize * 2 * w + layer * w + x as usize) * 4;
-        p.layers.pixels[at..at + 4].try_into().unwrap()
+        let at = (y as usize * w + x as usize) * 4;
+        let pixels = if layer == 0 {
+            &p.layers.normal
+        } else {
+            &p.layers.selected
+        };
+        pixels[at..at + 4].try_into().unwrap()
     }
 
     #[test]
