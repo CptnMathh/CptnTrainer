@@ -117,10 +117,10 @@ pub fn held_keys() -> impl Iterator<Item = u8> {
 }
 
 /// The Windows.Gaming.Input backend. WinRT is initialised lazily on
-/// the first poll of each thread that reads pads, and only while the
-/// mode is selected — an XInput user's session never touches it.
-/// Every failure (the runtime missing, no pad, a dead one) reads as
-/// "no pad": nothing here may panic inside the game.
+/// the first poll of each thread that reads pads — the automatic mode
+/// starts watching it twenty seconds into an XInput silence. Every
+/// failure (the runtime missing, no pad, a dead one) reads as "no
+/// pad": nothing here may panic inside the game.
 mod wgi {
     use std::cell::Cell;
 
@@ -222,7 +222,7 @@ mod wgi {
 
     /// One connected pad's mapped buttons and raw axes (axes normalized
     /// 0..1 by the runtime, in HID order: LX, LY, RX, RY, LT, RT).
-    fn read_pads() -> Option<Vec<(u16, [f64; 8])>> {
+    fn read_pads() -> Option<Vec<(u16, u16, [f64; 8])>> {
         if !ready() {
             return None;
         }
@@ -256,10 +256,16 @@ mod wgi {
             {
                 continue;
             }
+            // Axes the pad does not have must read as a resting
+            // stick, not a full deflection: the scan's input test
+            // must never fire on padding.
+            for axis in axes.iter_mut().take(4).skip(an as usize) {
+                *axis = 0.5;
+            }
             // Sony's vendor id: its pads keep their own fixed button
             // order; everything else is read with the common PC one.
-            let sony = pad.HardwareVendorId().unwrap_or(0) == 0x054C;
-            out.push((map_buttons(sony, &buttons[..bn], &switches[..sn]), axes));
+            let vid = pad.HardwareVendorId().unwrap_or(0);
+            out.push((vid, map_buttons(vid == 0x054C, &buttons[..bn], &switches[..sn]), axes));
         }
         Some(out)
     }
@@ -278,19 +284,46 @@ mod wgi {
         (if v < 0.0 { -scaled } else { scaled }) as f32
     }
 
+    /// The pads XInput cannot see — Sony's and Nintendo's vendor
+    /// ids — scanned once: their buttons OR-ed, and whether any of
+    /// them shows input right now, a button down or a stick or a
+    /// trigger past its deadzone. `None` while no such pad answers:
+    /// the raw enumeration also lists the XInput pads, and those
+    /// must never count as a reason to leave XInput.
+    pub fn scan_non_xinput() -> Option<(u16, bool)> {
+        let pads = read_pads()?;
+        let mut bits = 0u16;
+        let mut touched = false;
+        let mut any = false;
+        for (vid, b, axes) in &pads {
+            // 054C Sony (DualSense, DualShock 4), 057E Nintendo (Switch Pro).
+            if !matches!(vid, 0x054C | 0x057E) {
+                continue;
+            }
+            any = true;
+            bits |= b;
+            let stick = axes[..4].iter().any(|v| (v * 2.0 - 1.0).abs() > 0.24);
+            let trigger = axes[4..6].iter().any(|v| *v > 0.1176);
+            if *b != 0 || stick || trigger {
+                touched = true;
+            }
+        }
+        any.then_some((bits, touched))
+    }
+
     /// Every connected pad's buttons OR-ed. `None` when the runtime
     /// or the enumeration itself failed — the caller falls back to
     /// silence, not to the other backend.
     pub fn buttons() -> Option<u16> {
         let pads = read_pads()?;
-        Some(pads.iter().fold(0u16, |all, (bits, _)| all | bits))
+        Some(pads.iter().fold(0u16, |all, (_, bits, _)| all | bits))
     }
 
     /// The first connected pad's sticks and triggers, normalized like
     /// the XInput path's. `None` while no pad answers.
     pub fn sticks() -> Option<(f32, f32, f32, f32, f32, f32)> {
         let pads = read_pads()?;
-        let (_, axes) = pads.into_iter().next()?;
+        let (_, _, axes) = pads.into_iter().next()?;
         // The runtime normalizes every axis to 0..1, sticks resting at
         // 0.5 and up/left low. XInput speaks -1..1 with up positive, so
         // the Y axes flip. The XInput stick deadzone is 7849/32767, the
@@ -315,16 +348,24 @@ const EMPTY_RECHECK: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub struct Pads {
     empty_until: [Option<Instant>; 4],
+    /// The automatic scan ends for good at the first input on either
+    /// side — the backend is defined. While nothing answers it is
+    /// throttled to once a second: a keyboard and mouse player is
+    /// never charged for it.
+    locked: bool,
+    scan_next: Option<Instant>,
 }
 
 impl Pads {
     pub fn buttons(&mut self) -> u16 {
-        if crate::knobs::pad_backend() == 1 {
-            // The WinRT mode: its silence is "no pad", never a fall
-            // back into XInput — the choice is exclusive.
+        let mode = crate::knobs::pad_backend();
+        if mode == 1 {
+            // The forced WinRT mode: its silence is "no pad", never a
+            // fall back into XInput — the choice is exclusive.
             return wgi::buttons().unwrap_or(0);
         }
-        let mut all = 0;
+        let mut all = 0u16;
+        let mut touched = false;
         for slot in 0..4 {
             if self.empty_until[slot].is_some_and(|t| Instant::now() < t) {
                 continue;
@@ -335,7 +376,58 @@ impl Pads {
                 self.empty_until[slot] = Some(Instant::now() + EMPTY_RECHECK);
                 continue;
             }
-            all |= state.Gamepad.wButtons;
+            let pad = &state.Gamepad;
+            all |= pad.wButtons;
+            // XINPUT_GAMEPAD_*_THUMB_DEADZONE is 7849; triggers 30.
+            if pad.wButtons != 0
+                || pad.sThumbLX.unsigned_abs() > 7849
+                || pad.sThumbLY.unsigned_abs() > 7849
+                || pad.sThumbRX.unsigned_abs() > 7849
+                || pad.sThumbRY.unsigned_abs() > 7849
+                || pad.bLeftTrigger > 30
+                || pad.bRightTrigger > 30
+            {
+                touched = true;
+            }
+        }
+        // The forced XInput mode: the automatic scan has nothing to
+        // do — XInput is the whole story.
+        if mode == 2 {
+            return all;
+        }
+        // The automatic scan ends for good at the first input on
+        // either side — the backend is defined. An XInput input locks
+        // it at once: the pad is an XInput one, the other backend is
+        // never read again. The lock is memory-only — XInput is the
+        // default either way, nothing needs saving.
+        if touched {
+            self.locked = true;
+        }
+        if self.locked {
+            return all;
+        }
+        // The scan only looks at pads XInput cannot see — an Xbox pad
+        // must never count. While none answers it is throttled to
+        // once a second; the moment one is there it runs at full
+        // rate, the pad already answers through the merged bits, and
+        // its first input — a button, a stick, a trigger — locks the
+        // backend for good. That lock is saved: the next sessions
+        // start on the right backend directly.
+        if self.scan_next.is_some_and(|t| Instant::now() < t) {
+            return all;
+        }
+        match wgi::scan_non_xinput() {
+            Some((bits, wgi_touched)) => {
+                self.scan_next = None;
+                all |= bits;
+                if wgi_touched {
+                    crate::knobs::set_pad_backend(1);
+                    crate::settings::save_current();
+                }
+            }
+            None => {
+                self.scan_next = Some(Instant::now() + EMPTY_RECHECK);
+            }
         }
         all
     }
@@ -374,6 +466,13 @@ impl Pads {
                 (u16::from(pad.bLeftTrigger).saturating_sub(30) as f32) / 225.0,
                 (u16::from(pad.bRightTrigger).saturating_sub(30) as f32) / 225.0,
             ));
+        }
+        // During the automatic scan a pad XInput cannot see may be
+        // the only one answering — its sticks already work, locked
+        // or not. Once the backend is defined the knob or the lock
+        // has settled the question before this point.
+        if crate::knobs::pad_backend() == 0 && !self.locked {
+            return wgi::sticks();
         }
         None
     }

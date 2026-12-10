@@ -884,7 +884,8 @@ pub fn pad_backend() -> usize {
     PAD_BACKEND.load(Ordering::Relaxed) as usize
 }
 
-/// Switches the pad backend (the Settings choice; the caller saves).
+/// Switches the pad backend (the Settings choice; the caller saves):
+/// 0 automatic (both backends merged), 1 XInput only, 2 WinRT only.
 pub fn set_pad_backend(i: usize) {
-    PAD_BACKEND.store(i.min(1) as u8, Ordering::Relaxed);
+    PAD_BACKEND.store(i.min(2) as u8, Ordering::Relaxed);
 }
