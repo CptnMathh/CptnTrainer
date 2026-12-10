@@ -193,9 +193,8 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
-victory-trainer-src/Trainer src/teleport-position/All Markers In Game Position.json
 
-### CptnTrainer project — sensitive content, never committed
+### CptnTrainer project — never committed
 # Trainer binaries and backups (releases are published on the Releases page)
 CptnTrainer.dll
 CptnTrainer-Injector.exe
@@ -215,11 +214,6 @@ CptnTrainer-old*.dll
 **/data/uniquevehicle.txt
 **/data/easyvicecityshop.txt
 **/data/eastereggs.txt
-
-# Runtime files (settings, saved positions, logs)
-CptnTrainer*.txt
-CptnTrainer*.log
-*.log
 
 # Rust build output everywhere, any depth
 **/target/
