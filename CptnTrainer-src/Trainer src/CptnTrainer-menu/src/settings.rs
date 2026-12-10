@@ -159,6 +159,10 @@ pub fn save_current() {
         "ui_preview_size".into(),
         ((crate::knobs::preview_size() * 100.0) as usize).to_string(),
     ));
+    lines.push((
+        "menu_scale".into(),
+        format!("{:.2}", crate::knobs::MENU_SCALE.get()),
+    ));
     #[cfg(windows)]
     {
         // Only the black bars off-switch persists: the other cheats
