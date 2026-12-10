@@ -339,10 +339,11 @@ const PALETTES: [&str; 3] = ["Discord", "Base", "GTA 6 New"];
 const PC_PALETTES: [&str; 3] = ["Classic", "GTA", "Old School"];
 const BANNERS: [&str; 2] = ["Old", "New"];
 const DENSITIES: [&str; 2] = ["Compact", "Comfortable"];
-/// The pad backends: XInput sees Xbox controllers;
-/// Windows.Gaming.Input also sees a DualSense, a DualShock 4, a
-/// Switch Pro — every pad XInput cannot.
-const PAD_INPUTS: [&str; 2] = ["Xbox Controller", "DualSens Controller"];
+/// The pad backends: automatic reads XInput and Windows.Gaming.Input
+/// together — an Xbox pad answers through the first, a DualSense, a
+/// DualShock 4 or a Switch Pro through the second, no switching needed.
+/// The other two choices force one backend each.
+const PAD_INPUTS: [&str; 3] = ["Automatic", "DualSens Controller", "Xbox Controller"];
 /// The criminal status choice's names (the CE table's modes).
 const CRIM_MODES: [&str; 5] = [
     "Natural",
@@ -2421,7 +2422,7 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "menu.pad_input",
                 "Pad input",
-                "How the controller is read: XInput for Xbox pads, Windows.Gaming.Input for a DualSense or another pad XInput does not see. The switch is live.",
+                "How the controller is read: automatic detects every pad — Xbox through XInput, DualSense and the other pads through Windows.Gaming.Input. The other choices force one backend. The switch is live.",
                 Kind::Choice(&PAD_INPUTS),
             ),
             page("go.display", "Overlay", "The panels and the log.", DISPLAY),
