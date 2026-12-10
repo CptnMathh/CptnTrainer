@@ -22,11 +22,11 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 
 </div>
 
-### All `Injector.exe` files are detected as viruses by antivirus software. This is completely normal for injectors due to the way they operate, and unfortunately, there is nothing we can do about these false positives.
-### If you don't want to use the provided injector, you can create or download another injector and simply use it to inject the `.dll` file into the game.
-
+# PROJECT IS NOW OPEN SOURCES, MAKE IT TOGETHER !!
 > [!WARNING]
-> **If you use a Windows Defender exclusion for the injector**, this exclusion trusts **any file named `CptnTrainer-Injector.exe` anywhere on your PC**. Only download the injector from this official GitHub repository — never from reuploads — and undo the exclusion at any time by removing it from the Windows Security exclusions list.
+> For all merge request keep in mind : 
+> Optimized, security about crash, working for all port, menu nav still organised and keep this logic : useful first, useless under, (don't forget [WIP] tag if need it, translate for all language)
+> Explaine what is in your merge request, and how, more easy for me to understand fast what you done
 ---
 
 ## Table of Contents
