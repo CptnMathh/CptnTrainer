@@ -22,31 +22,6 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 
 </div>
 
----
-🔒 Source Code Policy
-
-<details>
-<summary>🇬🇧 English</summary>
-
-The source published in this repository is a **stable, basic example** of CptnTrainer: the full menu interface, navigation, settings and core architecture are all there, compile cleanly and are free to study, reference and build upon under the AGPL-3.0 license.
-
-Some content is deliberately **not** part of the public source:
-
-* The reverse-engineered game internals (native hashes, memory patterns, offsets) — the engine structure is kept, but emptied
-* The money system
-* The vehicle, NPC, animal and teleport spot catalogs
-* The embedded preview images
-* The model-key derivation
-
-**Why:** these pieces represent hundreds of hours of research, testing and curation. Keeping them private protects the project against uncredited clones and people selling this trainer, while still sharing everything that makes CptnTrainer a useful learning resource — the menu system, the rendering pipeline, the input handling, the settings persistence and the overall design.
-
-If you use, modify or redistribute any part of this code — including through AI-generated output — **attribution is mandatory**: credit "CptnMath — CptnTrainer" and link back to this repository. See LICENSE for the full terms.
-
-This isn't about hiding anything malicious. It's about protecting independent development and ensuring that the work behind CptnTrainer remains properly credited.
-
-</details>
----
-
 ### All `Injector.exe` files are detected as viruses by antivirus software. This is completely normal for injectors due to the way they operate, and unfortunately, there is nothing we can do about these false positives.
 ### If you don't want to use the provided injector, you can create or download another injector and simply use it to inject the `.dll` file into the game.
 
