@@ -297,16 +297,6 @@ Then attach the following file to your issue:
 ```text
 %LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer.log
 ```
-
-### Testing Appreciated
-
-The following features are particularly useful to test:
-
-- **The DualSens Controller backend** with a PlayStation pad over Bluetooth, without any emulation software.
-- Giving weapons and switching between occupied weapon slots.
-- Spawning cars, bikes and motorcycles.
-- Using Noclip with a gamepad.
-- Editing the Bank Balance.
 - Selecting and injecting the game process.
 - Uninjecting and reinjecting the trainer.
 
