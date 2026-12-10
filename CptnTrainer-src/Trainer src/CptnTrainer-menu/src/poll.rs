@@ -117,10 +117,12 @@ pub fn held_keys() -> impl Iterator<Item = u8> {
 }
 
 /// The Windows.Gaming.Input backend. WinRT is initialised lazily on
-/// the first poll of each thread that reads pads — the automatic mode
-/// starts watching it twenty seconds into an XInput silence. Every
-/// failure (the runtime missing, no pad, a dead one) reads as "no
-/// pad": nothing here may panic inside the game.
+/// the first poll of each thread that reads pads — the automatic
+/// detection's half of it runs on the scanner thread, never the
+/// input one. Microsoft's own pads are never read raw here: their
+/// HID order is the Xbox protocol's and XInput already serves them.
+/// Every failure (the runtime missing, no pad, a dead one) reads as
+/// "no pad": nothing here may panic inside the game.
 pub(crate) mod wgi {
     use std::cell::Cell;
 
@@ -262,9 +264,17 @@ pub(crate) mod wgi {
             for axis in axes.iter_mut().take(4).skip(an as usize) {
                 *axis = 0.5;
             }
+            let vid = pad.HardwareVendorId().unwrap_or(0);
+            // Microsoft's own pads are XInput pads: their raw HID
+            // order is the Xbox protocol's, not the PC one this
+            // backend speaks, and XInput already serves them
+            // correctly — reading them here would only ever add
+            // scrambled phantom bits. They are never read raw.
+            if vid == 0x045E {
+                continue;
+            }
             // Sony's vendor id: its pads keep their own fixed button
             // order; everything else is read with the common PC one.
-            let vid = pad.HardwareVendorId().unwrap_or(0);
             out.push((vid, map_buttons(vid == 0x054C, &buttons[..bn], &switches[..sn]), axes));
         }
         Some(out)
@@ -365,6 +375,31 @@ pub(crate) mod wgi {
         )
     }
 
+    /// Two stick readings as one, component by component: the larger
+    /// magnitude wins. A resting pad reads zero past its deadzone, so
+    /// the pad in play carries every axis it moves — merging an idle
+    /// pad never eats the active one's input.
+    pub fn merge_sticks(
+        a: (f32, f32, f32, f32, f32, f32),
+        b: (f32, f32, f32, f32, f32, f32),
+    ) -> (f32, f32, f32, f32, f32, f32) {
+        let pick = |x: f32, y: f32| {
+            if x.abs() >= y.abs() {
+                x
+            } else {
+                y
+            }
+        };
+        (
+            pick(a.0, b.0),
+            pick(a.1, b.1),
+            pick(a.2, b.2),
+            pick(a.3, b.3),
+            pick(a.4, b.4),
+            pick(a.5, b.5),
+        )
+    }
+
     /// Every connected pad's buttons OR-ed. `None` when the runtime
     /// or the enumeration itself failed — the caller falls back to
     /// silence, not to the other backend.
@@ -409,14 +444,10 @@ pub struct Pads {
 }
 
 impl Pads {
-    pub fn buttons(&mut self) -> u16 {
-        let mode = crate::knobs::pad_backend();
-        if mode == 1 {
-            // The forced WinRT mode: its silence is "no pad", never a
-            // fall back into XInput — the choice is exclusive.
-            wgi::scan_enable(false);
-            return wgi::buttons().unwrap_or(0);
-        }
+    /// The XInput slots' buttons OR-ed, and whether any of them shows
+    /// input right now. Asking an empty slot is slow, so a silent one
+    /// is left alone for a second.
+    fn xinput_scan(&mut self) -> (u16, bool) {
         let mut all = 0u16;
         let mut touched = false;
         for slot in 0..4 {
@@ -442,6 +473,21 @@ impl Pads {
             {
                 touched = true;
             }
+        }
+        (all, touched)
+    }
+
+    pub fn buttons(&mut self) -> u16 {
+        let mode = crate::knobs::pad_backend();
+        let (mut all, touched) = self.xinput_scan();
+        if mode == 1 {
+            // The forced WinRT mode is a merger, not an exclusion:
+            // XInput pads keep their correct mapping through XInput —
+            // their raw HID order is the Xbox protocol's, never read
+            // here — while the pads XInput cannot see answer through
+            // the filtered WinRT read.
+            wgi::scan_enable(false);
+            return all | wgi::buttons().unwrap_or(0);
         }
         // The forced XInput mode: the automatic scan has nothing to
         // do — XInput is the whole story.
@@ -484,9 +530,23 @@ impl Pads {
     /// each -1..1 (triggers 0..1) with the XInput deadzones taken out.
     /// `None` while no pad is connected.
     pub fn sticks(&mut self) -> Option<(f32, f32, f32, f32, f32, f32)> {
+        let xi = self.xinput_sticks();
         if crate::knobs::pad_backend() == 1 {
-            return wgi::sticks();
+            // The merger of the forced WinRT mode: both backends read,
+            // the stronger component wins — a resting pad never eats
+            // the input of the one in play.
+            return match (xi, wgi::sticks()) {
+                (Some(a), Some(b)) => Some(wgi::merge_sticks(a, b)),
+                (a, None) => a,
+                (None, b) => b,
+            };
         }
+        xi
+    }
+
+    /// The first XInput pad's sticks and triggers, normalized. `None`
+    /// while no XInput pad answers.
+    fn xinput_sticks(&mut self) -> Option<(f32, f32, f32, f32, f32, f32)> {
         let axis = |v: i16, dz: i16| -> f32 {
             let over = v.unsigned_abs().saturating_sub(dz as u16) as f32;
             let scale = (i16::MAX as u16 - dz as u16) as f32;
@@ -576,6 +636,22 @@ mod tests {
         assert_eq!(
             wgi::map_buttons(true, &pressed, &[GameControllerSwitchPosition::Center]),
             0
+        );
+    }
+
+    #[test]
+    fn merged_sticks_the_active_pad_wins() {
+        let rest = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let play = (0.8, -0.6, 0.0, 0.0, 1.0, 0.0);
+        // A resting pad contributes nothing: the one in play carries
+        // every component it moves, sign included.
+        assert_eq!(wgi::merge_sticks(rest, play), play);
+        assert_eq!(wgi::merge_sticks(play, rest), play);
+        // The stronger component wins field by field, not pad by pad.
+        let other = (0.3, -0.9, 0.0, 0.0, 0.4, 0.0);
+        assert_eq!(
+            wgi::merge_sticks(play, other),
+            (0.8, -0.9, 0.0, 0.0, 1.0, 0.0)
         );
     }
 
