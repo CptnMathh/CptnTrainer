@@ -345,7 +345,6 @@ pub struct Menu {
     /// The favourites' own page: the starred items and the page each
     /// is from, rebuilt when the page opens or a star moves.
     fav_results: Page,
-    fav_from: Vec<usize>,
     /// The favourites: first on their page, starred. `home` is every
     /// page's own order, kept so a row given back goes home.
     favourites: std::collections::HashSet<Id>,
@@ -381,7 +380,6 @@ impl Menu {
                 title: "Favourites",
                 items: Vec::new(),
             },
-            fav_from: Vec::new(),
             favourites: std::collections::HashSet::new(),
             home: Vec::new(),
             fav_changed: false,
@@ -1111,12 +1109,10 @@ impl Menu {
     /// order, then each page's own row order.
     fn refresh_favourites_page(&mut self) {
         self.fav_results.items.clear();
-        self.fav_from.clear();
-        for (pi, page) in self.pages.iter().enumerate() {
+        for page in &self.pages {
             for item in &page.items {
                 if self.favourites.contains(item.id) {
                     self.fav_results.items.push(item.clone());
-                    self.fav_from.push(pi);
                 }
             }
         }
@@ -1363,10 +1359,11 @@ impl Menu {
                     Some(suffix) => format!("{star}{}{suffix}", item.label),
                     None => format!("{star}{}", item.label),
                 };
+                // Only the search results wear their page's name:
+                // a favourite is the player's own pick, its row
+                // shows the bare label.
                 let origin = if searching {
                     self.hits_from.get(c.scroll + k)
-                } else if c.page == FAV_PAGE {
-                    self.fav_from.get(c.scroll + k)
                 } else {
                     None
                 };
@@ -1390,7 +1387,7 @@ impl Menu {
                 Err(why) => (why, true),
             },
             (None, None) if c.page == FAV_PAGE => (
-                crate::lang::tr("No favourites yet: F3 on any row (or the pad's right-stick click) stars it — it leads its page and lands here.").into(),
+                crate::lang::tr("No favourites yet: H on any row (or the pad's right-stick click) stars it — it leads its page and lands here.").into(),
                 false,
             ),
             (None, None) if searching => (
