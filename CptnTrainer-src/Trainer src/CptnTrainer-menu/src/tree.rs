@@ -2559,8 +2559,8 @@ pub fn pages() -> Vec<Page> {
                 "Top",
                 "How far down the menu sits, in pixels (kept between runs).",
                 Kind::Number {
-                    min: 0.0,
-                    max: 1600.0,
+                    min: -100.0,
+                    max: 700.0,
                     step: 8.0,
                     decimals: 0,
                     suffix: "px",
@@ -2571,8 +2571,8 @@ pub fn pages() -> Vec<Page> {
                 "Side",
                 "How far right the menu sits, in pixels (kept between runs).",
                 Kind::Number {
-                    min: 0.0,
-                    max: 1600.0,
+                    min: -100.0,
+                    max: 1700.0,
                     step: 8.0,
                     decimals: 0,
                     suffix: "px",

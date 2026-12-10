@@ -293,10 +293,36 @@ static MENU_SIDE: AtomicU32 = AtomicU32::new(f32::NAN.to_bits());
 fn menu_pos_load() -> (f32, f32) {
     let pairs = crate::settings::load();
     let num = |key: &str| crate::settings::get(&pairs, key).and_then(|v| v.parse::<f32>().ok());
-    (
-        num("menu_top").unwrap_or(0.0).max(0.0),
-        num("menu_side").unwrap_or(0.0).max(0.0),
+    clamp_menu_pos(
+        num("menu_top").unwrap_or(0.0),
+        num("menu_side").unwrap_or(0.0),
     )
+}
+
+/// The furthest the menu's offsets may go: negative tucks it a little
+/// past the top/left edge, the maxima keep its far corner inside the
+/// picture — in the 1080-line layout space, which the scale makes the
+/// same proportion of the picture at every output resolution. What
+/// does shrink the room is the menu's own size multiplier, and the
+/// aspect for the width: a wider picture has more layout columns, a
+/// bigger menu scale fewer. The menu's reference frame is the classic
+/// layout's — 460 wide, about 550 tall in its usual states.
+fn clamp_menu_pos(top: f32, side: f32) -> (f32, f32) {
+    let (width, height) = crate::app::output_size().unwrap_or((1920, 1080));
+    let aspect = width.max(1) as f32 / height.max(1) as f32;
+    let scale = MENU_SCALE.get().max(0.25);
+    let view_h = 1080.0 / scale;
+    let view_w = view_h * aspect;
+    let max_top = (view_h - 550.0 - 28.0).max(0.0).min(700.0);
+    let max_side = (view_w - 460.0 - 28.0).max(0.0).min(1700.0);
+    let clamp = |v: f32, hi: f32| {
+        if v.is_finite() {
+            v.clamp(-100.0, hi)
+        } else {
+            0.0
+        }
+    };
+    (clamp(top, max_top), clamp(side, max_side))
 }
 
 fn menu_pos_ready() {
@@ -321,8 +347,7 @@ pub fn menu_pos() -> (f32, f32) {
 /// keeps them for the next run.
 pub fn set_menu_pos(top: f32, side: f32) {
     menu_pos_ready();
-    let top = if top.is_finite() { top.max(0.0) } else { 0.0 };
-    let side = if side.is_finite() { side.max(0.0) } else { 0.0 };
+    let (top, side) = clamp_menu_pos(top, side);
     MENU_TOP.store(top.to_bits(), Ordering::Relaxed);
     MENU_SIDE.store(side.to_bits(), Ordering::Relaxed);
     crate::settings::save_current();
