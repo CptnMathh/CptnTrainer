@@ -121,7 +121,7 @@ pub fn held_keys() -> impl Iterator<Item = u8> {
 /// starts watching it twenty seconds into an XInput silence. Every
 /// failure (the runtime missing, no pad, a dead one) reads as "no
 /// pad": nothing here may panic inside the game.
-mod wgi {
+pub(crate) mod wgi {
     use std::cell::Cell;
 
     use windows::Gaming::Input::{GameControllerSwitchPosition, RawGameController};
@@ -290,7 +290,7 @@ mod wgi {
     /// trigger past its deadzone. `None` while no such pad answers:
     /// the raw enumeration also lists the XInput pads, and those
     /// must never count as a reason to leave XInput.
-    pub fn scan_non_xinput() -> Option<(u16, bool)> {
+    fn scan_non_xinput() -> Option<(u16, bool)> {
         let pads = read_pads()?;
         let mut bits = 0u16;
         let mut touched = false;
@@ -309,6 +309,60 @@ mod wgi {
             }
         }
         any.then_some((bits, touched))
+    }
+
+    // The scanner thread: the WinRT enumeration can cost — the HID
+    // stack answers in its own time, a sleepy Bluetooth pad worst of
+    // all — so no scan of it may ever run on the menu's input thread,
+    // where a stall would freeze the keyboard, the mouse and the pads
+    // together. The thread below owns every automatic-scan read and
+    // publishes each snapshot in one atomic; the input thread only
+    // ever loads it. `SCAN_ENABLED` is the input thread's side: the
+    // scan matters only while the backend is undefined — locked or
+    // forced, the scanner idles.
+    const SCAN_PRESENT: usize = 1 << 16;
+    const SCAN_TOUCHED: usize = 1 << 17;
+    static SCAN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static SCAN_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    /// The scanner's on switch, the input thread's side. Cheap to
+    /// ask again.
+    pub fn scan_enable(on: bool) {
+        SCAN_ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The scanner thread's loop, spawned with the menu's threads so
+    /// the uninject's shutdown joins it like the others.
+    pub(crate) fn scanner() {
+        loop {
+            if crate::app::quit_requested() {
+                return;
+            }
+            if SCAN_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                let packed = match scan_non_xinput() {
+                    Some((bits, touched)) => {
+                        usize::from(bits)
+                            | SCAN_PRESENT
+                            | if touched { SCAN_TOUCHED } else { 0 }
+                    }
+                    None => 0,
+                };
+                SCAN.store(packed, std::sync::atomic::Ordering::Relaxed);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// The last published snapshot: (buttons, a pad XInput cannot see
+    /// is there, one of them shows input). Never blocks — a plain load.
+    pub fn scan_snapshot() -> (u16, bool, bool) {
+        let packed = SCAN.load(std::sync::atomic::Ordering::Relaxed);
+        (
+            packed as u16,
+            packed & SCAN_PRESENT != 0,
+            packed & SCAN_TOUCHED != 0,
+        )
     }
 
     /// Every connected pad's buttons OR-ed. `None` when the runtime
@@ -349,11 +403,9 @@ const EMPTY_RECHECK: Duration = Duration::from_secs(1);
 pub struct Pads {
     empty_until: [Option<Instant>; 4],
     /// The automatic scan ends for good at the first input on either
-    /// side — the backend is defined. While nothing answers it is
-    /// throttled to once a second: a keyboard and mouse player is
-    /// never charged for it.
+    /// side — the backend is defined. Its WinRT half runs on the
+    /// scanner thread: nothing here ever waits on it.
     locked: bool,
-    scan_next: Option<Instant>,
 }
 
 impl Pads {
@@ -362,6 +414,7 @@ impl Pads {
         if mode == 1 {
             // The forced WinRT mode: its silence is "no pad", never a
             // fall back into XInput — the choice is exclusive.
+            wgi::scan_enable(false);
             return wgi::buttons().unwrap_or(0);
         }
         let mut all = 0u16;
@@ -393,6 +446,7 @@ impl Pads {
         // The forced XInput mode: the automatic scan has nothing to
         // do — XInput is the whole story.
         if mode == 2 {
+            wgi::scan_enable(false);
             return all;
         }
         // The automatic scan ends for good at the first input on
@@ -404,30 +458,23 @@ impl Pads {
             self.locked = true;
         }
         if self.locked {
+            wgi::scan_enable(false);
             return all;
         }
         // The scan only looks at pads XInput cannot see — an Xbox pad
-        // must never count. While none answers it is throttled to
-        // once a second; the moment one is there it runs at full
-        // rate, the pad already answers through the merged bits, and
-        // its first input — a button, a stick, a trigger — locks the
-        // backend for good. That lock is saved: the next sessions
-        // start on the right backend directly.
-        if self.scan_next.is_some_and(|t| Instant::now() < t) {
-            return all;
-        }
-        match wgi::scan_non_xinput() {
-            Some((bits, wgi_touched)) => {
-                self.scan_next = None;
-                all |= bits;
-                if wgi_touched {
-                    crate::knobs::set_pad_backend(1);
-                    crate::settings::save_current();
-                }
-            }
-            None => {
-                self.scan_next = Some(Instant::now() + EMPTY_RECHECK);
-            }
+        // must never count. It runs on the scanner thread: the reads
+        // below are plain atomic loads, never a wait, whatever the
+        // HID stack is doing. The pad already answers through the
+        // merged bits, and its first input — a button, a stick, a
+        // trigger — locks the backend for good. That lock is saved:
+        // the next sessions start on the right backend directly.
+        wgi::scan_enable(true);
+        let (bits, _present, wgi_touched) = wgi::scan_snapshot();
+        all |= bits;
+        if wgi_touched {
+            crate::knobs::set_pad_backend(1);
+            crate::settings::save_current();
+            wgi::scan_enable(false);
         }
         all
     }
@@ -466,13 +513,6 @@ impl Pads {
                 (u16::from(pad.bLeftTrigger).saturating_sub(30) as f32) / 225.0,
                 (u16::from(pad.bRightTrigger).saturating_sub(30) as f32) / 225.0,
             ));
-        }
-        // During the automatic scan a pad XInput cannot see may be
-        // the only one answering — its sticks already work, locked
-        // or not. Once the backend is defined the knob or the lock
-        // has settled the question before this point.
-        if crate::knobs::pad_backend() == 0 && !self.locked {
-            return wgi::sticks();
         }
         None
     }

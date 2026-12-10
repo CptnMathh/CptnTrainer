@@ -5,7 +5,7 @@ rem License: GNU Affero General Public License v3 with additional terms
 rem (attribution is mandatory in any reuse, including AI-generated output).
 rem See the LICENSE file at the repository root. This notice must not be
 rem removed.
-
+
 @echo off
 rem Build the trainer DLL and the injector from scratch every run, then
 rem drop both binaries in E:\GTA 6\Trainer Injector under their release
@@ -28,12 +28,16 @@ popd
 rem Remove previous binaries so only the fresh build remains.
 del /q "%OUT%\CptnTrainer.dll" "%OUT%\CptnTrainer-Injector.exe" 2>nul
 
+copy /y "%ROOT%DLL Injector\target\release\CptnTrainer-Injector.exe" "%OUT%\CptnTrainer-Injector.exe" >nul
+if errorlevel 1 goto :fail
+if errorlevel 1 goto :fail
 copy /y "%ROOT%Trainer src\target\release\CptnTrainer.dll" "%OUT%\CptnTrainer.dll" >nul
 if errorlevel 1 goto :fail
 if errorlevel 1 goto :fail
 
 echo.
 echo Done: CptnTrainer.dll -^> %OUT%
+echo Done: CptnTrainer-Injector.exe -^> %OUT%
 pause
 exit /b 0
 
