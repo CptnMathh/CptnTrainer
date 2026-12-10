@@ -62,11 +62,6 @@ pub struct Wire {
     pub seq: u32,
     /// The consumer's word: nonzero while a panel wants the slow fields.
     pub wanted: u32,
-    /// Presents and the frames frame generation put on screen.
-    pub frames: u64,
-    pub fg_frames: u64,
-    /// The last present's length, ms.
-    pub frame_ms: f32,
     /// "Xbox Series X" / "Xbox Series S", NUL-padded.
     pub console: [u8; 16],
     /// The upscaler's state ("DLSS quality", "FidelityFX", ""), NUL-padded.
@@ -97,9 +92,6 @@ impl Wire {
     pub const EMPTY: Wire = Wire {
         seq: 0,
         wanted: 0,
-        frames: 0,
-        fg_frames: 0,
-        frame_ms: -1.0,
         console: [0; 16],
         upscaler: [0; 40],
         framegen: [0; 24],
@@ -263,30 +255,8 @@ pub fn snapshot() -> Option<Wire> {
     None
 }
 
-/// The producer's per-present write: the frame counters and the last
-/// frame's length, under the seqlock. Three stores' worth of work.
-#[cfg(windows)]
-pub fn publish_frames(frames: u64, fg_frames: u64, frame_ms: f32) {
-    let Some(at) = view(true) else {
-        return;
-    };
-    // SAFETY: the producer's own mapping; fields written between the two
-    // seq stores.
-    unsafe {
-        (*at).seq = (*at).seq.wrapping_add(1);
-        (*at).frames = frames;
-        (*at).fg_frames = fg_frames;
-        (*at).frame_ms = frame_ms;
-        (*at).seq = (*at).seq.wrapping_add(1);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn publish_frames(_frames: u64, _fg_frames: u64, _frame_ms: f32) {}
-
-/// The producer's slow write: everything but the per-frame counters,
-/// under the same seqlock. `fields` carries the values; strings are
-/// truncated to their fields' widths.
+/// The producer's slow write under the seqlock. `fields` carries the values;
+/// strings are truncated to their fields' widths.
 #[cfg(windows)]
 pub fn publish_slow(fields: &Slow) {
     let Some(at) = view(true) else {
@@ -297,7 +267,7 @@ pub fn publish_slow(fields: &Slow) {
         let n = text.len().min(field.len() - 1);
         field[..n].copy_from_slice(&text.as_bytes()[..n]);
     };
-    // SAFETY: as `publish_frames`.
+    // SAFETY: the producer's own mapping; fields written between the two seq stores.
     unsafe {
         (*at).seq = (*at).seq.wrapping_add(1);
         put(&mut (*at).console, &fields.console);

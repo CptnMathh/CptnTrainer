@@ -34,11 +34,11 @@
 
 use std::sync::OnceLock;
 
-const CARD_DATA: &str = "";
-const WAND_DATA: &str = "";
-const UNIQUE_DATA: &str = "";
-const SHOP_DATA: &str = "";
-const EASTER_DATA: &str = "";
+const CARD_DATA: &str = include_str!("../data/card.txt");
+const WAND_DATA: &str = include_str!("../data/wand.txt");
+const UNIQUE_DATA: &str = include_str!("../data/uniquevehicle.txt");
+const SHOP_DATA: &str = include_str!("../data/easyvicecityshop.txt");
+const EASTER_DATA: &str = include_str!("../data/eastereggs.txt");
 
 /// One spot: its name and place (x, y, z), in file order.
 #[derive(Clone, Debug)]
@@ -132,4 +132,15 @@ pub fn spot(which: &str, n: usize) -> Option<&'static Spot> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_bundled_lists_parse() {
+        assert_eq!(card_spots().len(), 479, "cards: {}", card_spots().len());
+        assert_eq!(wand_spots().len(), 108, "wands: {}", wand_spots().len());
+        assert_eq!(unique_spots().len(), 28, "unique: {}", unique_spots().len());
+        assert_eq!(shop_spots().len(), 6, "shop: {}", shop_spots().len());
+        assert_eq!(easter_spots().len(), 28, "easter: {}", easter_spots().len());
+        let first = &wand_spots()[0];
+        assert!(first.name.contains("waink"));
+        assert!(first.at[0].is_finite() && first.at[2] != 0.0);
+    }
 }

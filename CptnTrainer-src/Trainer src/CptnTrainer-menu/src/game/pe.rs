@@ -77,7 +77,7 @@ pub fn parse(base: usize) -> Option<Image> {
     let sections_count = u16_at(base, coff + 2)? as usize;
     let optional_size = u16_at(base, coff + 16)? as usize;
     let optional = coff + 20;
- // PE32+ only: the magic 0x20b and 64-bit fields.
+    // PE32+ only: the magic 0x20b and 64-bit fields.
     if u16_at(base, optional)? != 0x20b {
         return None;
     }

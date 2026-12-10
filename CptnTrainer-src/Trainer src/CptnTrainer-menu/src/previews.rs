@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::model::Id;
 
-static PACK: &[u8] = &[];
+static PACK: &[u8] = include_bytes!("previews.bin");
 
 struct Entry {
     key: &'static str,
@@ -120,5 +120,14 @@ pub fn get(id: Id) -> Option<Arc<Picture>> {
 
 #[cfg(test)]
 mod tests {
-
+    #[test]
+    fn the_pack_reads_and_a_picture_inflates() {
+        let idx = super::index();
+        assert!(idx.len() > 200, "{}", idx.len());
+        assert!(idx.windows(2).all(|w| w[0].key < w[1].key));
+        let key = idx[0].key;
+        let p = super::get(key).expect("inflates");
+        assert_eq!(p.rgba.len(), p.w * p.h * 4);
+        assert!(!super::has("spawn.model.nope"));
+    }
 }

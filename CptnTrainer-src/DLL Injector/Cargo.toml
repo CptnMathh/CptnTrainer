@@ -12,7 +12,7 @@ description = "Puts the CptnTrainer.dll beside it into the running title; a plai
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
-license = "AGPL-3.0-only"
+license = "GPL-3.0-or-later"
 publish = false
 
 # Standalone project: not part of the parent workspace.

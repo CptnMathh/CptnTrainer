@@ -118,8 +118,10 @@ const VEHICLE_CARE: usize = PLAYER_WANTED + 1;
 const MISC_CAMERA: usize = VEHICLE_CARE + 1;
 /// The Fun page: presets, superpowers, chaos.
 const FUN: usize = MISC_CAMERA + 1;
+/// Vehicle > the speedometer's dedicated page.
+const SPEEDOMETER: usize = FUN + 1;
 /// Vehicle > My vehicle, Vehicle > Controls, Misc > Story helpers.
-const VEHICLE_CONTROLS: usize = FUN + 1;
+const VEHICLE_CONTROLS: usize = SPEEDOMETER + 1;
 const MISC_STORY: usize = VEHICLE_CONTROLS + 1;
 /// People > the ten named character model slots.
 /// People > the built-in, searchable model catalogue.
@@ -183,7 +185,7 @@ fn weapon_pages() -> &'static [Vec<Item>] {
 /// filters. `play` picks the row action: becoming the model or only
 /// spawning it nearby.
 mod npc_display {
-    pub static NPC_DISPLAY: [(&str, &str); 0] = [];
+    include!("npc_display.inc");
 }
 
 /// The proper character name for a model, when the community sites know
@@ -291,13 +293,50 @@ fn ped_catalog_pages(play: bool) -> &'static [Vec<Item>] {
 
 /// Frame-rate caps offered: the title's own pace, frames a second, none.
 const CAPS: [&str; 8] = ["Game", "30", "40", "60", "90", "120", "144", "None"];
-const WEATHERS: [&str; 5] = ["Sunny", "Clouds", "Overcast", "Rain", "Thunder"];
+/// The drift tyre tier choice's names, in the game assets' order.
+const DRIFT_TIERS: [&str; 5] = ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
+
+const WEATHERS: [&str; 33] = [
+    "High Pressure",
+    "High Pressure, Cool",
+    "Clear",
+    "Clear, Cool",
+    "Sunny",
+    "Scattered Clouds",
+    "Cloudy",
+    "Mixed Clouds",
+    "Heavy Clouds",
+    "Light Overcast",
+    "Bright Overcast",
+    "Overcast",
+    "Haze",
+    "Haze, Cool",
+    "Heavy Haze",
+    "Misty",
+    "Patchy Mist",
+    "Fog",
+    "Thick Fog",
+    "Sea Fog",
+    "Drizzle",
+    "Showers",
+    "Heavy Showers",
+    "Heavy Showers 2",
+    "Rain",
+    "Heavy Rain",
+    "Storm Clouds Building",
+    "Thunder",
+    "Thunder and Lightning",
+    "Thunderstorm",
+    "Tropical Storm",
+    "Hurricane",
+    "Sandstorm",
+];
 const LAYOUTS: [&str; 3] = ["Base", "New Controller", "New PC"];
 const TOGGLE_STYLES: [&str; 2] = ["ON / OFF", "CheckBox"];
-const PALETTES: [&str; 3] = ["Discord", "Base", "Sunset"];
+const PALETTES: [&str; 3] = ["Discord", "Base", "GTA 6 New"];
 /// The New PC layout's own colour themes, in the same order: the
-/// classic grey and orange, the title sunset, the retro look.
-const PC_PALETTES: [&str; 3] = ["Classic", "Sunset", "Old School"];
+/// classic grey and orange, the GTA 6 sunset, the retro look.
+const PC_PALETTES: [&str; 3] = ["Classic", "GTA", "Old School"];
 const BANNERS: [&str; 2] = ["Old", "New"];
 const DENSITIES: [&str; 2] = ["Compact", "Comfortable"];
 /// The pad backends: XInput sees Xbox controllers;
@@ -734,12 +773,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "menu.favourites",
                 "Favourites",
-                "Your starred rows in one page: F, F3, the pad's Y or the middle mouse click on any row adds or removes it here.",
+                "Your starred rows in one page: F, F3, the pad's right-stick click or the middle mouse click on any row adds or removes it here.",
             ),
             page(
                 "go.player",
                 "Player",
-                "God mode, wanted level, noclip, abilities and stats.",
+                "God mode, wanted level, noclip, abilities, money and stats.",
                 PLAYER,
             ),
             page(
@@ -1047,16 +1086,58 @@ pub fn pages() -> Vec<Page> {
                 "Autopilot to waypoint",
                 "The car drives you to the map waypoint on its own; press again to take the wheel back (palmline's).",
             ),
-            toggle(
-                "vehicle.speedo",
+            page(
+                "go.speedometer",
                 "Speedometer",
-                "Shows the vehicle's speed at the bottom of the screen, km/h and mph; hidden in first person, where the dashboard shows it.",
+                "Mode, display style and interface colour for the vehicle speedometer.",
+                SPEEDOMETER,
             ),
             page(
                 "go.vehicle_mods",
                 "Vehicle mods",
                 "Boost, fuel, nitro, seatbelt and the rest.",
                 VEHICLE_MODS,
+            ),
+        ],
+    };
+    pages[SPEEDOMETER] = Page {
+        title: "Speedometer",
+        items: vec![
+            Item::new(
+                "vehicle.speedo",
+                "Mode",
+                "None hides it. Basic shows the vehicle's real speed. Complete adds engine RPM and the engaged gear read from the powertrain.",
+                Kind::Choice(&SPEEDO_MODES),
+            ),
+            Item::new(
+                "vehicle.speedo_style",
+                "Display type",
+                "Only Value is a digital readout; Old School is the analogue gauge cluster; Ultra Sport uses a curved bar above the digits.",
+                Kind::Choice(&SPEEDO_STYLES),
+            ),
+            Item::new(
+                "vehicle.speedo_colour",
+                "Interface colour",
+                "The accent colour used by the speedometer gauges, bars and interface.",
+                Kind::Choice(&SPEEDO_COLOURS),
+            ),
+            Item::new(
+                "vehicle.speedo_text_colour",
+                "Text colour",
+                "The colour used by the speedometer numbers and text readouts.",
+                Kind::Choice(&SPEEDO_COLOURS),
+            ),
+            Item::new(
+                "vehicle.speedo_units",
+                "Speed unit",
+                "Choose whether the speedometer displays kilometres per hour or miles per hour.",
+                Kind::Choice(&SPEEDO_UNITS),
+            ),
+            Item::new(
+                "vehicle.speedo_refresh",
+                "Refresh rate",
+                "How often the speedometer overlay is redrawn. Lower rates save CPU; higher rates make the needle smoother.",
+                Kind::Choice(&SPEEDO_REFRESH_RATES),
             ),
         ],
     };
@@ -1073,6 +1154,17 @@ pub fn pages() -> Vec<Page> {
                 "vehicle.nitro",
                 "Nitro",
                 "Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.",
+            ),
+            toggle(
+                "vehicle.drift",
+                "[WIP] Drift tyres",
+                "Fits the game's drift tyre mod on the vehicle you use; every new vehicle gets it while on. Off puts the vehicle's own tyres back when they were saved. Experimental: tuner-compatible vehicles accept it, others may refuse it outside the mod shop.",
+            ),
+            Item::new(
+                "vehicle.drift_tier",
+                "Drift tyre tier",
+                "Which of the game's five drift tyres is fitted — applied while Drift tyres is on, refitted when changed.",
+                Kind::Choice(&DRIFT_TIERS),
             ),
             toggle(
                 "vehicle.seatbelt",
@@ -1150,6 +1242,16 @@ pub fn pages() -> Vec<Page> {
                 "people.back_to_me",
                 "Back to yourself",
                 "Return to your own body after playing as someone else (palmline's).",
+            ),
+            action(
+                "people.strip_outfit",
+                "Remove outfit",
+                "Takes every safe clothing and accessory category off the body you currently control; a watch re-removes whatever the game puts back (Kerosene's metaped).",
+            ),
+            action(
+                "people.restore_outfit",
+                "Restore outfit",
+                "Puts the saved pieces back on — or ends the strip watch so the game dresses the body itself when no piece keys were captured.",
             ),
             toggle(
                 "people.save_bodyswap",
@@ -1731,6 +1833,11 @@ pub fn pages() -> Vec<Page> {
                 "How far the ESP sees around the player.",
                 Kind::Choice(&ESP_RANGES),
             ),
+            toggle(
+                "world.clear_area_loop",
+                "Clear area continuously",
+                "Keeps the area around you empty: the sweep runs twice a second at the radius below.",
+            ),
             Item::new(
                 "world.clear_area",
                 "Clear area",
@@ -1744,6 +1851,12 @@ pub fn pages() -> Vec<Page> {
                 },
             ),
             toggle("world.no_peds", "No pedestrians", "Empty pavements."),
+            toggle("world.no_traffic", "No traffic", "No ambient, random or parked vehicles."),
+            toggle(
+                "preset.empty_city",
+                "Empty City",
+                "Pedestrian and vehicle densities at zero plus continuous clearing at 120 m.",
+            ),
             toggle("world.no_police", "No random police", "No police patrols."),
             action(
                 "world.reveal_map",
@@ -1863,8 +1976,32 @@ pub fn pages() -> Vec<Page> {
         ],
     };
     pages[PLAYER_WANTED] = Page {
-        title: "Character",
+        title: "Character & money",
         items: vec![
+            Item::new(
+                "player.cash",
+                "Cash balance",
+                "The cash on hand, read from the title's stat engine; Enter tops the wallet up to this total through the reward path.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 20_000.0,
+                    step: 1000.0,
+                    decimals: 0,
+                    suffix: "$",
+                },
+            ),
+            Item::new(
+                "player.bank",
+                "[WIP] Bank balance",
+                "The bank balance, read from the title's stat engine; Enter asks the title to set it (the write path is being mapped).",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100_000_000.0,
+                    step: 1000.0,
+                    decimals: 0,
+                    suffix: "$",
+                },
+            ),
             Item::new(
                 "gm.crim_status",
                 "Criminal status",
@@ -2317,14 +2454,9 @@ pub fn pages() -> Vec<Page> {
         title: "Overlay",
         items: vec![
             toggle(
-                "display.panel",
-                "FPS panel",
-                "Frame rate and memory, top left, while on.",
-            ),
-            toggle(
                 "display.details",
                 "Details panel",
-                "The diagnostic readout under the FPS panel: components, console, build, picture settings and GPU counters.",
+                "The diagnostic readout: components, console, build, picture settings and GPU counters.",
             ),
             toggle(
                 "display.no_vignette",
@@ -2339,7 +2471,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "menu.favourites_clear",
                 "Clear favourites",
-                "F3 (pad: Y) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order.",
+                "F3 (pad: right-stick click) on any row stars it: it moves to the top of its page, kept across sessions. This puts every page back in its own order.",
             ),
             Item::new(
                 "menu.language",
@@ -2363,9 +2495,9 @@ pub fn pages() -> Vec<Page> {
                 "menu.colors",
                 "Colours",
                 if crate::knobs::pc_layout() {
-                    "The New PC colour theme: the classic grey and orange, the sunset gradient or the retro look."
+                    "The New PC colour theme: the classic grey and orange, the GTA 6 sunset or the retro look."
                 } else {
-                    "The colour profile: Discord dark, the base trainer palette or the sunset style."
+                    "The colour profile: Discord dark, the base trainer palette or the GTA6 style."
                 },
                 Kind::Choice(if crate::knobs::pc_layout() {
                     &PC_PALETTES
@@ -2505,8 +2637,26 @@ fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
 
 /// Why a runtime feature is missing.
 const NO_PANEL: &str =
-    "Not in this build: the FPS panel is part of diagnostics builds (--features diagnostics).";
+    "Not in this build: the details panel is part of diagnostics builds (--features diagnostics).";
 static REC_FPSES: [&str; 4] = ["24", "30", "60", "120"];
+/// The speedometer's modes.
+static SPEEDO_MODES: [&str; 3] = ["None", "Basic", "Complet"];
+/// The speedometer's display styles.
+static SPEEDO_STYLES: [&str; 3] = ["Only Value", "Compteur Old School", "Compteur UltraSportive"];
+/// The speedometer's interface accent colours.
+static SPEEDO_COLOURS: [&str; 8] = [
+    "Cyan",
+    "Orange",
+    "Red",
+    "Green",
+    "Purple",
+    "White",
+    "Gold",
+    "Pink",
+];
+static SPEEDO_UNITS: [&str; 2] = ["km/h", "mph"];
+/// The speedometer overlay's repaint rates. Index 2, 30 Hz, is the default.
+static SPEEDO_REFRESH_RATES: [&str; 5] = ["10 fps", "20 fps", "30 fps", "45 fps", "60 fps"];
 /// The ESP's modes (palmline's, without the loot half for now).
 /// The bodyguard count's choices: palmline's sizes.
 static GUARD_COUNTS: [&str; 4] = ["1 guard", "2 guards", "3 guards", "5 guards"];
@@ -2575,7 +2725,6 @@ impl Backend for CptnTrainer {
                 let v = f64::from(knobs::SHARPNESS.get().unwrap_or(0.0));
                 Value::Number((v.clamp(0.0, 1.0) * 100.0).round() / 100.0)
             }
-            "display.panel" => Value::Bool(knobs::FPS_HUD.get().unwrap_or(false)),
             "display.details" => Value::Bool(knobs::DETAILS_HUD.get().unwrap_or(false)),
             "settings.logs" => Value::Bool(crate::settings::logs_on()),
             "settings.trainer" => Value::Bool(crate::trainer_enabled()),
@@ -2612,10 +2761,6 @@ impl Backend for CptnTrainer {
         match (id, value) {
             ("display.sharpen", Value::Number(v)) => {
                 knobs::SHARPNESS.set((v as f32).clamp(0.0, 1.0))?
-            }
-            ("display.panel", Value::Bool(on)) => {
-                knobs::FPS_HUD.set(on)?;
-                crate::settings::save_current();
             }
             ("display.details", Value::Bool(on)) => {
                 knobs::DETAILS_HUD.set(on)?;
@@ -2740,6 +2885,8 @@ impl Backend for CptnTrainer {
             || matches!(
                 id,
                 "gm.relationship"
+                    | "player.cash"
+                    | "player.bank"
                     | "people.guards"
                     | "people.slot_save"
                     | "people.slot_rename"
@@ -2782,11 +2929,10 @@ impl Backend for CptnTrainer {
             "display.sharpen" if !knobs::SHARPNESS.there() => Err(NO_SHARPNESS.into()),
             "misc.fps_cap" if !knobs::FPS_CAP.there() => Err(NO_CAP.into()),
             "misc.screenshot" if !knobs::screenshots_there() => Err(NO_SHOT.into()),
-            "display.panel" if !knobs::FPS_HUD.there() => Err(NO_PANEL.into()),
             "display.details" if !knobs::DETAILS_HUD.there() => Err(NO_PANEL.into()),
             "misc.record" if !knobs::RECORD.there() => Err(NO_RECORD.into()),
-            "display.sharpen" | "misc.fps_cap" | "misc.screenshot" | "display.panel"
-            | "display.details" | "misc.record" => Ok(()),
+            "display.sharpen" | "misc.fps_cap" | "misc.screenshot" | "display.details"
+            | "misc.record" => Ok(()),
             "world.speed" if !knobs::clock::HOOKED.load(Ordering::Relaxed) => Err(NO_CLOCK.into()),
             "world.speed" => Ok(()),
             id => self.game.available(id),
@@ -2870,7 +3016,7 @@ mod tests {
         let pages = pages();
         let mut ids = std::collections::HashSet::new();
         for p in &pages {
-            assert!(!p.title.is_empty(), "{}", p.title);
+            assert!(!p.title.is_empty() && !p.items.is_empty(), "{}", p.title);
             for item in &p.items {
                 assert!(ids.insert(item.id), "{} twice", item.id);
                 if let Kind::Submenu(to) = item.kind {
@@ -2897,6 +3043,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn empty_city_is_a_toggle() {
+        let pages = pages();
+        let item = pages[WORLD]
+            .items
+            .iter()
+            .find(|item| item.id == "preset.empty_city")
+            .expect("the Empty City row");
+        assert!(matches!(&item.kind, Kind::Toggle));
+    }
+
+    #[test]
+    fn model_catalogue_exposes_every_candidate_under_role_filters() {
+        let all = pages();
+        assert_eq!(
+            all[PEOPLE_MODEL_FILTERS].items.len(),
+            crate::peds::PED_CATEGORIES.len()
+        );
+        let models: Vec<_> = all
+            .iter()
+            .flat_map(|page| page.items.iter())
+            .filter(|item| item.id.starts_with("people.model_"))
+            .collect();
+        assert_eq!(models.len(), crate::peds::all().len());
+        assert!(models.iter().all(|item| item.kind == Kind::Action));
+        // The animals filter page lists the families; the family pages
+        // behind it hold the 94 animal rows between them.
+        assert_eq!(
+            all[PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len()]
+                .items
+                .len(),
+            crate::peds::ANIMAL_CATEGORIES.len()
+        );
+        let animal_rows: usize = (0..crate::peds::ANIMAL_CATEGORIES.len())
+            .map(|i| {
+                all[PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i]
+                    .items
+                    .len()
+            })
+            .sum();
+        assert_eq!(animal_rows, 273);
+    }
 
     #[test]
     fn the_mods_page_is_last_and_reachable_from_the_main_menu() {
@@ -3115,7 +3303,7 @@ mod tests {
         let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Nothing provides the panel, the recorder or screenshots in a test.
         let mut b = CptnTrainer::new(Box::new(NotYet));
-        for id in ["display.panel", "misc.record", "misc.screenshot"] {
+        for id in ["misc.record", "misc.screenshot"] {
             assert!(b.available(id).is_err(), "{id}");
         }
         let mut m = Menu::new(pages(), 11);

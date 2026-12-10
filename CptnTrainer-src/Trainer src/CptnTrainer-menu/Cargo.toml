@@ -12,10 +12,11 @@ description = "The in-game trainer menu: its model, input, run-time settings and
 version = "3.0.0"
 edition = "2024"
 rust-version = "1.88"
-license = "AGPL-3.0-only"
+license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+memchr = "2.8.3"
 zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]

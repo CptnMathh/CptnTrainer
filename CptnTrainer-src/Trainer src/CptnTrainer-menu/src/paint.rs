@@ -34,6 +34,7 @@
 
 use crate::font::{Atlas, Face, FontSource};
 use crate::model::{PcHit, Right, View};
+use std::sync::Arc;
 
 /// Sizes at a 1080-line picture, in pixels.
 pub const LEFT: f32 = 28.0;
@@ -62,7 +63,7 @@ const HELP_LINES: usize = 3;
 pub(crate) type Colour = [u8; 4];
 
 // The sober trainer palette: a light grey chrome, dark ink, one
-// indigo accent — the Title gradient survives only as a hairline.
+// indigo accent — the GTA6 gradient survives only as a hairline.
 const MENU_BG: Colour = [229, 231, 237, 225];
 const ROW_LIGHT: Colour = [239, 241, 246, 215];
 /// The selected layer's rows: a dark slate the white labels sit on.
@@ -72,7 +73,7 @@ const INK_DIM: Colour = [122, 127, 140, 255];
 const INK_ON_DARK: Colour = [236, 239, 246, 255];
 const INK_DIM_ON_DARK: Colour = [188, 193, 208, 255];
 const ACCENT: Colour = [96, 116, 172, 255];
-/// The Title violet-to-orange, kept as a 2 px signature hairline only.
+/// The GTA6 violet-to-orange, kept as a 2 px signature hairline only.
 const SIGNATURE: [[u8; 3]; 3] = [[120, 90, 170], [160, 110, 190], [255, 170, 90]];
 const TOGGLE_ON_LIGHT: Colour = [22, 138, 80, 255];
 const TOGGLE_OFF_LIGHT: Colour = [205, 55, 55, 255];
@@ -81,8 +82,8 @@ const TOGGLE_OFF_DARK: Colour = [240, 110, 110, 255];
 const HELP_BG: Colour = [255, 255, 255, 190];
 const WARN: Colour = [185, 115, 15, 255];
 
-// The classic trainer palette: dark chrome, the Title gradient rows —
-// what "Old visual" and "Title" colours bring back.
+// The classic trainer palette: dark chrome, the GTA6 gradient rows —
+// what "Old visual" and "GTA5" colours bring back.
 const WHITE: Colour = [255, 255, 255, 255];
 const OLD_BAR: Colour = [0, 0, 0, 240];
 const OLD_CAPTION: Colour = [255, 205, 120, 255];
@@ -111,7 +112,7 @@ const D_HELP: Colour = [15, 16, 21, 215];
 const D_WARN: Colour = [251, 146, 60, 255];
 const D_ON_WORD: Colour = [52, 211, 153, 255];
 const D_OFF_WORD: Colour = [248, 113, 113, 255];
-/// Title New: the cool cyan/teal profile — distinct from Discord's
+/// GTA 6 New: the cool cyan/teal profile — distinct from Discord's
 /// violet, with the rose→violet→cyan RGB line for the selection.
 const C_BG: Colour = [8, 13, 22, 235];
 const C_ROW: Colour = [26, 40, 58, 225];
@@ -175,9 +176,12 @@ pub struct Layers {
     /// One layer's size.
     pub width: u32,
     pub height: u32,
-    /// `height` rows of `2 * width` premultiplied RGBA pixels: the
-    /// unselected layer, then the selected one.
-    pub pixels: Vec<u8>,
+    /// `width * height` premultiplied RGBA pixels outside the highlight
+    /// band. Shared ownership lets a panel with no highlight use the same
+    /// allocation for both layers.
+    pub normal: Arc<Vec<u8>>,
+    /// The same picture inside the highlight band.
+    pub selected: Arc<Vec<u8>>,
     /// The rows' place: the first one's top, a row's height, how many.
     pub rows_top: u32,
     pub row_height: u32,
@@ -210,9 +214,13 @@ impl Layers {
         let band = self.band_top() as usize..(self.band_top() + self.row_height) as usize;
         let mut out = Vec::with_capacity(w * h * 4);
         for y in 0..h {
-            let layer = usize::from(band.contains(&y) && self.rows > 0);
+            let layer = if band.contains(&y) && self.rows > 0 {
+                &self.selected
+            } else {
+                &self.normal
+            };
             for x in 0..w {
-                let p = &self.pixels[(y * 2 * w + layer * w + x) * 4..][..4];
+                let p = &layer[(y * w + x) * 4..][..4];
                 let a = u32::from(p[3]);
                 for c in 0..3 {
                     out.push(
@@ -759,12 +767,12 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     // The banner pick: 0 the classic artwork, 1 the new one.
     let banner_new = look[3] != 0;
     // The colour profile: 0 Discord, 1 Base (the classic trainer),
-    // 2 Title New — the dark spec look.
+    // 2 GTA 6 New — the dark spec look.
     let pal = look[2].min(2);
     // The menu's opacity, percent -> the canvas's alpha scale.
     let fade = (look[4].min(100) * 255 / 100) as u8;
     let dark = pal == 1;
-    // Discord and Title New share the dark chrome; only the accent and
+    // Discord and GTA6 New share the dark chrome; only the accent and
     // the gradient differ.
     let discord = pal != 1;
     let accent = match pal {
@@ -777,7 +785,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
         2 => &C_GRAD,
         _ => &D_GRAD,
     };
-    // The selection's outline in the Base layout too: Title New gets the
+    // The selection's outline in the Base layout too: GTA6 New gets the
     // RGB line, Discord its signature gradient.
     let oline: &[[u8; 3]] = if pal == 2 { &C_LINE } else { grad };
     // The two dark profiles share the layout; only the colours differ.
@@ -893,7 +901,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             c.fill(0, header, width, rows_top, OLD_BAR);
         }
         // The signature hairline: Discord's purple→blue→cyan, the
-        // Title gradient elsewhere.
+        // GTA6 gradient elsewhere.
         c.hgrad(
             0,
             header,
@@ -923,7 +931,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             let y = baseline(&fonts.body, top, row);
             let right = width - pad;
             if discord {
-                // Discord / Title New: rounded buttons with a small gap;
+                // Discord / GTA6 New: rounded buttons with a small gap;
                 // the chosen one is washed in the accent and edged with
                 // the profile's gradient outline.
                 let fg = if r.enabled { p_text } else { p_off };
@@ -999,7 +1007,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             }
             if dark {
                 // Classic: near-black rows, the selected layer washed in
-                // the Title gradient, light ink throughout.
+                // the GTA6 gradient, light ink throughout.
                 let fg = if r.enabled { WHITE } else { OLD_DIM_DARK };
                 if selected {
                     c.hgrad(0, top, width, top + row, &OLD_GRAD);
@@ -1241,16 +1249,11 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     }
 
     let [normal, chosen] = layers;
-    let row_bytes = width as usize * 4;
-    let mut pixels = Vec::with_capacity(row_bytes * 2 * height as usize);
-    for y in 0..height as usize {
-        pixels.extend_from_slice(&normal.px[y * row_bytes..][..row_bytes]);
-        pixels.extend_from_slice(&chosen.px[y * row_bytes..][..row_bytes]);
-    }
     Layers {
         width: width as u32,
         height: height as u32,
-        pixels,
+        normal: Arc::new(normal.px),
+        selected: Arc::new(chosen.px),
         rows_top: rows_top as u32,
         row_height: row as u32,
         rows: view.rows.len(),
@@ -1365,7 +1368,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
             &C_GRAD[..],
         ),
     };
-    // The selection's outline: Title New gets the rose→violet→cyan RGB
+    // The selection's outline: GTA6 New gets the rose→violet→cyan RGB
     // line, the others keep their signature gradient.
     let oline: &[[u8; 3]] = if pal == 2 { &C_LINE } else { grad };
 
@@ -1636,16 +1639,11 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
     }
 
     let [normal, chosen] = layers;
-    let row_bytes = width as usize * 4;
-    let mut pixels = Vec::with_capacity(row_bytes * 2 * height as usize);
-    for y in 0..height as usize {
-        pixels.extend_from_slice(&normal.px[y * row_bytes..][..row_bytes]);
-        pixels.extend_from_slice(&chosen.px[y * row_bytes..][..row_bytes]);
-    }
     Layers {
         width: width as u32,
         height: height as u32,
-        pixels,
+        normal: Arc::new(normal.px),
+        selected: Arc::new(chosen.px),
         rows_top: rows_top as u32,
         row_height: row as u32,
         rows: view.rows.len(),
@@ -1717,9 +1715,9 @@ const PC_CLASSIC: PcTheme = PcTheme {
     scanlines: false,
 };
 
-/// Title: the Title 6 sunset — plum chrome, coral accents, a warm
+/// GTA: the GTA 6 sunset — plum chrome, coral accents, a warm
 /// gradient strip under the header.
-const PC_Title: PcTheme = PcTheme {
+const PC_GTA: PcTheme = PcTheme {
     bg: [31, 23, 41, 255],
     side: [24, 18, 33, 255],
     hover: [54, 37, 67, 255],
@@ -1757,11 +1755,11 @@ const PC_RETRO: PcTheme = PcTheme {
     scanlines: true,
 };
 
-/// The theme the Colours pick names (Classic, Title, Old School).
+/// The theme the Colours pick names (Classic, GTA, Old School).
 fn pc_theme() -> &'static PcTheme {
     match crate::knobs::ui_look()[2].min(2) {
         0 => &PC_CLASSIC,
-        1 => &PC_Title,
+        1 => &PC_GTA,
         _ => &PC_RETRO,
     }
 }
@@ -1930,16 +1928,12 @@ pub fn pointer(scale: f32) -> (Layers, i32) {
     c.poly(&shadow, 0.8 * s, [0, 0, 0, 50]);
     c.poly(&shape, 1.1 * s, [22, 23, 27, 255]);
     c.poly(&shape, 0.0, [250, 250, 252, 255]);
-    let row = w as usize * 4;
-    let mut pixels = Vec::with_capacity(row * 2 * h as usize);
-    for y in 0..h as usize {
-        pixels.extend_from_slice(&c.px[y * row..][..row]);
-        pixels.extend_from_slice(&c.px[y * row..][..row]);
-    }
+    let pixels = Arc::new(c.px);
     let layers = Layers {
         width: w,
         height: h,
-        pixels,
+        normal: pixels.clone(),
+        selected: pixels,
         rows_top: 0,
         row_height: 0,
         rows: 0,
@@ -2619,16 +2613,11 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     }
     *PC_GEOM.lock().unwrap_or_else(|e| e.into_inner()) = Some(geom);
 
-    let row_bytes = total as usize * 4;
-    let mut pixels = Vec::with_capacity(row_bytes * 2 * height as usize);
-    for y in 0..height as usize {
-        pixels.extend_from_slice(&normal.px[y * row_bytes..][..row_bytes]);
-        pixels.extend_from_slice(&chosen.px[y * row_bytes..][..row_bytes]);
-    }
     Layers {
         width: total as u32,
         height: height as u32,
-        pixels,
+        normal: Arc::new(normal.px),
+        selected: Arc::new(chosen.px),
         rows_top: rows_top as u32,
         row_height: row as u32,
         rows: view.rows.len(),
@@ -2711,8 +2700,9 @@ mod tests {
     }
 
     fn at(l: &Layers, layer: usize, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * 2 * l.width + layer as u32 * l.width + x) * 4) as usize;
-        l.pixels[i..i + 4].try_into().unwrap()
+        let i = ((y * l.width + x) * 4) as usize;
+        let pixels = if layer == 0 { &l.normal } else { &l.selected };
+        pixels[i..i + 4].try_into().unwrap()
     }
 
     /// The look switches are global; tests that change them take turns.
@@ -2722,7 +2712,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The Base layout with the Title palette for the paint tests —
+    /// The Base layout with the GTA6 palette for the paint tests —
     /// every look slot pinned, so the settings file's own values
     /// (an opacity the user picked, say) cannot leak into a test.
     fn base() {
@@ -2744,7 +2734,8 @@ mod tests {
             (460, 148, 44, 3)
         );
         assert_eq!((two.width, two.rows_top, two.row_height), (920, 296, 88));
-        assert_eq!(one.pixels.len(), (one.width * 2 * one.height * 4) as usize);
+        assert_eq!(one.normal.len(), (one.width * one.height * 4) as usize);
+        assert_eq!(one.selected.len(), one.normal.len());
         assert_eq!(one.band_top(), 148 + 44);
     }
 
@@ -2767,7 +2758,7 @@ mod tests {
         let band = at(&l, 0, 5, l.rows_top - 3);
         assert_eq!(band, at(&l, 1, 5, l.rows_top - 3));
         // The signature hairline under the banner: cyan on the left,
-        // violet on the right (the Title New cool gradient).
+        // violet on the right (the GTA6 New cool gradient).
         let left = at(&l, 0, 10, 109);
         let right = at(&l, 0, 440, 109);
         assert!(left[1] > 150 && right[2] > right[0], "{left:?} {right:?}");

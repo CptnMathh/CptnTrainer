@@ -12,7 +12,7 @@ description = "The standalone trainer DLL: injected into the running title it dr
 version = "3.0.0"
 edition = "2024"
 rust-version = "1.88"
-license = "AGPL-3.0-or-later"
+license = "GPL-3.0-or-later"
 publish = false
 
 # Standalone project: not part of the parent workspace.
