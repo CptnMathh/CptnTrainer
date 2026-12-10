@@ -9309,6 +9309,26 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let comp = unsafe { self.vehicle_powertrain(vehicle) }?;
         let count = mem::read_u32(comp + POWERTRAIN_GEAR_COUNT)? as i32;
         let engaged = mem::read_u32(comp + POWERTRAIN_ENGAGED_GEAR)? as i32;
+        // Diagnostic, transition-logged: the raw gearbox state — the
+        // engaged index, its pair at +0xDC, the selector range and the
+        // index count — so the real meaning of each value is read off
+        // a drive instead of guessed.
+        static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+        let second = mem::read_u32(comp + POWERTRAIN_ENGAGED_GEAR + 8).unwrap_or(0) as i32;
+        let range_lo = mem::read_u32(comp + POWERTRAIN_GEAR_COUNT + 4).unwrap_or(0) as i32;
+        let range_hi = mem::read_u32(comp + POWERTRAIN_GEAR_COUNT + 8).unwrap_or(0) as i32;
+        let byte = |v: i32, shift: u64| ((v as u8) as u64) << shift;
+        let packed = byte(engaged, 32)
+            | byte(second, 24)
+            | byte(range_lo, 16)
+            | byte(range_hi, 8)
+            | byte(count, 0);
+        if LAST.swap(packed, Ordering::Relaxed) != packed {
+            let speed = f32::from_bits(SPEEDO_SPEED.load(Ordering::Relaxed));
+            crate::app::diag(&format!(
+                "speedo gear raw: engaged={engaged} second={second} range={range_lo}..{range_hi} count={count} speed={speed:.1}"
+            ));
+        }
         decode_engaged_gear(engaged, count)
     }
 

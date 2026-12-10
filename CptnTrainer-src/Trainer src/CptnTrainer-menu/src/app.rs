@@ -292,6 +292,9 @@ pub fn start() {
                 std::thread::Builder::new()
                     .name("CptnTrainer-fps-hud".into())
                     .spawn(hud),
+                std::thread::Builder::new()
+                    .name("CptnTrainer-pad-scan".into())
+                    .spawn(crate::poll::wgi::scanner),
             ] {
                 if let Ok(thread) = spawned {
                     THREADS
@@ -1710,7 +1713,7 @@ pub fn preview(inputs: &[Input], scale: f32) -> Layers {
 /// A diagnostic line in `CptnTrainer.log` (menu thread events),
 /// only while the Logs toggle is on.
 #[cfg(windows)]
-fn diag(line: &str) {
+pub(crate) fn diag(line: &str) {
     if !crate::settings::logs_on() {
         return;
     }
