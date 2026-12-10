@@ -83,16 +83,17 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 
 ## Controller support
 
-Two input backends, selectable in `Settings → Pad input` (the first row):
+**Automatic** (the default): the first input decides. An XInput pad — Xbox controllers and anything emulating one (Steam Input, DS4Windows) — keeps the game on XInput; a pad XInput cannot see — PlayStation **DualSense**, DualShock 4, Switch Pro, over Bluetooth or USB, **no Steam Input or DS4Windows required** — is detected at its first touch and the backend switch is remembered between sessions. Keyboard and mouse players are never charged for the detection: while no pad answers it idles at one scan a second.
 
-| Backend | What it sees |
+`Settings → Pad input` can still force a backend, live, no re-injection needed:
+
+| Choice | What it does |
 |---|---|
-| **Xbox Controller** (default) | XInput pads — Xbox controllers and anything emulating one (Steam Input, DS4Windows). |
-| **DualSens Controller** | Windows.Gaming.Input — PlayStation **DualSense**, DualShock 4, Switch Pro and other HID pads, over Bluetooth or USB, **no Steam Input or DS4Windows required**. |
+| **Automatic** | The detection above. |
+| **DualSens Controller** | Both backends merged: XInput pads keep their correct XInput mapping, the other HID pads answer through Windows.Gaming.Input. |
+| **Xbox Controller** | XInput only. |
 
-- The switch is live — no re-injection needed — and remembered between sessions.
-- XInput users are completely unaffected: the second backend only initializes if you select it.
-- Inside the menu everything works with the pad: navigation, `RB + A` to open/close, `Y` to star favourites, stick scrolling with proper deadzones.
+- Inside the menu everything works with the pad: navigation, `RB + A` to open/close, right-stick click to star favourites, stick scrolling with proper deadzones.
 - Plugging the controller in after injection is fine — pads are re-detected continuously.
 
 ---
