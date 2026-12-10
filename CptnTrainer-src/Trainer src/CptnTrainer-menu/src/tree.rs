@@ -296,6 +296,9 @@ const CAPS: [&str; 8] = ["Game", "30", "40", "60", "90", "120", "144", "None"];
 /// The drift tyre tier choice's names, in the game assets' order.
 const DRIFT_TIERS: [&str; 5] = ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
 
+/// The speed boost row's multipliers — Off is the game's own pull.
+const BOOST_MULTS: [&str; 5] = ["Off", "x1.5", "x2", "x3", "x5"];
+
 const WEATHERS: [&str; 33] = [
     "High Pressure",
     "High Pressure, Cool",
@@ -1145,11 +1148,10 @@ pub fn pages() -> Vec<Page> {
     pages[VEHICLE_MODS] = Page {
         title: "Vehicle mods",
         items: vec![
-            toggle("vehicle.boost", "Speed boost", "Faster acceleration."),
-            toggle(
-                "vehicle.fuel",
-                "Infinite fuel",
-                "Fuel and nitro never run out.",
+            action(
+                "vehicle.remove_tracker",
+                "Remove tracker",
+                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell (palmline's).",
             ),
             toggle(
                 "vehicle.nitro",
@@ -1157,35 +1159,41 @@ pub fn pages() -> Vec<Page> {
                 "Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.",
             ),
             toggle(
-                "vehicle.drift",
-                "[WIP] Drift tyres",
-                "Fits the game's drift tyre mod on the vehicle you use; every new vehicle gets it while on. Off puts the vehicle's own tyres back when they were saved. Experimental: tuner-compatible vehicles accept it, others may refuse it outside the mod shop.",
-            ),
-            Item::new(
-                "vehicle.drift_tier",
-                "Drift tyre tier",
-                "Which of the game's five drift tyres is fitted — applied while Drift tyres is on, refitted when changed.",
-                Kind::Choice(&DRIFT_TIERS),
-            ),
-            toggle(
                 "vehicle.seatbelt",
                 "Seatbelt",
                 "Never thrown through the windscreen.",
             ),
             toggle(
+                "vehicle.top_speed",
+                "Unlock Top speed",
+                "The top speed cap times ten — effectively uncapped, the physics may not survive it. Off is the game's own cap.",
+            ),
+            Item::new(
+                "vehicle.boost",
+                "Speed boost",
+                "Faster acceleration.",
+                Kind::Choice(&BOOST_MULTS),
+            ),
+            toggle(
                 "vehicle.wip_tyres",
-                "[WIP] Tyres never burst",
+                "Tyres never burst",
                 "The vehicle's tyres cannot burst.",
             ),
             toggle(
-                "vehicle.top_speed",
-                "Top speed x1.5",
-                "Raises the vehicle's top speed modifier.",
+                "vehicle.drift",
+                "Drift tyres",
+                "Fits the game's drift tyre mod on the vehicle you use; every new vehicle gets it while on. Off puts the vehicle's own tyres back when they were saved. Tuner-compatible vehicles accept it, others may refuse it outside the mod shop.",
             ),
-            action(
-                "vehicle.remove_tracker",
-                "Remove tracker",
-                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell (palmline's).",
+            Item::new(
+                "vehicle.drift_tier",
+                "Drift Level",
+                "Which of the game's five drift tyres is fitted — applied while Drift tyres is on, refitted when changed.",
+                Kind::Choice(&DRIFT_TIERS),
+            ),
+            toggle(
+                "vehicle.fuel",
+                "Infinite fuel",
+                "Fuel and nitro never run out.",
             ),
             action(
                 "vehicle.bring_nearest",
@@ -1193,41 +1201,9 @@ pub fn pages() -> Vec<Page> {
                 "The closest vehicle within 60 m is moved 3 m in front of you, on its wheels (palmline's).",
             ),
             action(
-                "vehicle.enter_last_spawn",
-                "Get in last spawn",
-                "You are put at the wheel of the newest vehicle the trainer spawned (palmline's).",
-            ),
-            action(
-                "vehicle.remove_last_spawn",
-                "[WIP] Remove last spawn",
-                "Retires the newest vehicle the trainer spawned — deleted, or dropped under the map when the delete native is not bound (palmline's).",
-            ),
-            action(
-                "vehicle.remove_all_spawns",
-                "[WIP] Remove all spawns",
-                "Retires every vehicle the trainer spawned this session.",
-            ),
-            // The little-used controls sit at the bottom: indestructible
-            // already keeps the car repaired and clean.
-            action(
-                "vehicle.engine",
-                "Engine on/off",
-                "Flip the current vehicle's engine (palmline's).",
-            ),
-            action(
                 "vehicle.doors",
                 "Doors open/shut",
                 "Any door open shuts them all, otherwise they all open — hood and trunk too (palmline's).",
-            ),
-            action(
-                "vehicle.lights",
-                "Lights: game/on/off",
-                "Cycle the headlights: the game's own, forced on, forced off (palmline's).",
-            ),
-            toggle(
-                "vehicle.hazards",
-                "Hazard lights",
-                "Both indicators blinking together (palmline's).",
             ),
         ],
     };
@@ -1243,16 +1219,6 @@ pub fn pages() -> Vec<Page> {
                 "people.back_to_me",
                 "Back to yourself",
                 "Return to your own body after playing as someone else (palmline's).",
-            ),
-            action(
-                "people.strip_outfit",
-                "Remove outfit",
-                "Takes every safe clothing and accessory category off the body you currently control; a watch re-removes whatever the game puts back (Kerosene's metaped).",
-            ),
-            action(
-                "people.restore_outfit",
-                "Restore outfit",
-                "Puts the saved pieces back on — or ends the strip watch so the game dresses the body itself when no piece keys were captured.",
             ),
             toggle(
                 "people.save_bodyswap",
@@ -2020,6 +1986,11 @@ pub fn pages() -> Vec<Page> {
                     decimals: 0,
                     suffix: "",
                 },
+            ),
+            toggle(
+                "people.toggle_outfit",
+                "Remove/Restore Outfits",
+                "One button for both: takes every safe clothing and accessory category off the body you currently control, or puts the saved pieces back when they are off.",
             ),
             page(
                 "go.lucia_stats",
