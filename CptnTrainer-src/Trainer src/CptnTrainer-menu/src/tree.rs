@@ -3268,7 +3268,8 @@ mod tests {
         assert_eq!(m.take_favourites_changed(), Some(vec![picked]));
         assert_eq!(m.take_favourites_changed(), None);
         // The main menu's Favourites row opens the favourites page: the
-        // starred row is there, live, its home page named.
+        // starred row is there, live, under its bare label — the page
+        // it comes from is not named.
         m.handle(Input::Back, &mut b); // Main again, the cursor on Player
         m.handle(Input::Up, &mut b); // back to the Favourites row
         m.handle(Input::Select, &mut b); // the Favourites row
@@ -3276,7 +3277,7 @@ mod tests {
         assert_eq!(v.caption, "FAVOURITES");
         assert_eq!(v.rows.len(), 1);
         assert!(v.rows[0].label.starts_with('\u{2605}'), "{}", v.rows[0].label);
-        assert!(v.rows[0].label.contains("Player"), "the page it is from");
+        assert!(!v.rows[0].label.contains('\u{b7}'), "no page named: {}", v.rows[0].label);
         assert_eq!(m.selected().unwrap().id, picked);
         // Unstarring from inside the page empties it.
         assert!(m.toggle_favourite());
