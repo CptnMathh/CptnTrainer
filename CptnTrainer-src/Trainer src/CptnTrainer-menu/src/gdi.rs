@@ -343,7 +343,8 @@ mod tests {
     }
 
     #[test]
-    fn system_fonts_give_chinese_glyphs() {
+
+fn system_fonts_give_chinese_glyphs() {
         let a = Gdi.atlas(Face::Body, 22);
         // A real ink shape with a full-width advance — not the fallback.
         let g = a.glyph('中').unwrap();
