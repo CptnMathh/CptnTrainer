@@ -247,9 +247,10 @@ pub fn rec_fps() -> u32 {
     if v != 0 {
         return v as u32;
     }
-    let pairs = crate::settings::load();
-    let loaded = crate::settings::get(&pairs, "rec_fps")
-        .and_then(|v| v.parse::<u32>().ok())
+    let doc = crate::settings::Settings::load();
+    let loaded = doc
+        .integer("input.rec_fps")
+        .map(|i| i as u32)
         .unwrap_or(30)
         .clamp(5, 120);
     REC_FPS.store(loaded as u64, Ordering::Relaxed);
@@ -288,14 +289,13 @@ pub static MENU_SCALE: F32 = F32::new(1.0);
 static MENU_TOP: AtomicU32 = AtomicU32::new(f32::NAN.to_bits());
 static MENU_SIDE: AtomicU32 = AtomicU32::new(f32::NAN.to_bits());
 
-/// The saved (top, side) from `CptnTrainer-Setting.txt`'s `menu_top` /
-/// `menu_side` lines; (0, 0) when there is no file or they do not parse.
+/// The saved (top, side) from `CptnTrainer-Setting.toml`'s `menu.top` /
+/// `menu.side`; (0, 0) when there is no file or they do not parse.
 fn menu_pos_load() -> (f32, f32) {
-    let pairs = crate::settings::load();
-    let num = |key: &str| crate::settings::get(&pairs, key).and_then(|v| v.parse::<f32>().ok());
+    let doc = crate::settings::Settings::load();
     clamp_menu_pos(
-        num("menu_top").unwrap_or(0.0),
-        num("menu_side").unwrap_or(0.0),
+        doc.number("menu.top").unwrap_or(0.0) as f32,
+        doc.number("menu.side").unwrap_or(0.0) as f32,
     )
 }
 
@@ -355,41 +355,22 @@ pub fn set_menu_pos(top: f32, side: f32) {
 
 /// The menu's look, six switches packed one per byte of a word —
 /// layout, toggle widget, colour profile, banner art, opacity, density.
-/// `CptnTrainer-Setting.txt`'s `ui_layout` / `ui_toggle` / `ui_palette` /
-/// `ui_banner` / `ui_opacity` / `ui_density`. All-ones until read.
+/// `CptnTrainer-Setting.toml`'s `ui.layout` / `ui.toggle` / `ui.palette` /
+/// `ui.banner` / `ui.opacity` / `ui.density`. All-ones until read.
 static UI_STYLE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 fn ui_load() -> u64 {
-    let pairs = crate::settings::load();
-    let num = |key: &str| crate::settings::get(&pairs, key).and_then(|v| v.parse::<usize>().ok());
-    // Older files stored a single "visual" theme; map it onto the new
-    // layout/palette pair so nothing resets silently.
-    let layout = num("ui_layout")
-        .or_else(|| num("ui_visual").map(|v| usize::from(v == 0)))
-        .unwrap_or(2)
-        .min(2);
-    let toggle = num("ui_toggle").unwrap_or(1).min(1);
-    let colors = num("ui_palette")
-        .or_else(|| {
-            num("ui_colors").map(|v| match v {
-                0 => 2, // Match followed the visual: the GTA6 look
-                1 => 0, // Minimalist grey -> Discord dark
-                _ => 1, // GTA5 -> Base
-            })
-        })
-        .unwrap_or(1)
-        .min(2);
-    // The banner choice used to be Text/Image; both pictures live on
-    // now, so an old "Image" (the classic banner) maps to Old.
-    let banner = num("ui_banner")
-        .map(|v| if v == 1 { 0 } else { v })
-        .unwrap_or(0)
-        .min(1);
-    let density = num("ui_density").unwrap_or(0).min(1);
-    let opacity = num("ui_opacity").unwrap_or(100).clamp(10, 100);
+    let doc = crate::settings::Settings::load();
+    let num = |path: &str| doc.integer(path).map(|i| i.max(0) as usize);
+    let layout = num("ui.layout").unwrap_or(2).min(2);
+    let toggle = num("ui.toggle").unwrap_or(1).min(1);
+    let colors = num("ui.palette").unwrap_or(1).min(2);
+    let banner = num("ui.banner").map(|v| if v == 1 { 0 } else { v }).unwrap_or(0).min(1);
+    let density = num("ui.density").unwrap_or(0).min(1);
+    let opacity = num("ui.opacity").unwrap_or(100).clamp(10, 100);
     // The New PC layout always animates now — it is the layout's look,
     // not an option. The preview pictures' size rides the top byte.
-    let preview_size = num("ui_preview_size").unwrap_or(100).clamp(50, 300);
+    let preview_size = num("ui.preview_size").unwrap_or(100).clamp(50, 300);
     (layout
         | toggle << 8
         | colors << 16
@@ -399,7 +380,6 @@ fn ui_load() -> u64 {
         | 1usize << 48
         | (preview_size / 10) << 56) as u64
 }
-
 fn ui_word() -> u64 {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| UI_STYLE.store(ui_load(), Ordering::Relaxed));

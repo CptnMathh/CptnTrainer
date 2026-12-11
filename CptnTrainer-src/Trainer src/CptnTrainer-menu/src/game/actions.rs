@@ -767,26 +767,24 @@ static KILLABLE_LIST: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 /// The slots as the settings file left them, at startup: `pos1` to
 /// `pos10`, "x,y,z,heading" — a bad line leaves its slot empty.
-pub(crate) fn restore_pos_slots(saved: &[(String, String)]) {
+pub(crate) fn restore_pos_slots(saved: &crate::settings::Settings) {
     for i in 0..10 {
-        let key = format!("pos{}", i + 1);
-        let Some((_, v)) = saved.iter().find(|(k, _)| *k == key) else {
-            continue;
-        };
-        let f: Vec<f32> = v.split(',').filter_map(|w| w.trim().parse().ok()).collect();
-        if f.len() == 4 && f[..3].iter().all(|c| c.is_finite() && c.abs() < 1.0e6) {
+        let pos = saved.numbers(&format!("teleport.{}.pos", i + 1));
+        if pos.len() == 4 && pos[..3].iter().all(|c| c.is_finite() && c.abs() < 1.0e6) {
             *POS_SLOTS[i].lock().unwrap_or_else(|e| e.into_inner()) =
-                Some([f[0], f[1], f[2], f[3]]);
+                Some([pos[0] as f32, pos[1] as f32, pos[2] as f32, pos[3] as f32]);
         }
     }
 }
 
 /// One slot written through to the settings file.
 fn write_pos_slot(i: usize, at: [f32; 4]) {
-    write_key(
-        &format!("pos{}", i + 1),
-        format!("{:.2},{:.2},{:.2},{:.2}", at[0], at[1], at[2], at[3]),
-    );
+    crate::settings::write_through(|doc| {
+        doc.set(
+            &format!("teleport.{}.pos", i + 1),
+            toml::Value::Array(at.iter().map(|v| crate::settings::float(*v as f64)).collect()),
+        );
+    });
 }
 
 /// The character's own body control values, written through to the
@@ -802,47 +800,34 @@ fn persist_shape_values(who: i64) {
         return;
     }
     let who = who as usize;
-    let tag = if who == 0 { "j" } else { "l" };
+    let name = if who == 0 { "jason" } else { "lucia" };
     let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut lines = crate::settings::load();
-    lines.retain(|(k, _)| {
-        !k.starts_with(&format!("bodyctl_{tag}_"))
-            && !matches!(
-                k.as_str(),
-                "bodyfat_j" | "bodyfat_l" | "bodymuscle_j" | "bodymuscle_l"
-            )
-    });
+    let mut entries = toml::Table::new();
     for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
         let v = st.ctl[who][index];
         if v != 0.0 {
-            lines.push((format!("bodyctl_{tag}_{}", c.key), format!("{v}")));
+            entries.insert(c.key.to_owned(), crate::settings::float(v as f64));
         }
     }
     drop(st);
-    crate::settings::save(&lines);
+    crate::settings::write_through(|doc| {
+        doc.replace_table(&format!("bodyshape.{name}.controls"), entries);
+    });
 }
-
 fn persist_shape_bases(st: &ShapeState) {
-    let mut lines = crate::settings::load();
-    lines.retain(|(k, _)| !k.starts_with("bodybase_"));
-    for (who, tag) in [(0usize, "j"), (1usize, "l")] {
+    let mut jason = toml::Table::new();
+    let mut lucia = toml::Table::new();
+    for (who, entries) in [(0usize, &mut jason), (1usize, &mut lucia)] {
         for (&id, &v) in st.base[who].iter() {
-            lines.push((format!("bodybase_{tag}_{id:08X}"), format!("{v}")));
+            entries.insert(format!("{id:08X}"), crate::settings::float(v as f64));
         }
     }
-    crate::settings::save(&lines);
+    crate::settings::write_through(|doc| {
+        doc.replace_table("bodyshape.jason.base", jason);
+        doc.replace_table("bodyshape.lucia.base", lucia);
+    });
 }
 
-/// One `key=value` of the settings file written through; an empty
-/// value takes the key out.
-fn write_key(key: &str, value: String) {
-    let mut lines = crate::settings::load();
-    lines.retain(|(k, _)| k != key);
-    if !value.is_empty() {
-        lines.push((key.to_owned(), value));
-    }
-    crate::settings::save(&lines);
-}
 
 /// The slots' names, typed by the player (`pos1_name`.. / `ped1_name`..).
 static POS_NAMES: [Mutex<String>; 10] = [const { Mutex::new(String::new()) }; 10];
@@ -915,10 +900,24 @@ pub(crate) fn rename_slot(id: &str, name: &str) -> Result<Option<String>, String
     let name = clean_name(name);
     if position {
         *POS_NAMES[i].lock().unwrap_or_else(|e| e.into_inner()) = name.clone();
-        write_key(&format!("pos{}_name", i + 1), name.clone());
+        let path = format!("teleport.{}.name", i + 1);
+        crate::settings::write_through(|doc| {
+            if name.is_empty() {
+                doc.remove(&path);
+            } else {
+                doc.set(&path, crate::settings::text(name.as_str()));
+            }
+        });
     } else {
         *PED_NAMES[i].lock().unwrap_or_else(|e| e.into_inner()) = name.clone();
-        write_key(&format!("ped{}_name", i + 1), name.clone());
+        let path = format!("peds.{}.name", i + 1);
+        crate::settings::write_through(|doc| {
+            if name.is_empty() {
+                doc.remove(&path);
+            } else {
+                doc.set(&path, crate::settings::text(name.as_str()));
+            }
+        });
     }
     Ok(Some(if name.is_empty() {
         format!("Slot {} name cleared.", i + 1)
@@ -974,71 +973,54 @@ pub(crate) fn slot_suffix(id: &str) -> Option<String> {
 
 /// The small saves the settings file keeps beyond the toggles: the car
 /// care, the fly speed, the guard count, the saved body.
-pub(crate) fn extra_saves() -> Vec<(String, String)> {
-    let on = |b: bool| if b { "1".to_owned() } else { "0".to_owned() };
-    let mut v = vec![];
+pub(crate) fn extra_saves(s: &mut crate::settings::Settings) {
+    use crate::settings::{boolean, float, text};
     if let Some(k) = *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) {
-        v.push(("player_body".to_owned(), format!("{k:x}")));
+        s.set("body.saved", text(format!("{k:x}")));
+    } else {
+        s.remove("body.saved");
     }
     // The flags the user keeps across sessions: weapons anywhere,
     // infinite ammo, first person, no vignette — and the clock sync
     // and clear-area radius below.
     let flags = FLAGS_ON.lock().unwrap_or_else(|e| e.into_inner());
-    for (key, id) in [
-        ("weapons_anywhere", "weapons.anywhere"),
-        ("infinite_ammo", "weapons.infinite_ammo"),
-        ("first_person", "player.first_person"),
-        ("no_vignette", "display.no_vignette"),
+    for (path, id) in [
+        ("kept.weapons_anywhere", "weapons.anywhere"),
+        ("kept.infinite_ammo", "weapons.infinite_ammo"),
+        ("kept.first_person", "player.first_person"),
+        ("kept.no_vignette", "display.no_vignette"),
     ] {
-        v.push((key.to_owned(), on(flags.contains(id))));
+        s.set(path, boolean(flags.contains(id)));
     }
     drop(flags);
-    v.push(("clock_sync".to_owned(), on(CLOCK_SYNC.load(Ordering::Relaxed))));
-    v.push(("save_bodyswap".to_owned(), on(SAVE_BODY_SWAP.load(Ordering::Relaxed))));
-    v.push((
-        "w_clear_radius".to_owned(),
-        format!("{:.0}", f32::from_bits(CLEAR_RADIUS.load(Ordering::Relaxed) as u32)),
-    ));
+    s.set("kept.clock_sync", boolean(CLOCK_SYNC.load(Ordering::Relaxed)));
+    s.set("body.save_swap", boolean(SAVE_BODY_SWAP.load(Ordering::Relaxed)));
+    s.set(
+        "kept.clear_radius",
+        float(f32::from_bits(CLEAR_RADIUS.load(Ordering::Relaxed) as u32) as f64),
+    );
     for (i, slot) in PED_SLOTS.iter().enumerate() {
-        if let Some(model) = *slot.lock().unwrap_or_else(|e| e.into_inner()) {
-            v.push((format!("ped{}", i + 1), format!("{model:x}")));
+        let path = format!("peds.{}.model", i + 1);
+        match *slot.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(model) => s.set(&path, text(format!("{model:x}"))),
+            None => s.remove(&path),
         }
     }
-    // The body shape percents of both characters, control by control —
-    // written through on every slider move already, repeated here so a
-    // plain settings save keeps them too. The base values persist at
-    // their capture time; the macros are derived, never saved.
-    let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-    for (who, tag) in [(0usize, "j"), (1usize, "l")] {
-        for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
-            if st.ctl[who][index] != 0.0 {
-                v.push((
-                    format!("bodyctl_{tag}_{}", c.key),
-                    format!("{}", st.ctl[who][index]),
-                ));
-            }
-        }
-    }
-    drop(st);
-    v
+    // The body shape rides the file on its own write-throughs — every
+    // slider move persists there directly, nothing to repeat here.
 }
 
 /// The small saves as the settings file left them, at startup.
-pub(crate) fn restore_extras(saved: &[(String, String)]) {
-    let get = |k: &str| {
-        saved
-            .iter()
-            .find(|(key, _)| key == k)
-            .map(|(_, v)| v.trim())
-    };
-    // The car care, the fly speed and the guard count are session-only
-    // now: they are never read back. The switched body restores as it
-    // always did — a saved model comes back on its own.
+pub(crate) fn restore_extras(saved: &crate::settings::Settings) {
+    // The switched body restores as it always did — a saved model comes
+    // back on its own. The saving default stays on: only an explicit
+    // false turns it off.
     SAVE_BODY_SWAP.store(
-        get("save_bodyswap").is_none_or(|v| matches!(v, "1" | "true" | "on")),
+        saved.get("body.save_swap").map_or(true, |_| saved.boolean("body.save_swap")),
         Ordering::Relaxed,
     );
-    let body = get("player_body")
+    let body = saved
+        .text("body.saved")
         .and_then(|v| u64::from_str_radix(v, 16).ok())
         .filter(|&k| k != 0 && !is_protagonist_model(k))
         .filter(|_| SAVE_BODY_SWAP.load(Ordering::Relaxed));
@@ -1046,74 +1028,67 @@ pub(crate) fn restore_extras(saved: &[(String, String)]) {
     RESTORE_TRIES.store(0, Ordering::Relaxed);
     RESTORE_AT.store(if body.is_some() { 0 } else { u64::MAX }, Ordering::Relaxed);
     {
-        let flag = |k: &str| get(k).is_some_and(|v| matches!(v, "1" | "true" | "on"));
         let mut flags = FLAGS_ON.lock().unwrap_or_else(|e| e.into_inner());
-        for (key, id) in [
-            ("weapons_anywhere", "weapons.anywhere"),
-            ("infinite_ammo", "weapons.infinite_ammo"),
-            ("first_person", "player.first_person"),
-            ("no_vignette", "display.no_vignette"),
+        for (path, id) in [
+            ("kept.weapons_anywhere", "weapons.anywhere"),
+            ("kept.infinite_ammo", "weapons.infinite_ammo"),
+            ("kept.first_person", "player.first_person"),
+            ("kept.no_vignette", "display.no_vignette"),
         ] {
-            if flag(key) {
+            if saved.boolean(path) {
                 flags.insert(id);
             }
         }
-        CLOCK_SYNC.store(flag("clock_sync"), Ordering::Relaxed);
-        if let Some(r) = get("w_clear_radius").and_then(|v| v.parse::<f32>().ok()).filter(|r| r.is_finite() && *r > 0.0) {
+        CLOCK_SYNC.store(saved.boolean("kept.clock_sync"), Ordering::Relaxed);
+        if let Some(r) = saved
+            .number("kept.clear_radius")
+            .map(|v| v as f32)
+            .filter(|r| r.is_finite() && *r > 0.0)
+        {
             CLEAR_RADIUS.store(r.clamp(5.0, 120.0).to_bits() as u64, Ordering::Relaxed);
         }
     }
     for i in 0..10 {
-        if let Some(n) = get(&format!("pos{}_name", i + 1)) {
+        if let Some(n) = saved.text(&format!("teleport.{}.name", i + 1)) {
             *POS_NAMES[i].lock().unwrap_or_else(|e| e.into_inner()) = clean_name(n);
         }
-        if let Some(n) = get(&format!("ped{}_name", i + 1)) {
+        if let Some(n) = saved.text(&format!("peds.{}.name", i + 1)) {
             *PED_NAMES[i].lock().unwrap_or_else(|e| e.into_inner()) = clean_name(n);
         }
-        let model = get(&format!("ped{}", i + 1))
+        let model = saved
+            .text(&format!("peds.{}.model", i + 1))
             .and_then(|v| u64::from_str_radix(v, 16).ok())
             .filter(|&key| key != 0);
         *PED_SLOTS[i].lock().unwrap_or_else(|e| e.into_inner()) = model;
     }
     // The body shape: the percents clamped to the rows' ranges, the
     // base values clamped to a control's own — a hand-edited file can
-    // never push a control past what the game itself would write. The
-    // retired macro keys still read in first, as the group write they
-    // were — a file from before the per-part rows keeps its shape; the
-    // control keys then win where they exist.
+    // never push a control past what the game itself would write.
     {
         let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-        for (who, tag) in [(0usize, "j"), (1usize, "l")] {
-            if let Some(v) = get(&format!("bodyfat_{tag}")).and_then(|v| v.parse::<f32>().ok()) {
-                st.set_all(who, 1, v.clamp(-100.0, 120.0));
-            }
-            if let Some(v) = get(&format!("bodymuscle_{tag}")).and_then(|v| v.parse::<f32>().ok()) {
-                st.set_all(who, 2, v.clamp(-40.0, 120.0));
-            }
-            for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
-                if let Some(v) = get(&format!("bodyctl_{tag}_{}", c.key))
-                    .and_then(|v| v.parse::<f32>().ok())
-                {
-                    st.ctl[who][index] = v.clamp(-100.0, 150.0);
+        for (who, name) in [(0usize, "jason"), (1usize, "lucia")] {
+            if let Some(controls) = saved.table(&format!("bodyshape.{name}.controls")) {
+                for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+                    if let Some(v) = controls.get(c.key).and_then(|v| {
+                        v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
+                    }) {
+                        st.ctl[who][index] = (v as f32).clamp(-100.0, 150.0);
+                    }
                 }
             }
-        }
-        for (key, value) in saved {
-            let Some(rest) = key.strip_prefix("bodybase_") else {
-                continue;
-            };
-            let Some(hex) = rest.strip_prefix("j_").or_else(|| rest.strip_prefix("l_")) else {
-                continue;
-            };
-            let who = usize::from(rest.starts_with('l'));
-            let (Ok(id), Ok(v)) = (
-                u32::from_str_radix(hex, 16),
-                value.parse::<f32>(),
-            ) else {
-                continue;
-            };
-            if v.is_finite() && st.base[who].len() < 4096 {
-                st.base[who].insert(id, v.clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX));
+            if let Some(base) = saved.table(&format!("bodyshape.{name}.base")) {
+                for (hex, value) in base {
+                    let (Ok(id), Some(v)) = (
+                        u32::from_str_radix(hex, 16),
+                        value.as_float().or_else(|| value.as_integer().map(|i| i as f64)),
+                    ) else {
+                        continue;
+                    };
+                    let v = v as f32;
+                    if v.is_finite() && st.base[who].len() < 4096 {
+                        st.base[who].insert(id, v.clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX));
+                    }
+                }
             }
         }
     }
@@ -1135,10 +1110,12 @@ fn save_body(model: Option<u64>) {
     *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = model;
     RESTORE_AT.store(u64::MAX, Ordering::Relaxed);
     if SAVE_BODY_SWAP.load(Ordering::Relaxed) || model.is_none() {
-        write_key(
-            "player_body",
-            model.map_or_else(String::new, |k| format!("{k:x}")),
-        );
+        crate::settings::write_through(|doc| {
+            match model {
+                Some(k) => doc.set("body.saved", crate::settings::text(format!("{k:x}"))),
+                None => doc.remove("body.saved"),
+            }
+        });
     }
 }
 
@@ -4366,7 +4343,12 @@ impl Game {
                     );
                 }
                 *PED_SLOTS[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(model);
-                write_key(&format!("ped{}", i + 1), format!("{model:x}"));
+                crate::settings::write_through(|doc| {
+                    doc.set(
+                        &format!("peds.{}.model", i + 1),
+                        crate::settings::text(format!("{model:x}")),
+                    );
+                });
                 let name = PED_NAMES[i]
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -13738,7 +13720,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             if !on {
                 // No stale body may come back next session: the key
                 // leaves the file the moment the saving stops.
-                write_key("player_body", String::new());
+                crate::settings::write_through(|doc| doc.remove("body.saved"));
                 *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             Ok(Some(

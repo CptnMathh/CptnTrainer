@@ -2895,16 +2895,11 @@ impl Backend for CptnTrainer {
             }
             ("menu.language", Value::Index(i)) => {
                 crate::lang::set_index(i);
-                // The settings file keeps the key (`language=fr`); the
+                // The settings file keeps the key (`menu.language`); the
                 // pages rebuild translated on the same frame.
-                let mut pairs = crate::settings::load();
-                let key = crate::lang::key().to_owned();
-                if let Some(entry) = pairs.iter_mut().find(|(k, _)| k == "language") {
-                    entry.1 = key;
-                } else {
-                    pairs.push(("language".to_owned(), key));
-                }
-                crate::settings::save(&pairs);
+                crate::settings::write_through(|doc| {
+                    doc.set("menu.language", crate::settings::text(crate::lang::key()));
+                });
                 knobs::set_tree_stale();
             }
             ("menu.visual", Value::Index(i)) => {

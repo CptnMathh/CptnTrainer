@@ -78,6 +78,8 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 > All files written by the trainer (settings, saved positions, logs) are stored in:
 >
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
+>
+> Settings live in `CptnTrainer-Setting.toml` — a structured, hand-editable TOML file with typed values and sections. Writes are atomic (a crash mid-save can never truncate it), a corrupted file is set aside as a backup instead of being lost, and flat `key=value` files from older versions migrate automatically on first launch — nothing is lost.
 
 ---
 
@@ -140,12 +142,21 @@ Built-in tools:
   - Keyboard controls.
   - Gamepad support: left stick for movement, right stick and triggers for vertical movement.
 
+#### Body Shape
+
+A complete body editor for Jason and Lucia, in `Player → Character & money → Body shape`:
+
+- **36 individual controls** across six body-part pages — Chest, Belly & Waist, Hips & Butt, Legs, Arms & Shoulders, Back & Neck — fat and muscle per part, plus shapes the macros can't reach (breast size/height/spacing/roundness, hip width, butt size, biceps, triceps…).
+- **Body fat / Body muscle macros** — one slider moves every control of its kind together; the part pages then fine-tune. The macro always shows the honest average of its kind.
+- Live adjustment with Left/Right, in 5% steps from **-100% to +150%** — applied on top of the character's own shape, which is captured once and restored part by part when a slider comes back to zero.
+- **Everything persists across sessions, per character** — Jason's shape and Lucia's shape are independent, written to the settings file the moment a slider moves; a reinjection never mistakes a shaped body for the natural one.
+- **Reset body** — every slider of both characters back to zero in one press.
+- Jason and Lucia only — a swapped model is never shaped.
+
 #### Money Management
 
-- **Current Cash** — add cash using the game's native reward system.
-- **Bank Balance** — directly modify the game's bank balance.
-- Memory scanning only runs when confirming the operation, never while the menu is open.
-- Optimized memory search for faster execution.
+- **Cash balance** — the number shown is the target; Enter syncs it through the game's own native reward system.
+- **Bank balance** — fully writable, up to **$999,999,999**. The number shown is the target, Enter syncs it: the trainer walks the character's real inventory with the game's own functions, validates every money stack before touching it, and reads the result back the way the game itself does. Multi-stack banks are handled — reductions are spread across stacks, never emptying one below $1.
 
 ### NPC
 
@@ -196,10 +207,13 @@ Vehicles spawn approximately 4 meters in front of the player, on the ground, for
 Everything for your ride in one submenu:
 
 - **Car indestructible** — the all-in-one protection: while active, the vehicle is continuously repaired (bodywork, parts), cleaned (dirt, decals, wetness), kept at full engine/body/petrol health and re-flagged invincible every second — it genuinely stays factory-new, and it applies even to a vehicle you enter *after* turning it on.
-- **Speed boost, Infinite fuel, Nitro, Seatbelt, Tyres, Top speed**.
-- **Remove tracker** — right at the top with the useful buttons.
-- Spawn management — bring the nearest vehicle, get in the last spawn, remove spawns.
-- Engine, doors, lights, hazard lights.
+- **Remove tracker** — strips the anti-theft tracker from the car you are in or next to: it is yours to keep or sell.
+- **Unlock Top speed** — a simple ON/OFF: on multiplies the vehicle's top-speed cap by ten — effectively uncapped — applied continuously, so it follows you into every new vehicle; off restores the game's own cap in one pass.
+- **Speed boost** — acceleration multiplier with real choice: Off / x1.5 / x2 / x3 / x5, independent of the top-speed cap. Combine them your way: punchy but capped, or rocket ship.
+- **Nitro, Seatbelt, Infinite fuel, Tyres never burst**.
+- **Drift tyres & Drift Level** — arcade drift handling with a tunable intensity, for the vehicles that accept it.
+- **Bring nearest vehicle** — the closest vehicle within 60 m is moved in front of you, on its wheels.
+- **Doors open/shut** — any door open shuts them all, otherwise they all open — hood and trunk too.
 
 ### Teleport
 
