@@ -809,7 +809,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "menu.favourites",
                 "Favourites",
-                "Your starred rows in one page: H, the pad's right-stick click or the middle mouse click on any row adds or removes it here.",
+                "Your starred rows in one page: H, the pad's right-stick click or the middle mouse click on any row adds or removes it here. J or the pad's left-stick click pins a row instead — its value is kept and applied at the next start.",
             ),
             page(
                 "go.player",

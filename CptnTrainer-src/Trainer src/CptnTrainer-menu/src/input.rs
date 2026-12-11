@@ -93,7 +93,7 @@ pub const PAD_R3: u16 = 0x0080;
 
 /// The pad buttons the menu reads while open (and keeps from the title).
 pub const PAD_MENU: u16 =
-    PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_A | PAD_B | PAD_RB | PAD_R3;
+    PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_A | PAD_B | PAD_RB | PAD_R3 | PAD_L3;
 
 /// Held this long, a key starts repeating, then at this rate, and faster
 /// still once held a while.
@@ -379,14 +379,18 @@ mod tests {
     #[test]
     fn favourite_r3_is_the_menus_but_y_still_reaches_the_title() {
         assert_ne!(PAD_MENU & PAD_R3, 0, "R3 is the favourite key");
+        assert_ne!(PAD_MENU & PAD_L3, 0, "L3 is the pin key");
         assert_eq!(PAD_MENU & PAD_Y, 0, "Y must pass through to the title");
-        for bit in [PAD_X, PAD_LB, PAD_L3] {
+        for bit in [PAD_X, PAD_LB] {
             assert_eq!(PAD_MENU & bit, 0, "an unconsumed button passes through");
         }
-        // R3 is a menu button, not a navigation input: it is handled as
-        // the favourite edge rather than moving or selecting rows.
+        // R3 and L3 are menu buttons, not navigation inputs: handled as
+        // the favourite and pin edges rather than moving or selecting rows.
         assert_eq!(Held::of_pad(PAD_R3), Held::default());
-        for bit in [PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B, PAD_RB, PAD_R3] {
+        assert_eq!(Held::of_pad(PAD_L3), Held::default());
+        for bit in [
+            PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B, PAD_RB, PAD_R3, PAD_L3,
+        ] {
             assert_ne!(PAD_MENU & bit, 0);
         }
     }

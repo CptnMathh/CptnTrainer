@@ -865,6 +865,17 @@ static BODY_SAVED: Mutex<Option<u64>> = Mutex::new(None);
 /// The start's restore: the first frame it may run on (0: not armed).
 static RESTORE_AT: AtomicU64 = AtomicU64::new(0);
 static RESTORE_TRIES: AtomicUsize = AtomicUsize::new(0);
+/// The pins' restore owes work this boot — the `work_waits` mirror; off
+/// once the staged rows are drained (or there were none to stage).
+static PINS_DUE: AtomicBool = AtomicBool::new(true);
+/// The frame the player's ped was first seen — the settle grace counts
+/// from there; 0 while the world is not there yet.
+static PINS_PED_AT: AtomicU64 = AtomicU64::new(0);
+/// The pin rows left to apply — staged on the first in-game frame.
+static PINS_ROWS: Mutex<Option<Vec<(String, Value)>>> = Mutex::new(None);
+/// Frames between the ped's first sight and the first pin applied —
+/// the loading screens let go and the world settles a breath first.
+const PINS_GRACE: u64 = 45;
 
 /// A typed name made safe for the settings file: one line, no `=`,
 /// at most 24 characters.
@@ -10673,6 +10684,61 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         s
     }
 
+    /// One pins-restore step a frame: the rows the player pinned drip
+    /// back through the ordinary [`apply`] once the world is there —
+    /// never during the loading screens, where the writes would land
+    /// on nothing. Two rows a frame; a forged or unknown row is logged
+    /// and skipped, never run blind.
+    ///
+    /// # Safety
+    /// Same contract as `work` — the title's update step calls it.
+    unsafe fn pins_tick(&self, frame: u64) {
+        if !PINS_DUE.load(Ordering::Relaxed) {
+            return;
+        }
+        // The ped seen? Until then nothing applies — the loading
+        // screens would swallow every write.
+        let since = match PINS_PED_AT.load(Ordering::Relaxed) {
+            0 => {
+                // SAFETY: forwarded; PLAYER_PED_ID takes no arguments.
+                match unsafe { self.native(PLAYER_PED_ID, &[]) } {
+                    Ok(m) if m[0] != 0 => {
+                        PINS_PED_AT.store(frame, Ordering::Relaxed);
+                        frame
+                    }
+                    _ => return,
+                }
+            }
+            seen => seen,
+        };
+        // A breath after the ped appears: the world is still settling.
+        if frame < since + PINS_GRACE {
+            return;
+        }
+        let mut staged = PINS_ROWS.lock().unwrap_or_else(|e| e.into_inner());
+        let rows = staged.get_or_insert_with(|| {
+            crate::pins::all()
+                .into_iter()
+                .filter(|(id, _)| !crate::pins::restore_denied(id))
+                .collect()
+        });
+        for (id, value) in rows.drain(..rows.len().min(2)) {
+            match apply(&id, value) {
+                Some(Ok(line)) => log(&format!(
+                    "pins: {id} restored{}",
+                    line.map(|l| format!(" ({l})")).unwrap_or_default()
+                )),
+                Some(Err(why)) => log(&format!("pins: {id} not restored: {why}")),
+                None => log(&format!("pins: {id} unknown to this build, skipped")),
+            }
+        }
+        if rows.is_empty() {
+            *staged = None;
+            PINS_DUE.store(false, Ordering::Relaxed);
+            log(&format!("update {frame}: pins restored"));
+        }
+    }
+
     /// Our work on the title's thread: what was asked, then what is kept
     /// up.
     ///
@@ -10772,6 +10838,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         unsafe { self.drift_tick(frame) };
         // SAFETY: as above; the body shape keeper.
         unsafe { self.bodyshape_tick(frame) };
+        // SAFETY: as above; the pinned rows' boot restore.
+        unsafe { self.pins_tick(frame) };
         // The body-switch carry-over's pump: no grant in flight, a
         // queue waiting — start the next weapon on the current body.
         // One acquisition at a time, the machinery's own pacing.
@@ -12106,6 +12174,9 @@ fn work_waits(frame: u64) -> bool {
         || (frame.is_multiple_of(60)
             && RESTORE_AT.load(Ordering::Relaxed) != u64::MAX
             && BODY_SAVED.try_lock().is_ok_and(|body| body.is_some()))
+        // The pins' boot restore: owed until it has drained — one cheap
+        // ped probe a frame while the title still loads, never a block.
+        || PINS_DUE.load(Ordering::Relaxed)
 }
 
 /// How many of the title's updates apart god mode is given to the player

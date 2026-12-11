@@ -142,6 +142,10 @@ pub const FAV_CLEAR_ID: Id = "menu.favourites_clear";
 pub const FAV_ID: Id = "menu.favourites";
 /// The star a favourite wears before its label.
 const STAR: &str = "\u{2605} ";
+/// The flag a pinned row wears before its label, after the favourite's
+/// star: its value is kept in the settings file and applied back at the
+/// next start.
+const PIN: &str = "\u{2690} ";
 /// The search results' page, outside the page list.
 const SEARCH_PAGE: usize = usize::MAX;
 /// The favourites' page, outside the page list too.
@@ -445,6 +449,56 @@ impl Menu {
             } else {
                 "Removed from favourites.".into()
             },
+            false,
+        ));
+        true
+    }
+
+    /// J / the pad's left-stick click: the selected row pinned or not.
+    /// A pinned row's value lives in the settings file from then on —
+    /// every later change follows it — and is applied back once the
+    /// player is in the world at the next start. Parents and actions
+    /// are out (no state of theirs exists), and the rows whose boot-time
+    /// apply would be destructive or meaningless are denied by name.
+    pub fn toggle_pin(&mut self, backend: &dyn Backend) -> bool {
+        if !self.open || self.entry_typing() {
+            return false;
+        }
+        let Some(item) = self.selected().cloned() else {
+            return false;
+        };
+        if matches!(item.id, SEARCH_ID | FAV_CLEAR_ID | FAV_ID) {
+            return false;
+        }
+        if matches!(item.kind, Kind::Submenu(_) | Kind::Action) || crate::pins::denied(item.id) {
+            self.message = Some((
+                crate::lang::tr("This row cannot be pinned: it has no setting to keep, or applying it at start would be unsafe.").into(),
+                false,
+            ));
+            return true;
+        }
+        if crate::pins::is_pinned(item.id) {
+            crate::pins::unpin(item.id);
+            self.message = Some((
+                crate::lang::tr("Pin removed: the row is no longer restored at start.").into(),
+                false,
+            ));
+            return true;
+        }
+        // The value pinned is the live one, not a draft — a pick the
+        // row still holds for Enter was never applied. A row without
+        // one (a feature not there) has nothing to keep either.
+        let value = backend.value(item.id);
+        if matches!(value, Value::None) {
+            self.message = Some((
+                crate::lang::tr("This row cannot be pinned: it has no setting to keep, or applying it at start would be unsafe.").into(),
+                false,
+            ));
+            return true;
+        }
+        crate::pins::pin(item.id, value);
+        self.message = Some((
+            crate::lang::tr("Pinned: the row's value is kept and restored at the next start.").into(),
             false,
         ));
         true
@@ -1283,7 +1337,14 @@ impl Menu {
             self.message = Some((why, true));
             return;
         }
-        self.message = match backend.set(item.id, value) {
+        let applied = backend.set(item.id, value);
+        // A pinned row's value follows every change — written through
+        // (debounced) so the next start restores what the player last
+        // chose, not what the pin first captured.
+        if applied.is_ok() {
+            crate::pins::refresh(item.id, &value);
+        }
+        self.message = match applied {
             Ok(Some(line)) => {
                 Self::menu_log(format!("menu:   {line}"));
                 Some((line, false))
@@ -1355,9 +1416,14 @@ impl Menu {
                 } else {
                     ""
                 };
+                let pin = if crate::pins::is_pinned(item.id) {
+                    PIN
+                } else {
+                    ""
+                };
                 let mut label = match backend.label_suffix(item.id) {
-                    Some(suffix) => format!("{star}{}{suffix}", item.label),
-                    None => format!("{star}{}", item.label),
+                    Some(suffix) => format!("{star}{pin}{}{suffix}", item.label),
+                    None => format!("{star}{pin}{}", item.label),
                 };
                 // Only the search results wear their page's name:
                 // a favourite is the player's own pick, its row
@@ -1980,5 +2046,81 @@ mod tests {
         assert_eq!(v.rows[0].right, Right::Submenu);
         assert_eq!(v.caption, "MAIN");
         assert_eq!(v.rows[4].right, Right::Nothing);
+    }
+
+    /// The pins' global list is shared: the tests touching it serialise.
+    static PINS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn pinning_a_toggle_marks_the_row_and_follows_its_value() {
+        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::pins::clear();
+        let (mut m, mut b) = (menu(), Fake::default());
+        m.mouse_hover(1);
+        assert_eq!(m.selected().unwrap().id, "t");
+        assert!(m.toggle_pin(&b));
+        assert!(crate::pins::is_pinned("t"));
+        assert_eq!(crate::pins::get("t"), Some(Value::Bool(false)));
+        // The flag glyph shows on the row.
+        assert!(m.view(&b).rows[1].label.starts_with('\u{2690}'));
+        // A change while pinned is written through.
+        let item = Item::new("t", "Toggle", "flips", Kind::Toggle);
+        m.apply(&item, Value::Bool(true), &mut b);
+        assert_eq!(crate::pins::get("t"), Some(Value::Bool(true)));
+        crate::pins::clear();
+    }
+
+    #[test]
+    fn unpinning_removes_the_saved_value() {
+        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::pins::clear();
+        crate::pins::pin("t", Value::Bool(true));
+        let (mut m, b) = (menu(), Fake::default());
+        m.mouse_hover(1);
+        assert!(m.toggle_pin(&b));
+        assert!(!crate::pins::is_pinned("t"));
+        assert_eq!(crate::pins::get("t"), None);
+        crate::pins::clear();
+    }
+
+    #[test]
+    fn choices_and_numbers_pin_their_own_value_kind() {
+        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::pins::clear();
+        let (mut m, b) = (menu(), Fake::default());
+        m.mouse_hover(2);
+        assert!(m.toggle_pin(&b));
+        assert_eq!(crate::pins::get("n"), Some(Value::Number(1.0)));
+        m.mouse_hover(3);
+        assert!(m.toggle_pin(&b));
+        assert_eq!(crate::pins::get("c"), Some(Value::Index(0)));
+        crate::pins::clear();
+    }
+
+    #[test]
+    fn parents_actions_and_denied_rows_refuse_the_pin() {
+        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::pins::clear();
+        let (mut m, b) = (menu(), Fake::default());
+        // The selection starts on "sub" — a parent: refused, consumed.
+        assert_eq!(m.selected().unwrap().id, "sub");
+        assert!(m.toggle_pin(&b));
+        assert!(!crate::pins::is_pinned("sub"));
+        // The action — no state to keep.
+        m.mouse_hover(4);
+        assert!(m.toggle_pin(&b));
+        assert!(!crate::pins::is_pinned("a"));
+        // A pinnable kind under a denied id is refused all the same.
+        let mut denied = Menu::new(
+            vec![Page {
+                title: "P",
+                items: vec![Item::new("misc.record", "Record", "", Kind::Toggle)],
+            }],
+            3,
+        );
+        denied.handle(Input::Toggle, &mut Fake::default());
+        assert!(denied.toggle_pin(&b));
+        assert!(!crate::pins::is_pinned("misc.record"));
+        crate::pins::clear();
     }
 }
