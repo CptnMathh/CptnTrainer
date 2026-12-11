@@ -369,6 +369,18 @@ static FRAMES: AtomicU64 = AtomicU64::new(0);
 static LAST_SPAWN_CALL: AtomicU64 = AtomicU64::new(0);
 static RAN_AT_ONCE: AtomicU64 = AtomicU64::new(0);
 static RAN_LATER: AtomicU64 = AtomicU64::new(0);
+/// The trainer's own cost accounting, for the details panel's Trainer
+/// row: the nanoseconds the measured regions (the deferred work, the
+/// script jobs) spent on the title's threads, accumulated over a
+/// window of frames with the largest single region, and the published
+/// pair the window's end computed — the average cost of a frame and
+/// the peak. The hook itself is not measured: it is under a
+/// microsecond, and two clock reads a frame would cost about what
+/// they measure.
+static COST_ACCUM: AtomicU64 = AtomicU64::new(0);
+static COST_PEAK: AtomicU64 = AtomicU64::new(0);
+static COST_AVG: AtomicU64 = AtomicU64::new(0);
+static COST_PEAK_SHOWN: AtomicU64 = AtomicU64::new(0);
 static IN_HOOK: AtomicBool = AtomicBool::new(false);
 /// The threads the hook and the work last ran on.
 static HOOK_THREAD: AtomicU64 = AtomicU64::new(0);
@@ -757,6 +769,11 @@ const FLY_STEPS: [f32; 4] = [4.0, 12.0, 35.0, 90.0];
 /// the flight's place and the borrowed body, and the last tick's
 /// instant for the frame delta.
 static FREECAM_ON: AtomicBool = AtomicBool::new(false);
+/// The flight is engaged (the body borrowed) — the work loop's cheap
+/// witness for the cleanup: reading the entity out of the state mutex
+/// every frame would be the one lock the default state pays for a
+/// feature never opened.
+static FREECAM_ENGAGED: AtomicBool = AtomicBool::new(false);
 /// One tick in the queue at a time: posting every frame otherwise
 /// stacks copies of the same move job whenever the script threads are
 /// busy — wasted work, and a longer race window at teardown.
@@ -6223,6 +6240,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         nat(FREEZE_ENTITY_POSITION, &[me[0], me[1], 1]);
         at.0 = here;
         at.1 = Some(me);
+        FREECAM_ENGAGED.store(true, Ordering::Relaxed);
         log(&format!("freecam: no-clip flight begins at {here:?}"));
         return;
     }
@@ -6321,6 +6339,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// # Safety
     /// On the title's thread, from the deferred call.
     unsafe fn freecam_off(&self) {
+        // The witness drops at once, before the queued cleanup even
+        // runs — the work loop's gate stops re-asking right away.
+        FREECAM_ENGAGED.store(false, Ordering::Relaxed);
         // The body the flight borrowed comes back — on the title's
         // script thread, the one place the entity natives are safe.
         if scriptthread::open() {
@@ -6571,41 +6592,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             Ok(v) if v[0] != 0 => v,
             _ => return,
         };
-        // The engine power: the title's cheat scale does not hold, it
-        // is applied every frame while the row sets one — the same keep
-        // the reference menus use, or the pull falls back within a
-        // frame. The return to Off is one restoration write of x1,
-        // then silence.
-        let boost = BOOST_MULT.load(Ordering::Relaxed);
-        let blast = BOOST_KEPT.swap(boost, Ordering::Relaxed);
-        if boost != 1.0f32.to_bits() as usize {
-            // SAFETY: as above; the multiplier as float bits.
-            let _ = unsafe {
-                self.native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[car[0], car[1], boost as u64])
-            };
-        } else if blast != boost {
-            // SAFETY: as above; one x1 restoration, then no more writes.
-            let _ = unsafe {
-                self.native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[car[0], car[1], F1])
-            };
-        }
-        // The top speed cap: kept applied twice a second while the row
-        // sets one above the game's own, so a vehicle just entered gets
-        // it too; the return to Off is one restoration pass, then silence.
-        if frame.is_multiple_of(30) {
-            let mult = TOP_SPEED_MULT.load(Ordering::Relaxed);
-            let last = TOP_SPEED_KEPT.swap(mult, Ordering::Relaxed);
-            if mult != 1.0f32.to_bits() as usize || last != mult {
-                // SAFETY: as above; the multiplier as float bits.
-                let _ = unsafe {
-                    self.native(MODIFY_VEHICLE_TOP_SPEED, &[car[0], car[1], mult as u64])
-                };
-            }
-        }
+        // A contended try reads the god mode as absent for the tick:
+        // never a blocking lock on the title's thread for a care pass
+        // that runs again four frames later.
         let god = FLAGS_ON
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains("vehicle.god");
+            .try_lock()
+            .is_ok_and(|on| on.contains("vehicle.god"));
         if (CAR_FIX_ON.load(Ordering::Relaxed) || god) && frame.is_multiple_of(60) {
             // SAFETY: as above; CptnMath's repair, once a second.
             let _ = unsafe { self.native(SET_VEHICLE_FIXED, &[car[0], car[1]]) };
@@ -10871,16 +10863,83 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: as above; CptnMath's chaos pass, every two seconds.
             unsafe { self.riot_tick(frame) };
         }
+        // No blocking lock on the title's thread in a per-frame gate: a
+        // contended try reads the god mode as absent for the frame —
+        // the care runs every four, the skip is not seen.
         if (CAR_FIX_ON.load(Ordering::Relaxed)
             || CAR_CLEAN_ON.load(Ordering::Relaxed)
             || FLAGS_ON
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains("vehicle.god"))
+                .try_lock()
+                .is_ok_and(|on| on.contains("vehicle.god")))
             && frame.is_multiple_of(4)
         {
             // SAFETY: as above; CptnMath's continuous car care.
             unsafe { self.car_care_tick(frame) };
+        }
+        // The top speed cap: kept applied twice a second while the row
+        // sets one above the game's own, so a vehicle just entered gets
+        // it too; the return to Off is one restoration pass, then
+        // silence. Its own gate, not the car care's: the cap is no
+        // repair's business — nested there it never ran unless a fix,
+        // a clean or the god mode happened to be on. Off is two atomic
+        // loads on the cadence frame, nothing otherwise.
+        if frame.is_multiple_of(30) {
+            let mult = TOP_SPEED_MULT.load(Ordering::Relaxed);
+            if mult != 1.0f32.to_bits() as usize
+                || TOP_SPEED_KEPT.load(Ordering::Relaxed) != mult
+            {
+                // SAFETY: as above; the references are two slots each.
+                let car = unsafe { self.native(PLAYER_PED_ID, &[]) }
+                    .ok()
+                    .filter(|me| me[0] != 0)
+                    .and_then(|me| {
+                        unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1]]) }.ok()
+                    })
+                    .filter(|v| v[0] != 0);
+                if let Some(car) = car {
+                    // SAFETY: as above; the multiplier as float bits.
+                    let _ = unsafe {
+                        self.native(MODIFY_VEHICLE_TOP_SPEED, &[car[0], car[1], mult as u64])
+                    };
+                }
+                TOP_SPEED_KEPT.store(mult, Ordering::Relaxed);
+            }
+        }
+        // The engine power: the title's cheat scale does not hold, it
+        // is applied every frame while the row sets one — the same keep
+        // the reference menus use, or the pull falls back within a
+        // frame. Its own gate, not the car care's: a repair or god-mode
+        // toggle has no say in it, and four-frame spacing is the
+        // stutter the every-frame keep exists to avoid. Off is two
+        // atomic loads a frame, not one native.
+        let boost = BOOST_MULT.load(Ordering::Relaxed);
+        if boost != 1.0f32.to_bits() as usize
+            || BOOST_KEPT.load(Ordering::Relaxed) != boost
+        {
+            // SAFETY: as above; the references are two slots each.
+            let car = unsafe { self.native(PLAYER_PED_ID, &[]) }
+                .ok()
+                .filter(|me| me[0] != 0)
+                .and_then(|me| {
+                    unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1]]) }.ok()
+                })
+                .filter(|v| v[0] != 0);
+            if let Some(car) = car {
+                if boost != 1.0f32.to_bits() as usize {
+                    // SAFETY: as above; the multiplier as float bits.
+                    let _ = unsafe {
+                        self.native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[car[0], car[1], boost as u64])
+                    };
+                } else {
+                    // The return to Off: one restoration write of x1,
+                    // then silence.
+                    // SAFETY: as above.
+                    let _ = unsafe {
+                        self.native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[car[0], car[1], F1])
+                    };
+                }
+            }
+            BOOST_KEPT.store(boost, Ordering::Relaxed);
         }
         // The saved body at start: once, ~10 s after the work loop is up
         // and the script threads are hooked.
@@ -10942,13 +11001,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: as above; CptnMath's fly.
             unsafe { self.fly_tick(frame) };
         }
-        if FREECAM_ON.load(Ordering::Relaxed)
-            || FREECAM_AT
-                .lock()
-                .unwrap_or_else(|x| x.into_inner())
-                .1
-                .is_some()
-        {
+        if FREECAM_ON.load(Ordering::Relaxed) || FREECAM_ENGAGED.load(Ordering::Relaxed) {
             // SAFETY: as above; CptnMath's freecam.
             unsafe { self.freecam_tick() };
         }
@@ -11934,8 +11987,11 @@ fn work_waits(frame: u64) -> bool {
         || (GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY)
         || SNAP_AT.load(Ordering::Relaxed) != 0
         || (FLAGS_ANY.load(Ordering::Relaxed) && frame >= FLAGS_AT.load(Ordering::Relaxed) + GOD_EVERY)
+        // The hidden body's follow: never a blocking lock on the
+        // title's frame — a contended try only skips to the next one,
+        // and the follow's own clock does not advance meanwhile.
         || (frame >= SWAP_FOLLOW_AT.load(Ordering::Relaxed) + GOD_EVERY
-            && SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+            && SWAP_ORIGINAL.try_lock().is_ok_and(|o| o.is_some()))
         // Weapons anywhere re-asserts every update while on (CptnMath's
         // ARMED is not sticky) — the wake cannot wait for the flags' minute.
         || FLAGS_ON
@@ -11970,6 +12026,39 @@ fn work_waits(frame: u64) -> bool {
         || SPAWN_JOBS.try_lock().is_ok_and(|j| !j.is_empty())
         || NITRO.load(Ordering::Relaxed)
         || CLOCK_FREEZE.try_lock().is_ok_and(|c| c.is_some())
+        // The vehicle rows' keeps, each mirrored on its keeper's own
+        // cadence: without them a standalone one of these toggles never
+        // woke the loop at all, and only worked while something else
+        // happened to keep it up. Engine power is every frame — the
+        // title's cheat scale does not hold from one frame to the next;
+        // the cap, the fuel and the key twice a second; the car care
+        // every four frames; the drift fit every fifteen.
+        || BOOST_MULT.load(Ordering::Relaxed) != 1.0f32.to_bits() as usize
+        || BOOST_KEPT.load(Ordering::Relaxed) != BOOST_MULT.load(Ordering::Relaxed)
+        || (frame.is_multiple_of(30)
+            && (TOP_SPEED_MULT.load(Ordering::Relaxed) != 1.0f32.to_bits() as usize
+                || TOP_SPEED_KEPT.load(Ordering::Relaxed) != TOP_SPEED_MULT.load(Ordering::Relaxed)))
+        || (frame.is_multiple_of(30) && FUEL_KEEP.load(Ordering::Relaxed))
+        || (frame.is_multiple_of(30) && NO_KEY.load(Ordering::Relaxed))
+        || (frame.is_multiple_of(4)
+            && (CAR_FIX_ON.load(Ordering::Relaxed)
+                || CAR_CLEAN_ON.load(Ordering::Relaxed)
+                || FLAGS_ON
+                    .try_lock()
+                    .is_ok_and(|on| on.contains("vehicle.god"))))
+        || (frame.is_multiple_of(15) && DRIFT_ON.load(Ordering::Relaxed))
+        // The freecam's flight moves every frame while on, and a
+        // teardown in flight owes the title its restoration writes.
+        || FREECAM_ON.load(Ordering::Relaxed)
+        || FREECAM_ENGAGED.load(Ordering::Relaxed)
+        // The same mirrors for the older keeps: the fly, the
+        // story-killable sweep, the no vignette.
+        || ((FLY_ON.load(Ordering::Relaxed) || FLY_PINNED.load(Ordering::Relaxed))
+            && frame.is_multiple_of(2))
+        || ((KILLABLE_ON.load(Ordering::Relaxed)
+            || KILLABLE_LIST.try_lock().is_ok_and(|k| !k.is_empty()))
+            && frame.is_multiple_of(120))
+        || (VIGNETTE_OFF.load(Ordering::Relaxed) && frame.is_multiple_of(240))
         // The CptnTrainer ports' asynchronous work: noclip moves every
         // update, and the cash/weapon/criminal grants advance per frame.
         || NOCLIP.load(Ordering::Relaxed)
@@ -11992,12 +12081,43 @@ static SWAP_FOLLOW_AT: AtomicU64 = AtomicU64::new(0);
 
 /// The title's update step calls this in place of its cheat input
 /// function.
+/// Adds one measured region's nanoseconds to the window: the deferred
+/// work's, the script jobs'. Relaxed throughout — a torn sample moves
+/// a display digit, nothing else.
+pub(super) fn cost_add(nanos: u64) {
+    COST_ACCUM.fetch_add(nanos, Ordering::Relaxed);
+    COST_PEAK.fetch_max(nanos, Ordering::Relaxed);
+}
+
+/// The published pair the details panel shows: the trainer's average
+/// cost of a frame over the last window, and the largest single
+/// region in it, nanoseconds.
+pub(crate) fn trainer_cost() -> (u64, u64) {
+    (
+        COST_AVG.load(Ordering::Relaxed),
+        COST_PEAK_SHOWN.load(Ordering::Relaxed),
+    )
+}
+
+/// Once a window — sixty frames — the accumulation becomes the
+/// published pair and the window starts over. Runs in the hook itself,
+/// so an idle trainer still publishes its zero.
+fn cost_publish(frame: u64) {
+    if frame.is_multiple_of(60) {
+        let accum = COST_ACCUM.swap(0, Ordering::Relaxed);
+        let peak = COST_PEAK.swap(0, Ordering::Relaxed);
+        COST_AVG.store(accum / 60, Ordering::Relaxed);
+        COST_PEAK_SHOWN.store(peak, Ordering::Relaxed);
+    }
+}
+
 pub(super) extern "win64" fn frame_hook() {
     let Some(game) = GAME.get() else { return };
     // SAFETY: the title's own function, called where the title called it,
     // with what it takes: nothing.
     unsafe { (game.cheats_update)() };
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    cost_publish(frame);
     // The title's update step is its frame: the FPS panel counts it.
     if BROKEN.load(Ordering::Relaxed) || quit_requested() || !work_waits(frame) {
         return;
@@ -12052,6 +12172,9 @@ unsafe extern "win64" fn deferred(_ticket: *mut u32) {
         RAN_LATER.fetch_add(1, Ordering::Relaxed);
     }
     WORK_THREAD.store(thread_id(), Ordering::Relaxed);
+    // Timed for the details panel's Trainer row: this and the script
+    // jobs are the whole of what the trainer costs the title's threads.
+    let start = std::time::Instant::now();
     // SAFETY: this is the deferred call, on the title's thread.
     if let Err(panic) = catch_unwind(AssertUnwindSafe(|| unsafe { game.work() })) {
         BROKEN.store(true, Ordering::Relaxed);
@@ -12065,6 +12188,7 @@ unsafe extern "win64" fn deferred(_ticket: *mut u32) {
             "CptnTrainer: game actions: the trainer's work in the title failed; nothing more is done there"
         );
     }
+    cost_add(start.elapsed().as_nanos() as u64);
 }
 
 /// Copies the closure's argument into the title's queue.
