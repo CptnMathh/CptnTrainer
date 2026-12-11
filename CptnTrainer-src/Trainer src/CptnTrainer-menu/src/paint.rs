@@ -331,6 +331,43 @@ impl Canvas {
         }
     }
 
+    /// Filled rounded rectangle, antialiased by its signed distance.
+    /// One shape, one pass: every pixel is written exactly once, so a
+    /// semi-transparent colour stays perfectly even — no overlap of
+    /// assembled pieces can darken a cross or the corners.
+    pub(crate) fn fill_rounded_rect(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        radius: f32,
+        colour: Colour,
+    ) {
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let r = radius
+            .max(0.0)
+            .min((x1 - x0) as f32 / 2.0)
+            .min((y1 - y0) as f32 / 2.0);
+        let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        // The box's half-extents minus the corner radius: inside those
+        // the shape is straight, outside the distance wraps around the
+        // corner circles (iq's rounded-box distance).
+        let (hx, hy) = ((x1 - x0) as f32 / 2.0 - r, (y1 - y0) as f32 / 2.0 - r);
+        for y in (y0 - 1).max(0)..(y1 + 2).min(self.h) {
+            for x in (x0 - 1).max(0)..(x1 + 2).min(self.w) {
+                let qx = (x as f32 + 0.5 - cx).abs() - hx;
+                let qy = (y as f32 + 0.5 - cy).abs() - hy;
+                let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+                let d = outside + qx.max(qy).min(0.0) - r;
+                let cover = ((0.5 - d).clamp(0.0, 1.0) * 255.0) as u8;
+                self.blend(x, y, colour, cover);
+            }
+        }
+    }
+
     /// A left-to-right wash through `stops` (RGB triples, 2 or 3), opaque.
     fn hgrad(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, stops: &[[u8; 3]]) {
         let n = stops.len();

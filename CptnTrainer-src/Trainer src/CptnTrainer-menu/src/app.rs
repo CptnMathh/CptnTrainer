@@ -712,7 +712,7 @@ fn hud() {
                 (speedo.kmh, "KM/H")
             };
             let speed_text = format!("{display_speed:.0}");
-            let pivot_y = 1070.0_f32;
+            let pivot_y = 1068.0_f32;
             let speed_target = (smooth_kmh / speedo.top_kmh).clamp(0.0, 1.0);
                     let response = if speed_target < needle_fill { 6.0 } else { 8.0 };
             needle_fill += (speed_target - needle_fill) * (1.0 - (-dt * response).exp());
@@ -764,10 +764,15 @@ fn hud() {
                         &mut cmds,
                         960.0,
                         pivot_y,
-                        76.0,
+                        84.0,
                         speed_fill,
                         15,
                         5,
+                        if speedo.units == 1 {
+                            speedo.top_kmh / 1.609_344
+                        } else {
+                            speedo.top_kmh
+                        },
                         speed_text,
                         units.to_owned(),
                         tremble,
@@ -778,7 +783,7 @@ fn hud() {
                 _ => {
                     // Old School Complete: the two instruments sit closer, with
                     // the gearbox indicator in the centre like a real cluster.
-                    let radius = 76.0_f32;
+                    let radius = 82.0_f32;
                     let speed_cx = 830.0_f32;
                     let rpm_cx = 1090.0_f32;
                     let speed_phase = t * (2.5 + speed_fill * 3.0);
@@ -792,6 +797,11 @@ fn hud() {
                         speed_fill,
                         15,
                         5,
+                        if speedo.units == 1 {
+                            speedo.top_kmh / 1.609_344
+                        } else {
+                            speedo.top_kmh
+                        },
                         speed_text,
                         units.to_owned(),
                         speed_tremble,
@@ -811,6 +821,7 @@ fn hud() {
                             rpm_fill,
                             (rpm_top / 1000.0).round().clamp(1.0, 20.0) as usize,
                             3,
+                            rpm_top / 1000.0,
                             format!("{:.1}", rpm / 1000.0),
                             "x1000 rpm".into(),
                             rpm_tremble,
@@ -826,6 +837,7 @@ fn hud() {
                             0.0,
                             9,
                             3,
+                            9.0,
                             "--".into(),
                             "rpm unavailable".into(),
                             0.0,
@@ -864,6 +876,7 @@ fn fade_speedo_commands(commands: &mut [crate::overlay::Cmd], opacity: f32) {
             | crate::overlay::Cmd::Rect { colour, .. }
             | crate::overlay::Cmd::Line { colour, .. }
             | crate::overlay::Cmd::Circle { colour, .. }
+            | crate::overlay::Cmd::RoundRect { colour, .. }
             | crate::overlay::Cmd::SemiCircle { colour, .. } => colour,
         };
         colour[3] = (f32::from(colour[3]) * opacity) as u8;
@@ -912,7 +925,7 @@ fn gear_wheel_index(gear: i32) -> Option<i32> {
     }
 }
 
-/// The small central gearbox badge of the instrument cluster.
+/// The small rounded gearbox badge, used by Old School Complete only.
 #[cfg(windows)]
 fn gear_badge_cmds(
     cmds: &mut Vec<crate::overlay::Cmd>,
@@ -924,58 +937,87 @@ fn gear_badge_cmds(
     gear_animation: Option<(&str, &str, f32, f32)>,
 ) {
     use crate::overlay::Cmd;
-    cmds.push(Cmd::Rect {
-        x: centre_x - 36.0,
+    let width = 64.0_f32;
+    let height = 62.0_f32;
+    let radius = 10.0_f32;
+    let left = centre_x - width / 2.0;
+    let right = centre_x + width / 2.0;
+    let bottom = y + height;
+    let panel = [8, 12, 18, 220];
+    let edge = [75, 88, 96, 190];
+
+    // One rounded panel in a single primitive: the assembly of crossed
+    // rectangles and corner disks it replaces painted its overlaps
+    // twice, and a semi-transparent fill darkened where they met.
+    cmds.push(Cmd::RoundRect {
+        x: left,
         y,
-        w: 72.0,
-        h: 70.0,
-        colour: [8, 12, 18, 190],
+        w: width,
+        h: height,
+        radius,
+        colour: panel,
     });
-    cmds.push(Cmd::Rect {
-        x: centre_x - 36.0,
-        y,
-        w: 72.0,
-        h: 2.0,
-        colour: accent,
-    });
+    for (corner, start_angle) in [
+        ((left + radius, y + radius), std::f32::consts::PI),
+        ((right - radius, y + radius), 1.5 * std::f32::consts::PI),
+        ((right - radius, bottom - radius), 0.0),
+        ((left + radius, bottom - radius), 0.5 * std::f32::consts::PI),
+    ] {
+        let mut previous = None;
+        for step in 0..=6 {
+            let angle = start_angle + std::f32::consts::FRAC_PI_2 * step as f32 / 6.0;
+            let point = (corner.0 + angle.cos() * radius, corner.1 + angle.sin() * radius);
+            if let Some((x1, y1)) = previous {
+                cmds.push(Cmd::Line { x1, y1, x2: point.0, y2: point.1, width: 1.0, colour: edge });
+            }
+            previous = Some(point);
+        }
+    }
+    cmds.extend([
+        Cmd::Line { x1: left + radius, y1: y, x2: right - radius, y2: y, width: 1.0, colour: edge },
+        Cmd::Line { x1: right, y1: y + radius, x2: right, y2: bottom - radius, width: 1.0, colour: edge },
+        Cmd::Line { x1: right - radius, y1: bottom, x2: left + radius, y2: bottom, width: 1.0, colour: edge },
+        Cmd::Line { x1: left, y1: bottom - radius, x2: left, y2: y + radius, width: 1.0, colour: edge },
+        Cmd::Line { x1: left + 17.0, y1: y + 1.0, x2: right - 17.0, y2: y + 1.0, width: 1.5, colour: accent },
+    ]);
+
     let label = "GEAR";
-    let lw = text_w(label, 10.0);
+    let label_w = text_w(label, 9.0);
     cmds.push(Cmd::Text {
-        x: centre_x - lw / 2.0,
-        y: y + 6.0,
+        x: centre_x - label_w / 2.0,
+        y: y + 7.0,
         text: label.into(),
-        size: 10.0,
+        size: 9.0,
         colour: [153, 176, 187, 230],
     });
     if let Some((from, to, p, direction)) = gear_animation {
         let eased = gear_roll_ease(p);
-        let centre = y + 23.0;
+        let centre = y + 25.0;
         for (text, yy, alpha) in [
-            (from, centre + direction * eased * 11.0, 1.0 - p),
-            (to, centre - direction * (1.0 - eased) * 11.0, p),
+            (from, centre + direction * eased * 9.0, (1.0 - eased) * 255.0),
+            (to, centre - direction * (1.0 - eased) * 9.0, eased * 255.0),
         ] {
-            let width = text_w(text, 24.0);
+            let text_w = text_w(text, 24.0);
             cmds.push(Cmd::Text {
-                x: centre_x - width / 2.0,
+                x: centre_x - text_w / 2.0,
                 y: yy,
                 text: text.into(),
                 size: 24.0,
-                colour: [text_colour[0], text_colour[1], text_colour[2], (alpha * 255.0) as u8],
+                colour: [text_colour[0], text_colour[1], text_colour[2], alpha as u8],
             });
         }
     } else {
         let gear_text = speedo_gear_text(gear);
-        let gw = text_w(&gear_text, 24.0);
+        let gear_w = text_w(&gear_text, 24.0);
         cmds.push(Cmd::Text {
-            x: centre_x - gw / 2.0,
-            y: y + 18.0,
+            x: centre_x - gear_w / 2.0,
+            y: y + 22.0,
             text: gear_text,
             size: 24.0,
             colour: text_colour,
         });
     }
 }
-
 #[cfg(windows)]
 fn gear_roll_ease(p: f32) -> f32 {
     let p = p.clamp(0.0, 1.0);
@@ -1137,7 +1179,7 @@ fn ultra_speedo_cmds(
 
     let cx = 960.0_f32;
     let width = 484.0_f32;
-    let height = 146.0_f32;
+    let height = 126.0_f32;
     let radius = 18.0_f32;
     let left = cx - width / 2.0;
     let right = left + width;
@@ -1149,35 +1191,17 @@ fn ultra_speedo_cmds(
     let dim = [65, 77, 85, 200];
     let accent_soft = [accent[0], accent[1], accent[2], 170];
 
-    // Real rounded-glass silhouette: two centre fills and four circular corners.
-    cmds.push(Cmd::Rect {
-        x: left + radius,
-        y: top,
-        w: width - 2.0 * radius,
-        h: height,
-        colour: panel,
-    });
-    cmds.push(Cmd::Rect {
+    // Real rounded-glass silhouette in one primitive: the crossed
+    // rectangles and corner disks it replaces overlapped, and their
+    // semi-transparent fill darkened every zone they doubly covered.
+    cmds.push(Cmd::RoundRect {
         x: left,
-        y: top + radius,
+        y: top,
         w: width,
-        h: height - 2.0 * radius,
+        h: height,
+        radius,
         colour: panel,
     });
-    for (x, y) in [
-        (left + radius, top + radius),
-        (right - radius, top + radius),
-        (right - radius, bottom - radius),
-        (left + radius, bottom - radius),
-    ] {
-        cmds.push(Cmd::Circle {
-            x,
-            y,
-            radius,
-            width: 0.0,
-            colour: panel,
-        });
-    }
 
     // Fine perimeter follows the same rounded corners without boxing the data.
     for (corner, start_angle) in [
@@ -1242,10 +1266,10 @@ fn ultra_speedo_cmds(
     ]);
 
     // One continuous curved RPM arc, with fine radial marks and live progress.
-    let p0 = (left + 28.0, top + 108.0);
-    let p1 = (left + 82.0, top + 43.0);
-    let p2 = (left + 224.0, top + 20.0);
-    let p3 = (left + 350.0, top + 34.0);
+    let p0 = (left + 28.0, top + 92.9);
+    let p1 = (left + 82.0, top + 37.0);
+    let p2 = (left + 224.0, top + 17.2);
+    let p3 = (left + 350.0, top + 29.2);
     let arc_point = |t: f32| {
         let u = 1.0 - t;
         (
@@ -1320,7 +1344,7 @@ fn ultra_speedo_cmds(
         }
         cmds.push(Cmd::Text {
             x: left + 63.0,
-            y: top + 29.0,
+            y: top + 24.9,
             text: "x1000".into(),
             size: 7.0,
             colour: muted,
@@ -1329,7 +1353,7 @@ fn ultra_speedo_cmds(
 
     // Small gear selector at the lower left. Only the live R/N/D state lights.
     if complete {
-        let selector_y = top + 117.0;
+        let selector_y = top + 100.6;
         let selector_x = left + 12.0;
         let selector = gear.map(|value| {
             if value == 0 { 0 } else if value < 0 { 1 } else { 2 }
@@ -1338,27 +1362,17 @@ fn ultra_speedo_cmds(
             let x = selector_x + index as f32 * 19.0;
             let active = selector == Some(index);
             if active {
-                let pill_w = 15.0;
-                let pill_h = 14.0;
-                let pill_r = 6.0;
-                let pill_y = selector_y - 2.0;
-                let pill_colour = [accent[0], accent[1], accent[2], 48];
-                cmds.push(Cmd::Rect {
-                    x: x + pill_r,
-                    y: pill_y,
-                    w: pill_w - 2.0 * pill_r,
-                    h: pill_h,
-                    colour: pill_colour,
+                // One stadium in a single primitive: at this fill's low
+                // alpha the rect-and-caps assembly's overlap was nearly
+                // twice as opaque as the rest of the pill.
+                cmds.push(Cmd::RoundRect {
+                    x,
+                    y: selector_y - 2.0,
+                    w: 15.0,
+                    h: 14.0,
+                    radius: 6.0,
+                    colour: [accent[0], accent[1], accent[2], 48],
                 });
-                for cap_x in [x + pill_r, x + pill_w - pill_r] {
-                    cmds.push(Cmd::Circle {
-                        x: cap_x,
-                        y: pill_y + pill_h / 2.0,
-                        radius: pill_r,
-                        width: 0.0,
-                        colour: pill_colour,
-                    });
-                }
             }
             let label_size = 8.0;
             let label_w = text_w(label, label_size);
@@ -1375,7 +1389,7 @@ fn ultra_speedo_cmds(
         });
         if let Some((from, to, p, direction)) = numeric_animation {
             let eased = gear_roll_ease(p);
-            let centre_y = top + 112.0;
+            let centre_y = top + 96.3;
             for (label, y, alpha) in [
                 (from, centre_y + direction * eased * 4.0, (1.0 - eased) * 255.0),
                 (to, centre_y - direction * (1.0 - eased) * 4.0, eased * 255.0),
@@ -1394,7 +1408,7 @@ fn ultra_speedo_cmds(
             let gear_w = text_w(&gear_text, 12.0);
             cmds.push(Cmd::Text {
                 x: left + 76.0 - gear_w / 2.0,
-                y: top + 112.0,
+                y: top + 96.3,
                 text: gear_text,
                 size: 12.0,
                 colour: text_colour,
@@ -1407,7 +1421,7 @@ fn ultra_speedo_cmds(
         let rpm_w = text_w(&rpm_text, 17.0);
         cmds.push(Cmd::Text {
             x: right - 14.0 - rpm_w,
-            y: top + 8.0,
+            y: top + 6.9,
             text: rpm_text,
             size: 17.0,
             colour: text_colour,
@@ -1415,7 +1429,7 @@ fn ultra_speedo_cmds(
         let rpm_label_w = text_w("RPM", 7.0);
         cmds.push(Cmd::Text {
             x: right - 14.0 - rpm_label_w,
-            y: top + 27.0,
+            y: top + 23.2,
             text: "RPM".into(),
             size: 7.0,
             colour: muted,
@@ -1424,9 +1438,9 @@ fn ultra_speedo_cmds(
         let divider_x = right - 96.0;
         cmds.push(Cmd::Line {
             x1: divider_x,
-            y1: top + 55.0,
+            y1: top + 47.3,
             x2: divider_x,
-            y2: top + 132.0,
+            y2: top + 113.5,
             width: 1.0,
             colour: dim,
         });
@@ -1439,21 +1453,21 @@ fn ultra_speedo_cmds(
         let max_speed_value = format!("{max_speed:.0} {units}");
         cmds.push(Cmd::Circle {
             x: info_x + 2.0,
-            y: top + 69.0,
+            y: top + 59.3,
             radius: 1.6,
             width: 0.0,
             colour: accent_soft,
         });
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
-            y: top + 62.0,
+            y: top + 53.3,
             text: "MAX SPEED".into(),
             size: 7.0,
             colour: muted,
         });
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
-            y: top + 73.0,
+            y: top + 62.8,
             text: max_speed_value,
             size: 9.0,
             colour: text_colour,
@@ -1462,21 +1476,21 @@ fn ultra_speedo_cmds(
         let rpm_limit = rpm_top.map_or("-- RPM".into(), |value| format!("{value:.0} RPM"));
         cmds.push(Cmd::Circle {
             x: info_x + 2.0,
-            y: top + 104.0,
+            y: top + 89.4,
             radius: 1.6,
             width: 0.0,
             colour: accent_soft,
         });
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
-            y: top + 97.0,
+            y: top + 83.4,
             text: "RPM LIMIT".into(),
             size: 7.0,
             colour: muted,
         });
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
-            y: top + 108.0,
+            y: top + 92.9,
             text: rpm_limit,
             size: 9.0,
             colour: text_colour,
@@ -1488,7 +1502,7 @@ fn ultra_speedo_cmds(
     let unit_w = text_w(units, unit_size);
     cmds.push(Cmd::Text {
         x: cx - unit_w / 2.0,
-        y: top + 65.0,
+        y: top + 55.9,
         text: units.into(),
         size: unit_size,
         colour: muted,
@@ -1497,7 +1511,7 @@ fn ultra_speedo_cmds(
     let speed_w = text_w(speed_text, speed_size);
     cmds.push(Cmd::Text {
         x: cx - speed_w / 2.0,
-        y: top + 78.0,
+        y: top + 67.1,
         text: speed_text.into(),
         size: speed_size,
         colour: text_colour,
@@ -1507,10 +1521,10 @@ fn ultra_speedo_cmds(
     let sweep_left = left + 112.0;
     let sweep_right = right - 112.0;
     let sweep_width = sweep_right - sweep_left;
-    let mut previous = (sweep_left, top + 138.0);
+    let mut previous = (sweep_left, top + 118.7);
     for step in 1..=24 {
         let t = step as f32 / 24.0;
-        let point = (sweep_left + sweep_width * t, top + 138.0 + 3.0 * (std::f32::consts::PI * t).sin());
+        let point = (sweep_left + sweep_width * t, top + 118.7 + 3.0 * (std::f32::consts::PI * t).sin());
         cmds.push(Cmd::Line {
             x1: previous.0,
             y1: previous.1,
@@ -1521,9 +1535,8 @@ fn ultra_speedo_cmds(
         });
         previous = point;
     }
-}/// One analogue instrument of the speedometer HUD: backing, stroked arc,
-/// divisions, digital readout and needle. Coordinates use the overlay's
-/// 1920x1080 logical space.
+}/// One Old School analogue dial: layered bezel, numbered graduations, digital
+/// readout and a fine animated needle. Coordinates use the 1920x1080 HUD space.
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 fn gauge_cmds(
@@ -1534,6 +1547,7 @@ fn gauge_cmds(
     fill: f32,
     divisions: usize,
     major_every: usize,
+    max_value: f32,
     value: String,
     units: String,
     tremble: f32,
@@ -1541,67 +1555,106 @@ fn gauge_cmds(
     text_colour: [u8; 4],
 ) {
     use crate::overlay::Cmd;
+    let fill = fill.clamp(0.0, 1.0);
     cmds.push(Cmd::SemiCircle {
         x: cx,
         y: pivot_y,
-        radius: radius + 15.0,
-        colour: [8, 12, 18, 205],
+        radius: radius + 19.0,
+        colour: [7, 11, 16, 215],
     });
-    let fill = fill.clamp(0.0, 1.0);
     let point = |f: f32, r: f32| {
-        let a = std::f32::consts::PI * (1.0 - f);
-        (cx + a.cos() * r, pivot_y - a.sin() * r)
+        let angle = std::f32::consts::PI * (1.0 - f);
+        (cx + angle.cos() * r, pivot_y - angle.sin() * r)
     };
     const ARC_STEPS: usize = 96;
+
+    // A soft outer metal rim, the lit scale and a recessed inner hairline.
     for i in 0..ARC_STEPS {
         let a = i as f32 / ARC_STEPS as f32;
         let b = (i + 1) as f32 / ARC_STEPS as f32;
+        let (x1, y1) = point(a, radius + 15.0);
+        let (x2, y2) = point(b, radius + 15.0);
+        cmds.push(Cmd::Line { x1, y1, x2, y2, width: 1.0, colour: [117, 132, 140, 150] });
+
         let (x1, y1) = point(a, radius);
         let (x2, y2) = point(b, radius);
         let colour = if b <= fill {
             speedo_heat_colour(accent, (a + b) * 0.5)
         } else {
-            [54, 68, 78, 210]
+            [49, 62, 71, 225]
         };
-        cmds.push(Cmd::Line { x1, y1, x2, y2, width: 4.0, colour });
+        cmds.push(Cmd::Line { x1, y1, x2, y2, width: 3.5, colour });
+
+        let (x1, y1) = point(a, radius - 10.0);
+        let (x2, y2) = point(b, radius - 10.0);
+        cmds.push(Cmd::Line { x1, y1, x2, y2, width: 0.8, colour: [55, 69, 78, 155] });
     }
-    for i in 0..=divisions.max(1) {
-        let f = i as f32 / divisions.max(1) as f32;
-        let major = i.is_multiple_of(major_every.max(1)) || i == divisions;
+
+    let divisions = divisions.max(1);
+    let major_every = major_every.max(1);
+    let scale_max = if max_value.is_finite() && max_value > 0.0 { max_value } else { 1.0 };
+    for i in 0..=divisions {
+        let f = i as f32 / divisions as f32;
+        let major = i.is_multiple_of(major_every) || i == divisions;
         let (x1, y1) = point(f, radius + if major { 15.0 } else { 12.0 });
-        let (x2, y2) = point(f, radius - if major { 1.0 } else { -5.0 });
+        let (x2, y2) = point(f, radius - if major { 2.0 } else { -4.0 });
         cmds.push(Cmd::Line {
-            x1, y1, x2, y2, width: if major { 2.0 } else { 1.0 },
-            colour: if major { [210, 220, 224, 240] } else { [135, 153, 165, 190] },
+            x1,
+            y1,
+            x2,
+            y2,
+            width: if major { 1.8 } else { 1.0 },
+            colour: if major { [223, 231, 234, 245] } else { [139, 155, 163, 205] },
         });
+
+        if major && i > 0 && i < divisions {
+            let label = format!("{:.0}", scale_max * f);
+            let label_size = (radius * 0.105).clamp(8.0, 9.5);
+            let label_w = text_w(&label, label_size);
+            let (label_x, label_y) = point(f, radius + 27.0);
+            cmds.push(Cmd::Text {
+                x: label_x - label_w / 2.0,
+                y: label_y - label_size / 2.0,
+                text: label,
+                size: label_size,
+                colour: [183, 197, 203, 225],
+            });
+        }
     }
-    let value_size = radius * 0.38;
-    let tw = text_w(&value, value_size);
+
+    // The needle is layered under the readout so the measured value stays crisp.
+    let needle_angle = std::f32::consts::PI * (1.0 - fill) + tremble;
+    let (sin, cos) = needle_angle.sin_cos();
+    let tip_x = cx + cos * (radius - 12.0);
+    let tip_y = pivot_y - sin * (radius - 12.0);
+    cmds.push(Cmd::Line { x1: cx, y1: pivot_y, x2: tip_x, y2: tip_y, width: 4.2, colour: [3, 6, 10, 235] });
+    cmds.push(Cmd::Line { x1: cx, y1: pivot_y, x2: tip_x, y2: tip_y, width: 2.1, colour: accent });
+    cmds.push(Cmd::Circle { x: tip_x, y: tip_y, radius: 2.2, width: 0.0, colour: accent });
+
+    let value_size = (radius * 0.36).clamp(26.0, 34.0);
+    let value_w = text_w(&value, value_size);
     cmds.push(Cmd::Text {
-        x: cx - tw / 2.0,
-        y: pivot_y - radius * 0.67,
+        x: cx - value_w / 2.0,
+        y: pivot_y - radius * 0.78,
         text: value,
         size: value_size,
         colour: text_colour,
     });
-    let unit_size = (radius * 0.16).max(10.0);
-    let uw = text_w(&units, unit_size);
+    let unit_size = (radius * 0.15).max(10.0);
+    let unit_w = text_w(&units, unit_size);
     cmds.push(Cmd::Text {
-        x: cx - uw / 2.0,
-        y: pivot_y - radius * 0.29,
+        x: cx - unit_w / 2.0,
+        y: pivot_y - radius * 0.39,
         text: units,
         size: unit_size,
-        colour: [text_colour[0], text_colour[1], text_colour[2], 175],
+        colour: [text_colour[0], text_colour[1], text_colour[2], 190],
     });
-    let needle_ang = std::f32::consts::PI * (1.0 - fill) + tremble;
-    let (sn, cn) = needle_ang.sin_cos();
-    let tip_x = cx + cn * (radius - 11.0);
-    let tip_y = pivot_y - sn * (radius - 11.0);
-    cmds.push(Cmd::Line { x1: cx, y1: pivot_y, x2: tip_x, y2: tip_y, width: 3.2, colour: accent });
-    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 7.0, width: 0.0, colour: [229, 239, 241, 255] });
-    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 8.5, width: 1.5, colour: accent });
-}
 
+    // A metal hub with a small colour core completes the analogue face.
+    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 8.5, width: 1.4, colour: [205, 216, 221, 235] });
+    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 5.2, width: 0.0, colour: [10, 15, 20, 255] });
+    cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 2.4, width: 0.0, colour: accent });
+}
 /// `text`'s width in 1080-line units at `size`, measured on the body
 /// glyph atlas (built once per pixel size, then cached).
 #[cfg(windows)]
@@ -1714,6 +1767,18 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
         } else {
             "-".into()
         },
+    ));
+    // The trainer's own cost on the title's threads, as it is measured:
+    // the average a frame pays over the last second and the worst
+    // single region in it. An idle trainer reads zeroes — honestly.
+    let (cost_avg_ns, cost_peak_ns) = crate::game::trainer_cost();
+    s.push((
+        "Trainer".into(),
+        format!(
+            "{:.3} ms (peak {:.3})",
+            cost_avg_ns as f64 / 1e6,
+            cost_peak_ns as f64 / 1e6
+        ),
     ));
     sections.push(s);
 

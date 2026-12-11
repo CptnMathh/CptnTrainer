@@ -176,10 +176,18 @@ fn tick_guarded() {
         let ctx = Ctx {
             base: BASE.load(Ordering::SeqCst),
         };
-        for (_, job, _) in mine {
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&ctx))).is_err() {
-                super::actions::log("scriptthread: a job panicked — dropped, the hook survives");
+        // Timed for the details panel's Trainer row, one sample for the
+        // batch: this thread is the title's, the jobs' time is the
+        // trainer's cost on it. An empty batch is not even read — the
+        // clock's own cost would be the sample.
+        if !mine.is_empty() {
+            let start = std::time::Instant::now();
+            for (_, job, _) in mine {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&ctx))).is_err() {
+                    super::actions::log("scriptthread: a job panicked — dropped, the hook survives");
+                }
             }
+            super::actions::cost_add(start.elapsed().as_nanos() as u64);
         }
         BUSY.store(false, Ordering::SeqCst);
     }
