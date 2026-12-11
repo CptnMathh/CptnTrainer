@@ -51,6 +51,18 @@ use super::metaped::{self, MetaPed};
 use super::bodyshape::{self, BodyShape};
 use super::wallet::Wallet;
 use crate::model::Value;
+/// Times `$e` into cost region `$r`: the details panel's per-feature
+/// breakdown. Two clock reads a frame a site — tens of nanoseconds
+/// against the natives they surround.
+macro_rules! timed {
+    ($r:expr, $e:expr) => {{
+        let start = std::time::Instant::now();
+        let out = $e;
+        region_add($r, start.elapsed().as_nanos() as u64);
+        out
+    }};
+}
+
 
 /// The title's deferred call takes four words: what the function is given,
 /// the function, how its argument is copied into the queue and how the copy
@@ -872,10 +884,33 @@ static PINS_DUE: AtomicBool = AtomicBool::new(true);
 /// from there; 0 while the world is not there yet.
 static PINS_PED_AT: AtomicU64 = AtomicU64::new(0);
 /// The pin rows left to apply — staged on the first in-game frame.
-static PINS_ROWS: Mutex<Option<Vec<(String, Value)>>> = Mutex::new(None);
+static PINS_ROWS: Mutex<Option<PinsPending>> = Mutex::new(None);
 /// Frames between the ped's first sight and the first pin applied —
 /// the loading screens let go and the world settles a breath first.
 const PINS_GRACE: u64 = 45;
+/// A row whose apply was not ready yet (the weather types still
+/// loading, a pool still empty) gets these many rounds at most, this
+/// many frames apart — the boot's systems finish loading meanwhile.
+const PINS_ROUNDS: u8 = 3;
+const PINS_ROUND_GAP: u64 = 90;
+/// The locked pins' rows being dripped this cycle.
+static PINS_KEEP_ROWS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+/// The frame the last lock cycle started — the next one is due
+/// `PINS_KEEP_EVERY` later.
+static PINS_KEEP_LAST: AtomicU64 = AtomicU64::new(0);
+/// Frames between the locked pins' cycles — about thirty seconds at
+/// sixty updates a second: the game drifts those values slowly, and
+/// the background cost stays invisible.
+const PINS_KEEP_EVERY: u64 = 1800;
+
+/// The restore's remaining work: the round in progress, the frame it
+/// may go on, the rows left in it, and the failures owed a later round.
+struct PinsPending {
+    round: u8,
+    next_at: u64,
+    rows: Vec<(String, Value)>,
+    retry: Vec<(String, Value)>,
+}
 
 /// A typed name made safe for the settings file: one line, no `=`,
 /// at most 24 characters.
@@ -10693,7 +10728,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// # Safety
     /// Same contract as `work` — the title's update step calls it.
     unsafe fn pins_tick(&self, frame: u64) {
-        if !PINS_DUE.load(Ordering::Relaxed) {
+        let restore_due = PINS_DUE.load(Ordering::Relaxed);
+        let keep_on = crate::pins::has_locked();
+        if !restore_due && !keep_on {
             return;
         }
         // The ped seen? Until then nothing applies — the loading
@@ -10704,6 +10741,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 match unsafe { self.native(PLAYER_PED_ID, &[]) } {
                     Ok(m) if m[0] != 0 => {
                         PINS_PED_AT.store(frame, Ordering::Relaxed);
+                        // The first lock cycle counts from the world
+                        // being there — the boot restore covers the
+                        // meanwhile.
+                        PINS_KEEP_LAST.store(frame, Ordering::Relaxed);
                         frame
                     }
                     _ => return,
@@ -10715,27 +10756,106 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if frame < since + PINS_GRACE {
             return;
         }
+        if restore_due {
+            // SAFETY: forwarded from this function's contract.
+            unsafe { self.pins_restore_step(frame) };
+        }
+        if keep_on {
+            // SAFETY: forwarded from this function's contract.
+            unsafe { self.pins_keep_step(frame) };
+        }
+    }
+
+    /// The boot restore's step: the pinned rows drip back once, the
+    /// not-yet failures retried a few rounds apart.
+    ///
+    /// # Safety
+    /// Same contract as `work` — the title's update step calls it.
+    unsafe fn pins_restore_step(&self, frame: u64) {
         let mut staged = PINS_ROWS.lock().unwrap_or_else(|e| e.into_inner());
-        let rows = staged.get_or_insert_with(|| {
-            crate::pins::all()
+        let pending = staged.get_or_insert_with(|| PinsPending {
+            round: 0,
+            next_at: frame,
+            rows: crate::pins::all()
                 .into_iter()
                 .filter(|(id, _)| !crate::pins::restore_denied(id))
-                .collect()
+                .collect(),
+            retry: Vec::new(),
         });
-        for (id, value) in rows.drain(..rows.len().min(2)) {
+        // Between rounds the systems finish loading: nothing this frame.
+        if frame < pending.next_at {
+            return;
+        }
+        for (id, value) in pending.rows.drain(..pending.rows.len().min(2)) {
             match apply(&id, value) {
                 Some(Ok(line)) => log(&format!(
                     "pins: {id} restored{}",
                     line.map(|l| format!(" ({l})")).unwrap_or_default()
                 )),
-                Some(Err(why)) => log(&format!("pins: {id} not restored: {why}")),
+                // A failure this early is usually a not-yet: the row
+                // owes the next round a try.
+                Some(Err(why)) => {
+                    log(&format!("pins: {id} not restored yet: {why}"));
+                    pending.retry.push((id, value));
+                }
+                // Unknown to this build — retrying will never help.
                 None => log(&format!("pins: {id} unknown to this build, skipped")),
             }
         }
+        if pending.rows.is_empty() {
+            if pending.retry.is_empty() || pending.round + 1 >= PINS_ROUNDS {
+                for (id, _) in &pending.retry {
+                    log(&format!("pins: {id} never restored this session"));
+                }
+                *staged = None;
+                PINS_DUE.store(false, Ordering::Relaxed);
+                log(&format!("update {frame}: pins restored"));
+            } else {
+                pending.round += 1;
+                pending.next_at = frame + PINS_ROUND_GAP;
+                pending.rows = std::mem::take(&mut pending.retry);
+                log(&format!(
+                    "update {frame}: pins retry round {} for {} row(s)",
+                    pending.round + 1,
+                    pending.rows.len()
+                ));
+            }
+        }
+    }
+
+    /// One lock-keeper step a frame: every `PINS_KEEP_EVERY` the pinned
+    /// rows the game itself drifts — money, the relationship, the
+    /// criminal record — drip back through the ordinary `apply`, two a
+    /// frame. The list is re-read each cycle, so a pin, an unpin or a
+    /// changed value is live at the next one.
+    ///
+    /// # Safety
+    /// Same contract as `work` — the title's update step calls it.
+    unsafe fn pins_keep_step(&self, frame: u64) {
+        let mut rows = PINS_KEEP_ROWS.lock().unwrap_or_else(|e| e.into_inner());
         if rows.is_empty() {
-            *staged = None;
-            PINS_DUE.store(false, Ordering::Relaxed);
-            log(&format!("update {frame}: pins restored"));
+            if frame < PINS_KEEP_LAST.load(Ordering::Relaxed) + PINS_KEEP_EVERY {
+                return;
+            }
+            PINS_KEEP_LAST.store(frame, Ordering::Relaxed);
+            let snapshot: Vec<(String, Value)> = crate::pins::all()
+                .into_iter()
+                .filter(|(id, _)| crate::pins::locked(id) && !crate::pins::restore_denied(id))
+                .collect();
+            if snapshot.is_empty() {
+                return;
+            }
+            *rows = snapshot;
+        }
+        let take = rows.len().min(2);
+        for (id, value) in rows.drain(..take) {
+            match apply(&id, value) {
+                // Quiet on success — the lock is invisible machinery;
+                // the failures are the abnormal worth the log line.
+                Some(Ok(_)) => {}
+                Some(Err(why)) => log(&format!("pins: lock on {id} failed: {why}")),
+                None => log(&format!("pins: lock row {id} unknown to this build, dropped")),
+            }
         }
     }
 
@@ -10815,31 +10935,31 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .unwrap_or_else(|e| e.into_inner())
             .drain(..)
             .collect();
-        for request in asked {
+        timed!(REGION_REQUESTS, for request in asked {
             // SAFETY: forwarded from this function's contract.
             match unsafe { self.perform(&request, frame) } {
                 Ok(line) => log(&format!("update {frame}: {line}")),
                 Err(why) => log(&format!("update {frame}: {request:?} not done: {why}")),
             }
-        }
+        });
         // SAFETY: forwarded from this function's contract.
-        unsafe { self.cash_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.cash_tick(frame) });
         // SAFETY: as above.
-        unsafe { self.noclip_tick(frame) };
+        timed!(REGION_MOVEMENT, unsafe { self.noclip_tick(frame) });
         // SAFETY: as above.
-        unsafe { self.criminal_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.criminal_tick(frame) });
         // SAFETY: as above.
-        unsafe { self.weapon_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.weapon_tick(frame) });
         // SAFETY: as above; the outfit strip's rebuild verification.
-        unsafe { self.outfit_strip_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.outfit_strip_tick(frame) });
         // SAFETY: as above; the outfit restore's streaming pump.
-        unsafe { self.outfit_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.outfit_tick(frame) });
         // SAFETY: as above; drift tyres are installed asynchronously too.
-        unsafe { self.drift_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.drift_tick(frame) });
         // SAFETY: as above; the body shape keeper.
-        unsafe { self.bodyshape_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.bodyshape_tick(frame) });
         // SAFETY: as above; the pinned rows' boot restore.
-        unsafe { self.pins_tick(frame) };
+        timed!(REGION_PINS, unsafe { self.pins_tick(frame) });
         // The body-switch carry-over's pump: no grant in flight, a
         // queue waiting — start the next weapon on the current body.
         // One acquisition at a time, the machinery's own pacing.
@@ -10893,15 +11013,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
         // SAFETY: as above; the weapon damage multiplier's kept-up
         // state (the CE table's), ahead of the creation machine.
-        unsafe { self.weapon_dmg_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.weapon_dmg_tick(frame) });
         // SAFETY: as above; slow motion re-asserted while on — the
         // title's own scripts can reset the time scale.
-        if SLOWMO_ON.load(Ordering::Relaxed) && frame.is_multiple_of(60) {
+        timed!(REGION_KEEPERS, if SLOWMO_ON.load(Ordering::Relaxed) && frame.is_multiple_of(60) {
             let rate = f32::from_bits(SLOWMO_RATE.load(Ordering::Relaxed) as u32);
             // SAFETY: as above; SET_TIME_SCALE's float slot.
             let _ = unsafe { self.native(SET_TIME_SCALE, &[rate.to_bits() as u64]) };
-        }
-        if FAST_RUN.load(Ordering::Relaxed) || RUN_HELD.try_lock().is_ok_and(|h| h.is_some()) {
+        });
+        timed!(REGION_KEEPERS, if FAST_RUN.load(Ordering::Relaxed) || RUN_HELD.try_lock().is_ok_and(|h| h.is_some()) {
             if frame.is_multiple_of(60) {
                 // CptnMath's fast run: the component's multiplier slot
                 // held at x1.5 once a second, the title's own value put
@@ -10951,20 +11071,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
             }
-        }
+        });
         if SPAWN_JOBS.try_lock().is_ok_and(|j| !j.is_empty()) {
             // SAFETY: as above; the spawn tasks' completion poll.
-            unsafe { self.spawn_poll(frame) };
+            timed!(REGION_WORLD, unsafe { self.spawn_poll(frame) });
         }
         if DRESS_JOBS.try_lock().is_ok_and(|j| !j.is_empty()) {
             // SAFETY: as above; the outfit dress tasks' completion poll.
-            unsafe { self.dress_poll(frame) };
+            timed!(REGION_WORLD, unsafe { self.dress_poll(frame) });
         }
         if (RIOT_ON.load(Ordering::Relaxed) || RIOTERS.try_lock().is_ok_and(|r| !r.is_empty()))
             && frame.is_multiple_of(120)
         {
             // SAFETY: as above; CptnMath's chaos pass, every two seconds.
-            unsafe { self.riot_tick(frame) };
+            timed!(REGION_WORLD, unsafe { self.riot_tick(frame) });
         }
         // No blocking lock on the title's thread in a per-frame gate: a
         // contended try reads the god mode as absent for the frame —
@@ -10977,7 +11097,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             && frame.is_multiple_of(4)
         {
             // SAFETY: as above; CptnMath's continuous car care.
-            unsafe { self.car_care_tick(frame) };
+            timed!(REGION_KEEPERS, unsafe { self.car_care_tick(frame) });
         }
         // The top speed cap: kept applied twice a second while the row
         // sets one above the game's own, so a vehicle just entered gets
@@ -10986,7 +11106,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // repair's business — nested there it never ran unless a fix,
         // a clean or the god mode happened to be on. Off is two atomic
         // loads on the cadence frame, nothing otherwise.
-        if frame.is_multiple_of(30) {
+        timed!(REGION_KEEPERS, if frame.is_multiple_of(30) {
             let mult = TOP_SPEED_MULT.load(Ordering::Relaxed);
             if mult != 1.0f32.to_bits() as usize
                 || TOP_SPEED_KEPT.load(Ordering::Relaxed) != mult
@@ -11007,7 +11127,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
                 TOP_SPEED_KEPT.store(mult, Ordering::Relaxed);
             }
-        }
+        });
         // The engine power: the title's cheat scale does not hold, it
         // is applied every frame while the row sets one — the same keep
         // the reference menus use, or the pull falls back within a
@@ -11016,7 +11136,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // stutter the every-frame keep exists to avoid. Off is two
         // atomic loads a frame, not one native.
         let boost = BOOST_MULT.load(Ordering::Relaxed);
-        if boost != 1.0f32.to_bits() as usize
+        timed!(REGION_KEEPERS, if boost != 1.0f32.to_bits() as usize
             || BOOST_KEPT.load(Ordering::Relaxed) != boost
         {
             // SAFETY: as above; the references are two slots each.
@@ -11043,10 +11163,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
             BOOST_KEPT.store(boost, Ordering::Relaxed);
-        }
+        });
         // The saved body at start: once, ~10 s after the work loop is up
         // and the script threads are hooked.
-        if frame.is_multiple_of(60)
+        timed!(REGION_WORLD, if frame.is_multiple_of(60)
             && RESTORE_AT.load(Ordering::Relaxed) != u64::MAX
             && BODY_SAVED.lock().is_ok_and(|b| b.is_some())
         {
@@ -11097,22 +11217,22 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
             }
-        }
+        });
         if (FLY_ON.load(Ordering::Relaxed) || FLY_PINNED.load(Ordering::Relaxed))
             && frame.is_multiple_of(2)
         {
             // SAFETY: as above; CptnMath's fly.
-            unsafe { self.fly_tick(frame) };
+            timed!(REGION_MOVEMENT, unsafe { self.fly_tick(frame) });
         }
         if FREECAM_ON.load(Ordering::Relaxed) || FREECAM_ENGAGED.load(Ordering::Relaxed) {
             // SAFETY: as above; CptnMath's freecam.
-            unsafe { self.freecam_tick() };
+            timed!(REGION_MOVEMENT, unsafe { self.freecam_tick() });
         }
         // CptnMath's weapons anywhere is not a sticky of theirs: ARMED
         // runs on every tick of their loop — once a second the title has
         // long re-holstered. Re-asserted here every update, one job in
         // the queue at a time.
-        if FLAGS_ON
+        timed!(REGION_KEEPERS, if FLAGS_ON
             .try_lock()
             .is_ok_and(|on| on.contains("weapons.anywhere"))
             && !WPN_ANY_QUEUED.swap(true, Ordering::Relaxed)
@@ -11131,15 +11251,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     let _ = ctx.native(DISABLE_PLAYER_FIRING, &[p[0], 0]);
                 }
             });
-        }
-        if (KILLABLE_ON.load(Ordering::Relaxed)
+        });
+        timed!(REGION_KEEPERS, if (KILLABLE_ON.load(Ordering::Relaxed)
             || KILLABLE_LIST.try_lock().is_ok_and(|k| !k.is_empty()))
             && frame.is_multiple_of(120)
         {
             // SAFETY: as above; CptnMath's story-killable pass.
-            unsafe { self.killable_tick() };
-        }
-        if FAIL_SKIP.load(Ordering::Relaxed) {
+            timed!(REGION_KEEPERS, unsafe { self.killable_tick() });
+        });
+        timed!(REGION_KEEPERS, if FAIL_SKIP.load(Ordering::Relaxed) {
             // CptnMath's auto-skip: the player down or arrested arms
             // the window; once the fail fade is black, the menu-option
             // input is pulsed — the game's own skip (offered from the
@@ -11184,20 +11304,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
             FAIL_ARMED.store(f, Ordering::Relaxed);
-        }
+        });
         if SUPER_STRENGTH.load(Ordering::Relaxed) {
             // SAFETY: as above; CptnMath's melee hit watch, every update.
-            unsafe { self.strength_tick() };
+            timed!(REGION_KEEPERS, unsafe { self.strength_tick() });
         }
         if ESP_MODE.load(Ordering::Relaxed) != 0 && frame.is_multiple_of(6) {
             // CptnMath's ESP: the scan's snapshot for the hud thread,
             // ten times a second.
             // SAFETY: as above.
-            let marks = unsafe { self.esp_scan(ESP_MODE.load(Ordering::Relaxed)) };
+            let marks = timed!(REGION_ESP, unsafe { self.esp_scan(ESP_MODE.load(Ordering::Relaxed)) });
             *ESP_MARKS.lock().unwrap_or_else(|e| e.into_inner()) = marks;
         }
         let speedo_mode = SPEEDO_MODE.load(Ordering::Relaxed);
-        if speedo_mode != 0 {
+        timed!(REGION_SPEEDO, if speedo_mode != 0 {
             // CptnMath's speedometer: the entity-speed native on the
             // vehicle the player is using, every update; the dial's top
             // and the first-person check once a second. Complex also
@@ -11240,9 +11360,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     SPEEDO_FP.store(r[0] & 0xff != 0, Ordering::Relaxed);
                 }
             }
-        }
+        });
 
-        if NO_BARS.load(Ordering::Relaxed) {
+        timed!(REGION_KEEPERS, if NO_BARS.load(Ordering::Relaxed) {
             // CptnMath's verification, once: the kill switch's write in
             // the title's own letterbox-off routine proves both RVAs.
             static NO_BARS_OK: OnceLock<bool> = OnceLock::new();
@@ -11259,12 +11379,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if ok {
                 mem::write(self.base + LETTERBOX_KILL, &[1]);
             }
-        }
-        if HIDE_HUD.load(Ordering::Relaxed) {
+        });
+        timed!(REGION_KEEPERS, if HIDE_HUD.load(Ordering::Relaxed) {
             // SAFETY: as above; a this-frame native, given every update.
             let _ = unsafe { self.native(PHOTO_MODE_THIS_FRAME, &[]) };
-        }
-        if SKIP_CUTSCENES.load(Ordering::Relaxed) {
+        });
+        timed!(REGION_KEEPERS, if SKIP_CUTSCENES.load(Ordering::Relaxed) {
             // CptnMath's skip: hold the skip input while a cutscene plays,
             // 120 frames on and 30 off, never behind a black screen, and
             // give up on one that will not go after 600 frames.
@@ -11295,7 +11415,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     ));
                 }
             }
-        }
+        });
         // SAFETY: as above; the creation request's state machine.
         unsafe { self.vehicle_spawn_tick(frame) };
         let never = NEVER_WANTED.load(Ordering::Relaxed);
@@ -12177,6 +12297,11 @@ fn work_waits(frame: u64) -> bool {
         // The pins' boot restore: owed until it has drained — one cheap
         // ped probe a frame while the title still loads, never a block.
         || PINS_DUE.load(Ordering::Relaxed)
+        // The locked pins' keeper on its slow cadence: a cycle is due,
+        // or one is still dripping its rows.
+        || (crate::pins::has_locked()
+            && frame >= PINS_KEEP_LAST.load(Ordering::Relaxed) + PINS_KEEP_EVERY)
+        || PINS_KEEP_ROWS.try_lock().is_ok_and(|r| !r.is_empty())
 }
 
 /// How many of the title's updates apart god mode is given to the player
@@ -12194,6 +12319,52 @@ pub(super) fn cost_add(nanos: u64) {
     COST_ACCUM.fetch_add(nanos, Ordering::Relaxed);
     COST_PEAK.fetch_max(nanos, Ordering::Relaxed);
 }
+
+/// The regions the details panel breaks the trainer's cost into, in
+/// their row order. `Requests` is the queue's drain — the spawns,
+/// teleports and applies, the headline acts (the pins' writes land
+/// there too, going through the same ask). `Jobs` is the script
+/// threads' queue, measured on their own thread. What is not inside
+/// any region — the loop's own gates and atomics — is the small
+/// remainder the rows do not add up to.
+pub(crate) const REGION_NAMES: [&str; 9] = [
+    "Requests", "Machines", "Keepers", "Pins", "Movement", "Speedo", "ESP", "World", "Jobs",
+];
+pub(crate) const REGION_COUNT: usize = 9;
+const REGION_REQUESTS: usize = 0;
+const REGION_MACHINES: usize = 1;
+const REGION_KEEPERS: usize = 2;
+const REGION_PINS: usize = 3;
+const REGION_MOVEMENT: usize = 4;
+const REGION_SPEEDO: usize = 5;
+const REGION_ESP: usize = 6;
+const REGION_WORLD: usize = 7;
+pub(super) const REGION_JOBS: usize = 8;
+static REGION_ACCUM: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];
+static REGION_PEAK: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];
+static REGION_AVG_OUT: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];
+static REGION_PEAK_OUT: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];
+
+/// One region's nanoseconds into the window — same window and publish
+/// as the aggregate's.
+pub(super) fn region_add(region: usize, nanos: u64) {
+    REGION_ACCUM[region].fetch_add(nanos, Ordering::Relaxed);
+    REGION_PEAK[region].fetch_max(nanos, Ordering::Relaxed);
+}
+
+/// The published per-region averages and peaks, nanoseconds — the
+/// details panel's breakdown rows.
+pub(crate) fn trainer_cost_regions() -> [(u64, u64); REGION_COUNT] {
+    let mut out = [(0u64, 0u64); REGION_COUNT];
+    for (i, row) in out.iter_mut().enumerate() {
+        *row = (
+            REGION_AVG_OUT[i].load(Ordering::Relaxed),
+            REGION_PEAK_OUT[i].load(Ordering::Relaxed),
+        );
+    }
+    out
+}
+
 
 /// The published pair the details panel shows: the trainer's average
 /// cost of a frame over the last window, and the largest single
@@ -12214,6 +12385,12 @@ fn cost_publish(frame: u64) {
         let peak = COST_PEAK.swap(0, Ordering::Relaxed);
         COST_AVG.store(accum / 60, Ordering::Relaxed);
         COST_PEAK_SHOWN.store(peak, Ordering::Relaxed);
+        for i in 0..REGION_COUNT {
+            let accum = REGION_ACCUM[i].swap(0, Ordering::Relaxed);
+            let peak = REGION_PEAK[i].swap(0, Ordering::Relaxed);
+            REGION_AVG_OUT[i].store(accum / 60, Ordering::Relaxed);
+            REGION_PEAK_OUT[i].store(peak, Ordering::Relaxed);
+        }
     }
 }
 

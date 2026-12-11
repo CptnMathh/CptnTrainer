@@ -187,7 +187,9 @@ fn tick_guarded() {
                     super::actions::log("scriptthread: a job panicked — dropped, the hook survives");
                 }
             }
-            super::actions::cost_add(start.elapsed().as_nanos() as u64);
+            let nanos = start.elapsed().as_nanos() as u64;
+            super::actions::cost_add(nanos);
+            super::actions::region_add(super::actions::REGION_JOBS, nanos);
         }
         BUSY.store(false, Ordering::SeqCst);
     }

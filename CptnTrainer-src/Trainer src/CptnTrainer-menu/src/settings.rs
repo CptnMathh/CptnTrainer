@@ -641,6 +641,11 @@ pub fn save_current() {
     s.save();
 }
 
+/// The file-level tests share the scratch folder — and so do the pins'
+/// round-trip ones: every test touching the settings file serialises here.
+#[cfg(test)]
+pub(crate) static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::{migrate_legacy, Settings};
@@ -769,16 +774,13 @@ mod tests {
         assert_eq!(s.number("bodyshape.jason.controls.chest_fat"), Some(50.0));
     }
 
-    /// The file-level tests share the scratch folder: one at a time.
-    static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn scratch_clean() {
         let _ = std::fs::remove_dir_all(super::dir());
     }
 
     #[test]
     fn a_corrupt_file_steps_aside_instead_of_dying() {
-        let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         scratch_clean();
         let path = super::settings_file();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -793,7 +795,7 @@ mod tests {
 
     #[test]
     fn the_atomic_save_leaves_a_real_parseable_file() {
-        let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         scratch_clean();
         let mut s = super::Settings::empty();
         s.set("menu.top", super::integer(-24));
@@ -812,7 +814,7 @@ mod tests {
 
     #[test]
     fn the_legacy_file_migrates_once_and_steps_aside() {
-        let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         scratch_clean();
         let dir = super::dir();
         std::fs::create_dir_all(&dir).unwrap();
@@ -837,7 +839,7 @@ mod tests {
 
     #[test]
     fn write_through_serializes_and_preserves_the_unknown() {
-        let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         scratch_clean();
         super::write_through(|doc| {
             doc.set("menu.top", super::integer(10));

@@ -45,12 +45,12 @@ mod sites;
 mod wallet;
 
 pub(crate) use actions::{
-    SPEEDO_GEAR_DRIVE, esp_marks, esp_state, extra_saves, kept_toggles, noclip_on, renamable,
-    rename_slot,
+    REGION_NAMES, SPEEDO_GEAR_DRIVE, esp_marks, esp_state, extra_saves, kept_toggles,
+    noclip_on, renamable, rename_slot,
     restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo_colour,
     set_speedo_mode, set_speedo_refresh, set_speedo_style, set_speedo_text_colour, set_speedo_units,
     slot_suffix, speedo, speedo_colour, speedo_mode, speedo_refresh, speedo_style,
-    speedo_text_colour, speedo_units, trainer_cost, Speedo, weapon_catalog,
+    speedo_text_colour, speedo_units, trainer_cost, trainer_cost_regions, Speedo, weapon_catalog,
 };
 
 /// The title module's base in this process, once the driver found it

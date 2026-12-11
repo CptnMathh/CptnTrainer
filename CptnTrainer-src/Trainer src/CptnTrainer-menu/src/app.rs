@@ -1789,6 +1789,19 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
             cost_peak_ns as f64 / 1e6
         ),
     ));
+    // The per-region breakdown underneath: which feature pays what of
+    // it. Idle regions hide — their cost is the measuring itself at
+    // that point — so only what a player could actually feel shows.
+    let regions = crate::game::trainer_cost_regions();
+    for (i, (avg, peak)) in regions.iter().enumerate() {
+        if *avg < 1_000 && *peak < 5_000 {
+            continue;
+        }
+        s.push((
+            format!("  {}", crate::game::REGION_NAMES[i]),
+            format!("{:.3} ms (peak {:.3})", *avg as f64 / 1e6, *peak as f64 / 1e6),
+        ));
+    }
     sections.push(s);
 
     // Section 3 — console and build: once ever. The console comes from
@@ -2479,6 +2492,9 @@ fn run() {
     let mut text = TextKeys::default();
     loop {
         if quit_requested() {
+            // A pinned value changed in the debounce's last breath still
+            // owes the file its write — the loop is leaving, do it now.
+            crate::pins::flush_final();
             return;
         }
         let now = Instant::now();
