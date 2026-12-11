@@ -2930,6 +2930,7 @@ impl Backend for CptnTrainer {
             | "settings.about"
             | "settings.trainer"
             | "settings.logs"
+            | "settings.discord"
             | "settings.open_cache"
             | "menu.search"
             | "menu.favourites"
@@ -2946,9 +2947,9 @@ impl Backend for CptnTrainer {
             "misc.fps_cap" if !knobs::FPS_CAP.there() => Err(NO_CAP.into()),
             "misc.screenshot" if !knobs::screenshots_there() => Err(NO_SHOT.into()),
             "display.details" if !knobs::DETAILS_HUD.there() => Err(NO_PANEL.into()),
-            "misc.record" if !knobs::RECORD.there() => Err(NO_RECORD.into()),
+            "misc.record" | "misc.rec_fps" if !knobs::RECORD.there() => Err(NO_RECORD.into()),
             "display.sharpen" | "misc.fps_cap" | "misc.screenshot" | "display.details"
-            | "misc.record" => Ok(()),
+            | "misc.record" | "misc.rec_fps" => Ok(()),
             "world.speed" if !knobs::clock::HOOKED.load(Ordering::Relaxed) => Err(NO_CLOCK.into()),
             "world.speed" => Ok(()),
             id => self.game.available(id),
@@ -3211,6 +3212,20 @@ mod tests {
         *owner::CAP.lock().unwrap_or_else(|e| e.into_inner()) = Cap::Fps(80);
         assert_eq!(b.value("misc.fps_cap"), Value::Index(4));
         *owner::CAP.lock().unwrap_or_else(|e| e.into_inner()) = Cap::Title;
+    }
+
+    #[test]
+    fn discord_presence_needs_no_game() {
+        // The presence is a thread and a pipe of the trainer's own:
+        // toggleable on the loading screens as in the world, whatever
+        // the game backend answers — with no game at all included.
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        assert!(b.available("settings.discord").is_ok());
+        b.set("settings.discord", Value::Bool(true)).unwrap();
+        assert!(crate::discord::on());
+        assert_eq!(b.value("settings.discord"), Value::Bool(true));
+        b.set("settings.discord", Value::Bool(false)).unwrap();
+        assert!(!crate::discord::on());
     }
 
     #[test]

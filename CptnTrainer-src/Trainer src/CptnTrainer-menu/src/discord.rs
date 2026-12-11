@@ -59,15 +59,11 @@ pub struct Snapshot {
     /// The played body's display name ("Lucia", an NPC's proper name),
     /// when known.
     pub who: Option<String>,
-    /// In-game clock (hour, minute), when the clock reads sane.
-    pub clock: Option<(i32, i32)>,
     /// The vehicle the player is using, its catalog name when known —
     /// empty string when the model is outside the roster.
     pub vehicle: Option<String>,
     /// The vehicle's speed in m/s, while driving.
     pub speed_mps: Option<f32>,
-    /// The weather's menu label ("Sunny"), when the table reads.
-    pub weather: Option<String>,
     /// The wanted level, 0 clean.
     pub wanted: i32,
     /// A cutscene is playing.
@@ -76,19 +72,26 @@ pub struct Snapshot {
     pub flying: bool,
     /// The free camera is out.
     pub freecam: bool,
+    /// The world has had a player this session: without a ped now the
+    /// line is a loading screen, not the joining one.
+    pub been_in_game: bool,
 }
 static SNAPSHOT: Mutex<Snapshot> = Mutex::new(Snapshot {
     in_game: false,
     who: None,
-    clock: None,
     vehicle: None,
     speed_mps: None,
-    weather: None,
     wanted: 0,
     cutscene: false,
     flying: false,
     freecam: false,
+    been_in_game: false,
 });
+
+/// The session's latch: once a player ped has been seen, the pedless
+/// states are loading screens; before it, the game is still being
+/// joined. Latched on the publish, read into every snapshot.
+static BEEN_IN_GAME: AtomicBool = AtomicBool::new(false);
 
 /// The unix time the session started — the presence's elapsed counter.
 /// First init, which is the trainer's boot: the injection rides the
@@ -141,7 +144,11 @@ pub fn set_on(on: bool) {
 
 /// The game thread's publish: what the presence should say. Cheap — a
 /// lock and a few small strings, once a second while enabled.
-pub fn publish(snapshot: Snapshot) {
+pub fn publish(mut snapshot: Snapshot) {
+    if snapshot.in_game {
+        BEEN_IN_GAME.store(true, Ordering::Relaxed);
+    }
+    snapshot.been_in_game = BEEN_IN_GAME.load(Ordering::Relaxed);
     *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = snapshot;
 }
 
@@ -181,21 +188,35 @@ fn speed_text(mps: f32) -> String {
 /// The activity JSON for the current snapshot. `details` is the first
 /// line under the application's name, `state` the second.
 fn activity_json(snap: &Snapshot) -> String {
+    // The first line is the played character — the real name when the
+    // roster has one, the cleaned kit name when it reads as one. The
+    // loading and joining lines live here too.
     let details = match &snap.who {
-        Some(who) => format!("Playing as {who}"),
-        None if snap.in_game => "Exploring Leonida".to_string(),
-        None => "Loading\u{2026}".to_string(),
+        Some(who) => who.clone(),
+        None if snap.in_game => "In Leonida".to_string(),
+        None if snap.been_in_game => "Loading\u{2026}".to_string(),
+        None => "Joining the game".to_string(),
     };
-    // The state line: what the player is doing first, then the world
-    // around them — wanted level, weather, clock — everything already
-    // read for the menu's own rows, reassembled, nothing collected
-    // twice. Discord wraps at 128 chars; the full set stays under.
+    // The second line, by priority — the first that applies wins:
+    // a cutscene or the free camera (the player's hands are off), then
+    // a real chase — three stars and up — told with the bare movement,
+    // then the quiet activity, detailed. One or two stars are noise
+    // and stay out. No clock: Discord already times the session itself.
     let mut state: Vec<String> = Vec::new();
     if snap.in_game {
         if snap.cutscene {
             state.push("In a cutscene".to_string());
         } else if snap.freecam {
             state.push("In freecam".to_string());
+        } else if snap.wanted >= 3 {
+            let movement = if snap.vehicle.is_some() {
+                "Driving"
+            } else if snap.flying {
+                "Flying"
+            } else {
+                "Running"
+            };
+            state.push(format!("Wanted \u{d7}{} - {movement}", snap.wanted));
         } else {
             match &snap.vehicle {
                 Some(_) => {
@@ -213,15 +234,6 @@ fn activity_json(snap: &Snapshot) -> String {
                 None if snap.flying => state.push("Flying".to_string()),
                 None => state.push("On foot".to_string()),
             }
-        }
-        if snap.wanted > 0 {
-            state.push(format!("Wanted \u{d7}{}", snap.wanted));
-        }
-        if let Some(weather) = &snap.weather {
-            state.push(weather.clone());
-        }
-        if let Some((h, m)) = snap.clock {
-            state.push(format!("{h:02}:{m:02} in-game"));
         }
     }
     let assets = format!(
@@ -468,22 +480,51 @@ mod tests {
 
     #[test]
     fn activity_lines_follow_the_snapshot() {
+        // The first line is the character, the second what they are
+        // doing. One or two stars is noise: the line keeps the activity.
         let snap = super::Snapshot {
             in_game: true,
-            who: Some("Lucia".into()),
-            clock: Some((23, 41)),
+            who: Some("Lucia Caminos".into()),
             vehicle: None,
-            wanted: 3,
-            weather: Some("Sunny".into()),
+            wanted: 2,
             ..Default::default()
         };
         let json = super::activity_json(&snap);
-        assert!(json.contains("Playing as Lucia"), "{json}");
+        assert!(json.contains("\"details\":\"Lucia Caminos\""), "{json}");
         assert!(json.contains("On foot"), "{json}");
-        assert!(json.contains("Wanted \u{d7}3"), "{json}");
-        assert!(json.contains("Sunny"), "{json}");
-        assert!(json.contains("23:41 in-game"), "{json}");
+        assert!(!json.contains("Wanted"), "{json}");
         assert!(json.contains("\"start\":"), "{json}");
+        // No in-game clock anywhere: Discord times the session itself.
+        assert!(!json.contains("in-game"), "{json}");
+
+        // Three stars and up: the chase takes the line, told with the
+        // bare movement — never the detailed activity besides it.
+        let chased = super::Snapshot {
+            wanted: 3,
+            ..snap.clone()
+        };
+        let json = super::activity_json(&chased);
+        assert!(json.contains("Wanted \u{d7}3 - Running"), "{json}");
+        assert!(!json.contains("On foot"), "{json}");
+        let maxed = super::Snapshot {
+            wanted: 6,
+            vehicle: Some("Vapid".into()),
+            speed_mps: Some(36.7),
+            ..snap.clone()
+        };
+        let json = super::activity_json(&maxed);
+        assert!(json.contains("Wanted \u{d7}6 - Driving"), "{json}");
+        assert!(!json.contains("Vapid"), "{json}");
+        assert!(!json.contains("km/h"), "{json}");
+        // A cutscene still outranks the chase.
+        let cut_chase = super::Snapshot {
+            wanted: 4,
+            cutscene: true,
+            ..snap.clone()
+        };
+        let json = super::activity_json(&cut_chase);
+        assert!(json.contains("In a cutscene"), "{json}");
+        assert!(!json.contains("Wanted"), "{json}");
 
         // Driving: the catalog name and the speed in the player's units.
         let riding = super::Snapshot {
@@ -510,27 +551,38 @@ mod tests {
         // freecam, then flying.
         let cut = super::Snapshot {
             cutscene: true,
+            wanted: 0,
             ..snap.clone()
         };
         assert!(super::activity_json(&cut).contains("In a cutscene"));
         let cam = super::Snapshot {
             freecam: true,
+            wanted: 0,
             ..snap.clone()
         };
         assert!(super::activity_json(&cam).contains("In freecam"));
         let fly = super::Snapshot {
             flying: true,
+            wanted: 0,
             ..snap.clone()
         };
         let json = super::activity_json(&fly);
         assert!(json.contains("Flying"), "{json}");
         assert!(!json.contains("On foot"), "{json}");
 
-        // No ped: the loading line, and nothing of the world.
-        let loading = super::Snapshot::default();
+        // No ped yet, never had one: joining. After the world has been
+        // seen, pedless is a loading screen instead.
+        let joining = super::Snapshot::default();
+        let json = super::activity_json(&joining);
+        assert!(json.contains("Joining the game"), "{json}");
+        assert!(!json.contains("On foot"), "{json}");
+        let loading = super::Snapshot {
+            been_in_game: true,
+            ..Default::default()
+        };
         let json = super::activity_json(&loading);
         assert!(json.contains("Loading"), "{json}");
-        assert!(!json.contains("On foot"), "{json}");
+        assert!(!json.contains("Joining"), "{json}");
     }
 
     #[test]

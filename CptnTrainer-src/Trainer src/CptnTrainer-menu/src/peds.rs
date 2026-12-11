@@ -94,9 +94,9 @@ pub fn npc_display_name(model: &str) -> Option<&'static str> {
 /// without it, so variants stay tellable apart.
 pub fn npc_label(model: &str, keep_tail: bool) -> String {
     let mut pretty = model;
-    const TAGS: [&str; 11] = [
-        "cs_", "ci_", "cra_", "sws_", "player_", "ig_", "u_m_", "u_f_",
-        "mp_", "s_", "g_",
+    const TAGS: [&str; 13] = [
+        "cs_", "ci_", "cra_", "crb_", "sws_", "player_", "ig_", "u_m_", "u_f_",
+        "mp_", "s_", "g_", "a_c_",
     ];
     for tag in TAGS {
         if let Some(rest) = pretty.strip_prefix(tag) {
