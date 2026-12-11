@@ -327,8 +327,9 @@ const CAPS: [&str; 8] = ["Game", "30", "40", "60", "90", "120", "144", "None"];
 /// The drift tyre tier choice's names, in the game assets' order.
 const DRIFT_TIERS: [&str; 5] = ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
 
-/// The speed boost row's multipliers — Off is the game's own pull.
-const BOOST_MULTS: [&str; 5] = ["Off", "x1.5", "x2", "x3", "x5"];
+/// The engine power row's multipliers — Off is the game's own engine.
+/// The ladder is the title's cheat scale's, x1.5 to x50.
+const BOOST_MULTS: [&str; 8] = ["Off", "x1.5", "x2", "x3", "x5", "x10", "x25", "x50"];
 
 const WEATHERS: [&str; 33] = [
     "High Pressure",
@@ -1147,7 +1148,7 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "vehicle.speedo_style",
                 "Display type",
-                "Only Value is a digital readout; Old School is the analogue gauge cluster; Ultra Sport uses a curved bar above the digits.",
+                "Luxury sports-car digital layout with a continuous performance rail and discreet gear and RPM readouts.",
                 Kind::Choice(&SPEEDO_STYLES),
             ),
             Item::new(
@@ -1201,9 +1202,14 @@ pub fn pages() -> Vec<Page> {
             ),
             Item::new(
                 "vehicle.boost",
-                "Speed boost",
-                "Faster acceleration.",
+                "Engine power",
+                "The engine's power multiplier — stronger acceleration and pull, held every frame in every vehicle you drive.",
                 Kind::Choice(&BOOST_MULTS),
+            ),
+            toggle(
+                "vehicle.no_key",
+                "No key needed",
+                "The vehicle you're in never asks for the Key Cloner: its engine starts at once — stolen or spawned, every vehicle you enter while on.",
             ),
             toggle(
                 "vehicle.wip_tyres",
@@ -2281,7 +2287,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "camera.freecam",
                 "Freecam",
-                "Free-flying camera — the player freezes in place, WASD + Space/Ctrl move it, Shift x3, the look follows your mouse. The screen recorder's perfect companion.",
+                "Free-flying camera — your body turns invisible and flies through everything, WASD + Space/Ctrl move, Shift x3, the look follows your mouse. Back where you started on exit.",
             ),
             toggle(
                 "player.first_person",
@@ -2737,7 +2743,7 @@ static REC_FPSES: [&str; 4] = ["24", "30", "60", "120"];
 /// The speedometer's modes.
 static SPEEDO_MODES: [&str; 3] = ["None", "Basic", "Complet"];
 /// The speedometer's display styles.
-static SPEEDO_STYLES: [&str; 3] = ["Only Value", "Compteur Old School", "Compteur UltraSportive"];
+static SPEEDO_STYLES: [&str; 3] = ["Only Value", "Compteur Old School", "Luxury Sport Digital"];
 /// The speedometer's interface accent colours.
 static SPEEDO_COLOURS: [&str; 8] = [
     "Cyan",

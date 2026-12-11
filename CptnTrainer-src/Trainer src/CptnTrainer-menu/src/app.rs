@@ -745,6 +745,8 @@ fn hud() {
                     speed_fill + limit_flutter(speed_fill, t),
                     smooth_rpm,
                     rpm_fill_direct.unwrap_or(speed_fill),
+                    speedo.rpm_top,
+                    speedo.top_kmh,
                     speedo.gear,
                     accent,
                     text_colour,
@@ -1111,8 +1113,8 @@ fn limit_flutter(fill: f32, t: f32) -> f32 {
     wave * amount * 0.018
 }
 
-/// A compact, driver-focused digital cluster inspired by modern hypercar
-/// dashboards: central speed, a prominent gear, and an RPM shift-light band.
+/// A compact luxury digital cluster drawn to match the supplied instrument
+/// reference: rounded glass, curved tachometer, central speed and side data.
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 fn ultra_speedo_cmds(
@@ -1122,152 +1124,404 @@ fn ultra_speedo_cmds(
     speed_fill: f32,
     rpm: Option<f32>,
     rpm_fill: f32,
+    rpm_top: Option<f32>,
+    top_kmh: f32,
     gear: Option<i32>,
     accent: [u8; 4],
     text_colour: [u8; 4],
     complete: bool,
-    t: f32,
+    _t: f32,
     gear_animation: Option<(&str, &str, f32, f32)>,
 ) {
     use crate::overlay::Cmd;
-    let cx = 960.0_f32;
-    let left = cx - 206.0;
-    let top = 944.0;
-    let width = 412.0;
-    let height = 122.0;
-    let fill = if complete { rpm_fill } else { speed_fill }.clamp(0.0, 1.0);
-    let rpm_top = rpm.map_or(0.0, |v| v / 1000.0);
-    let rpm_text = if rpm.is_some() { format!("{rpm_top:.1}") } else { "--".into() };
 
-    // Smoked glass plate with a thin red crown and quiet side rails.
+    let cx = 960.0_f32;
+    let width = 484.0_f32;
+    let height = 146.0_f32;
+    let radius = 18.0_f32;
+    let left = cx - width / 2.0;
+    let right = left + width;
+    let top = 922.0_f32;
+    let bottom = top + height;
+    let panel = [4, 7, 11, 229];
+    let edge = [70, 83, 91, 160];
+    let muted = [142, 157, 165, 215];
+    let dim = [65, 77, 85, 200];
+    let accent_soft = [accent[0], accent[1], accent[2], 170];
+
+    // Real rounded-glass silhouette: two centre fills and four circular corners.
+    cmds.push(Cmd::Rect {
+        x: left + radius,
+        y: top,
+        w: width - 2.0 * radius,
+        h: height,
+        colour: panel,
+    });
     cmds.push(Cmd::Rect {
         x: left,
-        y: top,
+        y: top + radius,
         w: width,
-        h: height,
-        colour: [5, 8, 13, 218],
+        h: height - 2.0 * radius,
+        colour: panel,
     });
-    cmds.push(Cmd::Rect {
-        x: left + 1.0,
-        y: top + 1.0,
-        w: width - 2.0,
-        h: 2.0,
-        colour: [accent[0], accent[1], accent[2], 245],
-    });
-    // Segmented tachometer: restrained white through mid-range, amber then
-    // red at the top end, with a live shift-light pulse near the limiter.
-    let led_count = 24;
-    let led_x = left + 24.0;
-    let led_y = top + 22.0;
-    let led_gap = 3.0;
-    let led_w = (width - 48.0 - led_gap * (led_count as f32 - 1.0)) / led_count as f32;
-    for i in 0..led_count {
-        let threshold = (i + 1) as f32 / led_count as f32;
-        let active = threshold <= fill;
-        let gradient = speedo_heat_colour(accent, threshold);
-        let color = if active {
-            gradient
-        } else {
-            [gradient[0] / 4, gradient[1] / 4, gradient[2] / 4, 190]
-        };
-        let x = led_x + i as f32 * (led_w + led_gap);
-        cmds.push(Cmd::Rect { x, y: led_y, w: led_w, h: 7.0, colour: color });
-    }
-    let redline_flash = fill > 0.92 && (t * 13.0).sin() > 0.15;
-    if redline_flash {
-        cmds.push(Cmd::Rect {
-            x: led_x + 21.0 * (led_w + led_gap),
-            y: led_y - 4.0,
-            w: 3.0 * led_w + 2.0 * led_gap,
-            h: 2.0,
-            colour: [255, 62, 54, 230],
+    for (x, y) in [
+        (left + radius, top + radius),
+        (right - radius, top + radius),
+        (right - radius, bottom - radius),
+        (left + radius, bottom - radius),
+    ] {
+        cmds.push(Cmd::Circle {
+            x,
+            y,
+            radius,
+            width: 0.0,
+            colour: panel,
         });
-    }
-    if complete {
-        let labels = ["0", "2", "4", "6", "8", "10"];
-        for (i, label) in labels.iter().enumerate() {
-            let x = led_x + (width - 48.0) * i as f32 / (labels.len() - 1) as f32;
-            cmds.push(Cmd::Line {
-                x1: x,
-                y1: top + 34.0,
-                x2: x,
-                y2: top + 39.0,
-                width: 1.0,
-                colour: [128, 143, 153, 170],
-            });
-            cmds.push(Cmd::Text {
-                x: x - text_w(label, 8.0) / 2.0,
-                y: top + 41.0,
-                text: (*label).into(),
-                size: 8.0,
-                colour: [128, 143, 153, 190],
-            });
-        }
     }
 
-    // Main readout: gear is a distinct left-hand capsule, speed owns the
-    // visual centre, RPM stays grouped with its scale at the right.
-    if complete {
-        cmds.push(Cmd::Rect { x: left + 18.0, y: top + 62.0, w: 62.0, h: 52.0, colour: [22, 27, 33, 235] });
-        cmds.push(Cmd::Rect { x: left + 18.0, y: top + 62.0, w: 2.0, h: 52.0, colour: [accent[0], accent[1], accent[2], 255] });
-        cmds.push(Cmd::Text {
-            x: left + 27.0,
-            y: top + 66.0,
-            text: "GEAR".into(),
-            size: 8.0,
-            colour: [139, 151, 160, 230],
-        });
-        if let Some((from, to, p, direction)) = gear_animation {
-            // Adjacent selector positions roll in opposite directions.
-            let eased = gear_roll_ease(p);
-            let centre_y = top + 80.0;
-            let from_y = centre_y + direction * eased * 9.0;
-            let to_y = centre_y - direction * (1.0 - eased) * 9.0;
-            let fw = text_w(from, 27.0);
-            let tw = text_w(to, 27.0);
-            cmds.push(Cmd::Text { x: left + 49.0 - fw / 2.0, y: from_y, text: from.into(), size: 27.0, colour: [text_colour[0], text_colour[1], text_colour[2], ((1.0 - eased) * 255.0) as u8] });
-            cmds.push(Cmd::Text { x: left + 49.0 - tw / 2.0, y: to_y, text: to.into(), size: 27.0, colour: [text_colour[0], text_colour[1], text_colour[2], (eased * 255.0) as u8] });
-        } else {
-            let gear_text = gear.map_or("—".into(), speedo_gear_text);
-            let gw = text_w(&gear_text, 25.0);
-            cmds.push(Cmd::Text { x: left + 49.0 - gw / 2.0, y: top + 78.0, text: gear_text, size: 25.0, colour: text_colour });
+    // Fine perimeter follows the same rounded corners without boxing the data.
+    for (corner, start_angle) in [
+        ((left + radius, top + radius), std::f32::consts::PI),
+        ((right - radius, top + radius), 1.5 * std::f32::consts::PI),
+        ((right - radius, bottom - radius), 0.0),
+        ((left + radius, bottom - radius), 0.5 * std::f32::consts::PI),
+    ] {
+        let mut previous = None;
+        for step in 0..=8 {
+            let angle = start_angle + std::f32::consts::FRAC_PI_2 * step as f32 / 8.0;
+            let point = (
+                corner.0 + angle.cos() * radius,
+                corner.1 + angle.sin() * radius,
+            );
+            if let Some((x1, y1)) = previous {
+                cmds.push(Cmd::Line {
+                    x1,
+                    y1,
+                    x2: point.0,
+                    y2: point.1,
+                    width: 1.0,
+                    colour: edge,
+                });
+            }
+            previous = Some(point);
         }
     }
-    let sw = text_w(speed_text, 43.0);
-    cmds.push(Cmd::Text {
-        x: cx - sw / 2.0,
-        y: top + 64.0,
-        text: speed_text.into(),
-        size: 43.0,
-        colour: text_colour,
-    });
-    let unit_size = 8.0;
-    let uw = text_w(units, unit_size);
-    cmds.push(Cmd::Text {
-        x: cx - uw / 2.0,
-        y: top + 108.0,
-        text: units.into(),
-        size: unit_size,
-        colour: [text_colour[0], text_colour[1], text_colour[2], 190],
-    });
-    if complete {
-        cmds.push(Cmd::Line { x1: left + 95.0, y1: top + 67.0, x2: left + 95.0, y2: top + 105.0, width: 1.0, colour: [73, 83, 91, 190] });
-        cmds.push(Cmd::Line { x1: left + 316.0, y1: top + 67.0, x2: left + 316.0, y2: top + 105.0, width: 1.0, colour: [73, 83, 91, 190] });
+    cmds.extend([
+        Cmd::Line {
+            x1: left + radius,
+            y1: top,
+            x2: right - radius,
+            y2: top,
+            width: 1.0,
+            colour: accent_soft,
+        },
+        Cmd::Line {
+            x1: right,
+            y1: top + radius,
+            x2: right,
+            y2: bottom - radius,
+            width: 1.0,
+            colour: edge,
+        },
+        Cmd::Line {
+            x1: right - radius,
+            y1: bottom,
+            x2: left + radius,
+            y2: bottom,
+            width: 1.0,
+            colour: edge,
+        },
+        Cmd::Line {
+            x1: left,
+            y1: bottom - radius,
+            x2: left,
+            y2: top + radius,
+            width: 1.0,
+            colour: edge,
+        },
+    ]);
+
+    // One continuous curved RPM arc, with fine radial marks and live progress.
+    let p0 = (left + 28.0, top + 108.0);
+    let p1 = (left + 82.0, top + 43.0);
+    let p2 = (left + 224.0, top + 20.0);
+    let p3 = (left + 350.0, top + 34.0);
+    let arc_point = |t: f32| {
+        let u = 1.0 - t;
+        (
+            u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0,
+            u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1,
+        )
+    };
+    let arc_tangent = |t: f32| {
+        let u = 1.0 - t;
+        (
+            3.0 * u * u * (p1.0 - p0.0) + 6.0 * u * t * (p2.0 - p1.0) + 3.0 * t * t * (p3.0 - p2.0),
+            3.0 * u * u * (p1.1 - p0.1) + 6.0 * u * t * (p2.1 - p1.1) + 3.0 * t * t * (p3.1 - p2.1),
+        )
+    };
+    let scale_top = (rpm_top.unwrap_or(9000.0) / 1000.0)
+        .ceil()
+        .clamp(4.0, 20.0);
+    let tick_count = scale_top as usize;
+    let arc_fill = if complete {
+        if rpm.is_some() { rpm_fill } else { 0.0 }
+    } else {
+        speed_fill
+    }
+    .clamp(0.0, 1.0);
+    let steps = 48;
+    let mut previous = arc_point(0.0);
+    for step in 1..=steps {
+        let t = step as f32 / steps as f32;
+        let point = arc_point(t);
+        let colour = if complete && t <= arc_fill {
+            accent
+        } else {
+            [54, 67, 76, 235]
+        };
+        cmds.push(Cmd::Line {
+            x1: previous.0,
+            y1: previous.1,
+            x2: point.0,
+            y2: point.1,
+            width: 1.8,
+            colour,
+        });
+        previous = point;
     }
     if complete {
-        cmds.push(Cmd::Text { x: left + 329.0, y: top + 66.0, text: "RPM".into(), size: 8.0, colour: [139, 151, 160, 230] });
-        let rw = text_w(&rpm_text, 24.0);
+        for tick in 1..=tick_count {
+            let t = tick as f32 / tick_count as f32;
+            let point = arc_point(t);
+            let tangent = arc_tangent(t);
+            let length = (tangent.0 * tangent.0 + tangent.1 * tangent.1).sqrt().max(0.001);
+            let nx = tangent.1 / length;
+            let ny = -tangent.0 / length;
+            let major_len = if tick % 2 == 0 { 8.0 } else { 5.0 };
+            cmds.push(Cmd::Line {
+                x1: point.0,
+                y1: point.1,
+                x2: point.0 + nx * major_len,
+                y2: point.1 + ny * major_len,
+                width: if tick % 2 == 0 { 1.2 } else { 0.8 },
+                colour: if t <= arc_fill { accent_soft } else { muted },
+            });
+            let label = tick.to_string();
+            let label_size = 8.0;
+            let label_w = text_w(&label, label_size);
+            cmds.push(Cmd::Text {
+                x: point.0 + nx * 13.0 - label_w / 2.0,
+                y: point.1 + ny * 13.0 - 4.0,
+                text: label,
+                size: label_size,
+                colour: if tick == tick_count { accent_soft } else { muted },
+            });
+        }
         cmds.push(Cmd::Text {
-            x: left + 392.0 - rw,
-            y: top + 78.0,
+            x: left + 63.0,
+            y: top + 29.0,
+            text: "x1000".into(),
+            size: 7.0,
+            colour: muted,
+        });
+    }
+
+    // Small gear selector at the lower left. Only the live R/N/D state lights.
+    if complete {
+        let selector_y = top + 117.0;
+        let selector_x = left + 12.0;
+        let selector = gear.map(|value| {
+            if value == 0 { 0 } else if value < 0 { 1 } else { 2 }
+        });
+        for (index, label) in ["R", "N", "D"].into_iter().enumerate() {
+            let x = selector_x + index as f32 * 19.0;
+            let active = selector == Some(index);
+            if active {
+                let pill_w = 15.0;
+                let pill_h = 14.0;
+                let pill_r = 6.0;
+                let pill_y = selector_y - 2.0;
+                let pill_colour = [accent[0], accent[1], accent[2], 48];
+                cmds.push(Cmd::Rect {
+                    x: x + pill_r,
+                    y: pill_y,
+                    w: pill_w - 2.0 * pill_r,
+                    h: pill_h,
+                    colour: pill_colour,
+                });
+                for cap_x in [x + pill_r, x + pill_w - pill_r] {
+                    cmds.push(Cmd::Circle {
+                        x: cap_x,
+                        y: pill_y + pill_h / 2.0,
+                        radius: pill_r,
+                        width: 0.0,
+                        colour: pill_colour,
+                    });
+                }
+            }
+            let label_size = 8.0;
+            let label_w = text_w(label, label_size);
+            cmds.push(Cmd::Text {
+                x: x + 7.5 - label_w / 2.0,
+                y: selector_y,
+                text: label.into(),
+                size: label_size,
+                colour: if active { accent } else { muted },
+            });
+        }
+        let numeric_animation = gear_animation.filter(|(from, to, _, _)| {
+            from.parse::<u8>().is_ok() || to.parse::<u8>().is_ok()
+        });
+        if let Some((from, to, p, direction)) = numeric_animation {
+            let eased = gear_roll_ease(p);
+            let centre_y = top + 112.0;
+            for (label, y, alpha) in [
+                (from, centre_y + direction * eased * 4.0, (1.0 - eased) * 255.0),
+                (to, centre_y - direction * (1.0 - eased) * 4.0, eased * 255.0),
+            ] {
+                let label_w = text_w(label, 12.0);
+                cmds.push(Cmd::Text {
+                    x: left + 76.0 - label_w / 2.0,
+                    y,
+                    text: label.into(),
+                    size: 12.0,
+                    colour: [text_colour[0], text_colour[1], text_colour[2], alpha as u8],
+                });
+            }
+        } else if let Some(value) = gear.filter(|value| *value > 0 && *value != crate::game::SPEEDO_GEAR_DRIVE) {
+            let gear_text = value.to_string();
+            let gear_w = text_w(&gear_text, 12.0);
+            cmds.push(Cmd::Text {
+                x: left + 76.0 - gear_w / 2.0,
+                y: top + 112.0,
+                text: gear_text,
+                size: 12.0,
+                colour: text_colour,
+            });
+        }
+
+        // The live RPM sits above two genuine vehicle limits; no inferred
+        // temperature, fuel range or pressure values are added to the display.
+        let rpm_text = rpm.map_or("--".into(), |value| format!("{value:.0}"));
+        let rpm_w = text_w(&rpm_text, 17.0);
+        cmds.push(Cmd::Text {
+            x: right - 14.0 - rpm_w,
+            y: top + 8.0,
             text: rpm_text,
-            size: 24.0,
+            size: 17.0,
             colour: text_colour,
         });
-        cmds.push(Cmd::Text { x: left + 329.0, y: top + 99.0, text: "×1000 r/min".into(), size: 8.0, colour: [139, 151, 160, 210] });
+        let rpm_label_w = text_w("RPM", 7.0);
+        cmds.push(Cmd::Text {
+            x: right - 14.0 - rpm_label_w,
+            y: top + 27.0,
+            text: "RPM".into(),
+            size: 7.0,
+            colour: muted,
+        });
+
+        let divider_x = right - 96.0;
+        cmds.push(Cmd::Line {
+            x1: divider_x,
+            y1: top + 55.0,
+            x2: divider_x,
+            y2: top + 132.0,
+            width: 1.0,
+            colour: dim,
+        });
+        let info_x = divider_x + 10.0;
+        let max_speed = if units == "MPH" {
+            top_kmh / 1.609_344
+        } else {
+            top_kmh
+        };
+        let max_speed_value = format!("{max_speed:.0} {units}");
+        cmds.push(Cmd::Circle {
+            x: info_x + 2.0,
+            y: top + 69.0,
+            radius: 1.6,
+            width: 0.0,
+            colour: accent_soft,
+        });
+        cmds.push(Cmd::Text {
+            x: info_x + 7.0,
+            y: top + 62.0,
+            text: "MAX SPEED".into(),
+            size: 7.0,
+            colour: muted,
+        });
+        cmds.push(Cmd::Text {
+            x: info_x + 7.0,
+            y: top + 73.0,
+            text: max_speed_value,
+            size: 9.0,
+            colour: text_colour,
+        });
+
+        let rpm_limit = rpm_top.map_or("-- RPM".into(), |value| format!("{value:.0} RPM"));
+        cmds.push(Cmd::Circle {
+            x: info_x + 2.0,
+            y: top + 104.0,
+            radius: 1.6,
+            width: 0.0,
+            colour: accent_soft,
+        });
+        cmds.push(Cmd::Text {
+            x: info_x + 7.0,
+            y: top + 97.0,
+            text: "RPM LIMIT".into(),
+            size: 7.0,
+            colour: muted,
+        });
+        cmds.push(Cmd::Text {
+            x: info_x + 7.0,
+            y: top + 108.0,
+            text: rpm_limit,
+            size: 9.0,
+            colour: text_colour,
+        });
     }
-}
-/// One analogue instrument of the speedometer HUD: backing, stroked arc,
+
+    // Digital speed sits under the arc with its unit immediately above it.
+    let unit_size = 8.0;
+    let unit_w = text_w(units, unit_size);
+    cmds.push(Cmd::Text {
+        x: cx - unit_w / 2.0,
+        y: top + 65.0,
+        text: units.into(),
+        size: unit_size,
+        colour: muted,
+    });
+    let speed_size = 55.0;
+    let speed_w = text_w(speed_text, speed_size);
+    cmds.push(Cmd::Text {
+        x: cx - speed_w / 2.0,
+        y: top + 78.0,
+        text: speed_text.into(),
+        size: speed_size,
+        colour: text_colour,
+    });
+
+    // A very shallow lower sweep echoes the bezel curve from the reference.
+    let sweep_left = left + 112.0;
+    let sweep_right = right - 112.0;
+    let sweep_width = sweep_right - sweep_left;
+    let mut previous = (sweep_left, top + 138.0);
+    for step in 1..=24 {
+        let t = step as f32 / 24.0;
+        let point = (sweep_left + sweep_width * t, top + 138.0 + 3.0 * (std::f32::consts::PI * t).sin());
+        cmds.push(Cmd::Line {
+            x1: previous.0,
+            y1: previous.1,
+            x2: point.0,
+            y2: point.1,
+            width: 1.0,
+            colour: [177, 190, 195, 115],
+        });
+        previous = point;
+    }
+}/// One analogue instrument of the speedometer HUD: backing, stroked arc,
 /// divisions, digital readout and needle. Coordinates use the overlay's
 /// 1920x1080 logical space.
 #[cfg(windows)]
