@@ -39,7 +39,7 @@
 //! are the player's own additions, applied after it.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::model::Value;
 
@@ -94,6 +94,7 @@ pub fn denied(id: &str) -> bool {
         || id.starts_with("menu.")
         || id.starts_with("mod.")
         || id.starts_with("go.")
+        || id.starts_with("weather.")
 }
 
 /// Restore-time exclusion, on top of [`denied`]: a hand-edited file can
@@ -110,8 +111,42 @@ pub fn restore_denied(id: &str) -> bool {
         || id.starts_with("gm.weapon_")
         || id.starts_with("teleport.")
         || id.starts_with("code.")
-        || id.starts_with("world.")
-        || matches!(id, "player.heal" | "player.drunk" | "vehicle.repair")
+        || matches!(
+            id,
+            "player.heal"
+                | "player.drunk"
+                | "vehicle.repair"
+                | "world.clear_area"
+                | "world.reveal_map"
+                | "world.nuke"
+        )
+}
+
+/// The rows a pin locks rather than merely restores: values the game
+/// itself drifts — money spent or earned, the relationship moving with
+/// the story, the criminal record rewriting itself. Everything else is
+/// restore-only: the cheat flags and the engine power are re-asserted
+/// by their own keepers already, and the rest is static once set.
+pub fn locked(id: &str) -> bool {
+    matches!(
+        id,
+        "gm.relationship" | "player.bank" | "player.cash" | "gm.crim_status"
+    )
+}
+
+/// Whether any pinned row is a locked one — the work_waits mirror's
+/// cheap read, kept in step by every mutation.
+static HAS_LOCKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether any pinned row is locked.
+pub fn has_locked() -> bool {
+    HAS_LOCKED.load(Ordering::Relaxed)
+}
+
+/// HAS_LOCKED back in step with the list — after a load, a pin or an
+/// unpin.
+fn recount_locked(pins: &[Pin]) {
+    HAS_LOCKED.store(pins.iter().any(|p| locked(&p.id)), Ordering::Relaxed);
 }
 
 /// A file value back as a row value: booleans are toggles, integers are
@@ -153,6 +188,7 @@ pub fn load(saved: &crate::settings::Settings) {
             });
         }
     }
+    recount_locked(&out);
     *PINS.lock().unwrap_or_else(|e| e.into_inner()) = out;
 }
 
@@ -182,23 +218,26 @@ pub fn all() -> Vec<(String, Value)> {
         .collect()
 }
 
+/// The pins as the file's rows — the `[[pin]]` array's tables.
+fn rows_toml(pins: &[Pin]) -> Vec<toml::Value> {
+    pins.iter()
+        .filter_map(|p| {
+            let mut table = toml::map::Map::new();
+            table.insert("id".into(), toml::Value::String(p.id.clone()));
+            table.insert("value".into(), encode(&p.value)?);
+            Some(toml::Value::Table(table))
+        })
+        .collect()
+}
+
 /// The whole array back into the settings file — in tests the file is
 /// the settings tests' shared scratch, so the write is skipped and the
-/// in-memory list is the whole truth.
+/// in-memory list is the whole truth (the round trip itself is covered
+/// by its own serialized test).
 fn write() {
     #[cfg(not(test))]
     {
-        let rows: Vec<toml::Value> = PINS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter_map(|p| {
-                let mut table = toml::map::Map::new();
-                table.insert("id".into(), toml::Value::String(p.id.clone()));
-                table.insert("value".into(), encode(&p.value)?);
-                Some(toml::Value::Table(table))
-            })
-            .collect();
+        let rows = rows_toml(&PINS.lock().unwrap_or_else(|e| e.into_inner()));
         crate::settings::write_through(|doc| {
             doc.set("pin", toml::Value::Array(rows));
         });
@@ -216,6 +255,7 @@ pub fn pin(id: &str, value: Value) {
             id: id.to_owned(),
             value,
         });
+        recount_locked(&pins);
     }
     write();
 }
@@ -226,6 +266,7 @@ pub fn unpin(id: &str) {
     {
         let mut pins = PINS.lock().unwrap_or_else(|e| e.into_inner());
         pins.retain(|p| p.id != id);
+        recount_locked(&pins);
     }
     write();
 }
@@ -252,12 +293,27 @@ pub fn flush() {
     }
 }
 
+/// The shutdown's write: whatever is still dirty goes out now — the
+/// loop is leaving, there is no later settle.
+pub fn flush_final() {
+    if DIRTY_SINCE.load(Ordering::Relaxed) != 0 {
+        write();
+    }
+}
+
 /// The pins forgotten (tests; the file is the truth otherwise).
 #[cfg(test)]
 pub fn clear() {
     PINS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     DIRTY_SINCE.store(0, Ordering::Relaxed);
+    HAS_LOCKED.store(false, Ordering::Relaxed);
 }
+
+/// The tests touching the shared pins list serialise on this — the file
+/// round-trip one takes the settings scratch lock first, never the
+/// other way around.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -273,13 +329,94 @@ mod tests {
         ] {
             assert!(super::denied(id), "{id} must be denied");
         }
-        for id in ["player.god", "vehicle.speedo", "time.hour", "weather.type"] {
+        for id in ["player.god", "vehicle.speedo", "time.hour"] {
             assert!(!super::denied(id), "{id} must be pinnable");
+        }
+        // The weather rows are the owner's call: never pinned.
+        for id in ["weather.type", "weather.freeze"] {
+            assert!(super::denied(id), "{id} must be denied");
         }
         // The system classes are out too.
         for id in ["settings.logs", "menu.scale", "go.people", "mod.bodyfat"] {
             assert!(super::denied(id), "{id} is a system row");
         }
+    }
+
+    #[test]
+    fn the_pins_round_trip_through_a_real_file() {
+        let _file = crate::settings::FILE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _pins = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        super::clear();
+        let scratch = crate::settings::settings_file();
+        let _ = std::fs::remove_file(&scratch);
+        // The real write path's pieces: the rows as the file keeps them,
+        // written through, loaded back.
+        let rows = super::rows_toml(&[
+            super::Pin {
+                id: "player.god".into(),
+                value: crate::model::Value::Bool(true),
+            },
+            super::Pin {
+                id: "vehicle.speedo_units".into(),
+                value: crate::model::Value::Index(1),
+            },
+            super::Pin {
+                id: "time.hour".into(),
+                value: crate::model::Value::Number(13.5),
+            },
+        ]);
+        crate::settings::write_through(|doc| {
+            doc.set("pin", toml::Value::Array(rows));
+        });
+        let saved = crate::settings::Settings::load();
+        super::load(&saved);
+        assert_eq!(super::get("player.god"), Some(crate::model::Value::Bool(true)));
+        assert_eq!(
+            super::get("vehicle.speedo_units"),
+            Some(crate::model::Value::Index(1))
+        );
+        assert_eq!(super::get("time.hour"), Some(crate::model::Value::Number(13.5)));
+        assert_eq!(super::all().len(), 3);
+        let _ = std::fs::remove_file(&scratch);
+        super::clear();
+    }
+
+    #[test]
+    fn the_locked_rows_are_exactly_the_drifted_ones() {
+        // Money, the relationship, the criminal record: what the game
+        // rewrites behind the player's back.
+        for id in [
+            "gm.relationship",
+            "player.bank",
+            "player.cash",
+            "gm.crim_status",
+        ] {
+            assert!(super::locked(id), "{id} must be locked");
+        }
+        // Kept already or static once set: restore-only.
+        for id in [
+            "vehicle.boost",
+            "vehicle.top_speed",
+            "player.god",
+            "time.hour",
+            "player.wanted",
+            "weapons.dmg_mult",
+            "gm.attr_0_0",
+            "player.bodyfat",
+        ] {
+            assert!(!super::locked(id), "{id} is restore-only");
+        }
+        // The flag follows the list through pin and unpin.
+        let _pins = super::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        super::clear();
+        assert!(!super::has_locked());
+        super::pin("player.cash", crate::model::Value::Number(5000.0));
+        assert!(super::has_locked());
+        super::unpin("player.cash");
+        assert!(!super::has_locked());
+        super::clear();
     }
 
     #[test]
@@ -303,16 +440,21 @@ mod tests {
         ] {
             assert!(super::restore_denied(id), "{id} must be restore-denied");
         }
-        // The stateful rows the menu does allow stay restorable.
+        // The stateful rows the menu does allow stay restorable — the
+        // world toggles too: only the world's acts are forged-proof,
+        // pinning "No traffic" is a legitimate keep.
         for id in [
             "player.god",
             "vehicle.speedo",
             "time.hour",
-            "weather.type",
             "player.cash",
+            "world.no_traffic",
+            "world.slow_motion",
         ] {
             assert!(!super::restore_denied(id), "{id} stays restorable");
         }
+        // The weather rows are denied at pin time already, and stay so here.
+        assert!(super::restore_denied("weather.type"));
     }
 
     #[test]

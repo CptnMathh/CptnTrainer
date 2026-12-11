@@ -473,7 +473,7 @@ impl Menu {
         if matches!(item.kind, Kind::Submenu(_) | Kind::Action) || crate::pins::denied(item.id) {
             self.message = Some((
                 crate::lang::tr("This row cannot be pinned: it has no setting to keep, or applying it at start would be unsafe.").into(),
-                false,
+                true,
             ));
             return true;
         }
@@ -492,7 +492,7 @@ impl Menu {
         if matches!(value, Value::None) {
             self.message = Some((
                 crate::lang::tr("This row cannot be pinned: it has no setting to keep, or applying it at start would be unsafe.").into(),
-                false,
+                true,
             ));
             return true;
         }
@@ -2048,12 +2048,9 @@ mod tests {
         assert_eq!(v.rows[4].right, Right::Nothing);
     }
 
-    /// The pins' global list is shared: the tests touching it serialise.
-    static PINS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn pinning_a_toggle_marks_the_row_and_follows_its_value() {
-        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::pins::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::pins::clear();
         let (mut m, mut b) = (menu(), Fake::default());
         m.mouse_hover(1);
@@ -2072,7 +2069,7 @@ mod tests {
 
     #[test]
     fn unpinning_removes_the_saved_value() {
-        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::pins::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::pins::clear();
         crate::pins::pin("t", Value::Bool(true));
         let (mut m, b) = (menu(), Fake::default());
@@ -2085,7 +2082,7 @@ mod tests {
 
     #[test]
     fn choices_and_numbers_pin_their_own_value_kind() {
-        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::pins::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::pins::clear();
         let (mut m, b) = (menu(), Fake::default());
         m.mouse_hover(2);
@@ -2099,7 +2096,7 @@ mod tests {
 
     #[test]
     fn parents_actions_and_denied_rows_refuse_the_pin() {
-        let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::pins::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::pins::clear();
         let (mut m, b) = (menu(), Fake::default());
         // The selection starts on "sub" — a parent: refused, consumed.

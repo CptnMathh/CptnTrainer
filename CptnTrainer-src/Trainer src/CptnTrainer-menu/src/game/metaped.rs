@@ -352,6 +352,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(non_snake_case)]
     fn game_call_layouts_match_CptnMath() {
         assert_eq!(std::mem::size_of::<CategorySlice>(), 16);
         assert_eq!(std::mem::size_of::<Delegate>(), 32);
