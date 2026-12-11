@@ -411,6 +411,10 @@ static CLEAR_LOOP: AtomicBool = AtomicBool::new(false);
 /// level are set back to full on the title's thread while on (the
 /// consumption scale alone did not hold).
 static FUEL_KEEP: AtomicBool = AtomicBool::new(false);
+/// No key needed: the lock state and the two immobilizer bits of the
+/// player's vehicle are kept cleared while on, so no car ever asks for
+/// the Key Cloner.
+static NO_KEY: AtomicBool = AtomicBool::new(false);
 /// Nitro: the mod part installed on the player's vehicle and the
 /// nitro kept charged while on. The vehicle's two slots the mod was
 /// last installed on: a new vehicle (spawned or entered) gets it again.
@@ -729,15 +733,16 @@ static TOP_SPEED_MULT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize)
 /// one restoration pass, then silence.
 static TOP_SPEED_KEPT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
 
-/// The speed boost row's multiplier as float bits, same shape: 1.0 is
-/// the game's own pull.
+/// The engine power row's multiplier as float bits, same shape: 1.0 is
+/// the game's own engine.
 static BOOST_MULT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
 /// What the keeper last applied, same bits.
 static BOOST_KEPT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
 
-/// The boost row's multipliers, in the menu's order — the labels in
-/// tree.rs follow it exactly.
-const BOOST_VALUES: [f32; 5] = [1.0, 1.5, 2.0, 3.0, 5.0];
+/// The engine power row's multipliers, in the menu's order — the
+/// labels in tree.rs follow it exactly. The ladder is the title's own
+/// cheat scale's: x1 stock to x50.
+const BOOST_VALUES: [f32; 8] = [1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 25.0, 50.0];
 static CAR_CLEAN_ON: AtomicBool = AtomicBool::new(false);
 /// CptnMath's fly: the toggle, the speed (f32 bits, 12 m/s like their
 /// Normal), and whether the gravity/ragdoll pin was planted.
@@ -746,10 +751,12 @@ static FLY_SPEED: AtomicU64 = AtomicU64::new(12.0f32.to_bits() as u64);
 static FLY_PINNED: AtomicBool = AtomicBool::new(false);
 /// The Fly row's speeds after Off: CptnMath's Slow, Normal, Fast, Very fast.
 const FLY_STEPS: [f32; 4] = [4.0, 12.0, 35.0, 90.0];
-/// CptnMath's freecam: the toggle, the camera handle, its place and
-/// the frozen entity, and the last tick's instant for the frame delta.
+/// CptnMath's freecam is no-clip: the player is the flying camera —
+/// the title's scripted cameras are not touched, their creation
+/// native takes this build down the moment it is called. The toggle,
+/// the flight's place and the borrowed body, and the last tick's
+/// instant for the frame delta.
 static FREECAM_ON: AtomicBool = AtomicBool::new(false);
-static FREECAM_CAM: AtomicU64 = AtomicU64::new(0);
 /// One tick in the queue at a time: posting every frame otherwise
 /// stacks copies of the same move job whenever the script threads are
 /// busy — wasted work, and a longer race window at teardown.
@@ -760,6 +767,9 @@ static FREECAM_QUEUED: AtomicBool = AtomicBool::new(false);
 static WPN_ANY_QUEUED: AtomicBool = AtomicBool::new(false);
 static FREECAM_AT: Mutex<([f32; 3], Option<[u64; 2]>)> = Mutex::new(([0.0; 3], None));
 static FREECAM_LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// The player's place when the flight began: the exit puts them back
+/// there, since their body was the camera.
+static FREECAM_START: Mutex<[f32; 3]> = Mutex::new([0.0; 3]);
 /// CptnMath's story-killable: the toggle and the characters already
 /// turned (hashes — turned back when the toggle goes off).
 static KILLABLE_ON: AtomicBool = AtomicBool::new(false);
@@ -1860,7 +1870,10 @@ const SET_VEHICLE_ENGINE_HEALTH: u64 = 0x74B9_AB10_7423_A466;
 const SET_VEHICLE_BODY_HEALTH: u64 = 0x0D73_985F_AA33_551B;
 /// SET_VEHICLE_PETROL_TANK_HEALTH: the tank's life, a float.
 const SET_VEHICLE_PETROL_TANK_HEALTH: u64 = 0x1C41_36B3_954D_6E71;
-const SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS: u64 = 0x1B9C_1D15_8B72_0C17;
+/// VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE: the engine's power
+/// multiplier, a float — the title's own cheat scale. It does not
+/// hold: the keep applies it every frame while the row sets one.
+const SET_VEHICLE_CHEAT_POWER_INCREASE: u64 = 0xAD41_E5E7_3182_066B;
 const GET_PED_MONEY: u64 = 0x4578_4518_C096_EBA4;
 /// STATS::_STAT_ID_IS_VALID / _STAT_ID_SET_STAT_ID_IS_VALIDINT /
 /// _STAT_ID_INCREMENT_INT (CptnTrainer): a stat-id buffer's pointer and a
@@ -2032,6 +2045,13 @@ const IS_WEAPON_VALID: u64 = 0xA30C_CB4C_6C83_8EE9;
 /// before a grant — the title's slots hold one item each, so an owned
 /// weapon makes the acquisition request refused.
 const REMOVE_WEAPON_FROM_PED: u64 = 0x0C19_3C41_D7E5_3FD3;
+/// WEAPON::_REMOVE_PED_WEAPONS_OF_TYPE `(ped, carry class)`: the
+/// title's own remove transaction for the first carried weapon of a
+/// carry class — removed, not dropped and not stored: nothing lands
+/// on the ground and no copies pile up in the inventory. Only weapons
+/// on the body are touched. The classes: 2 handguns, 3 long guns,
+/// 1 the one-of-a-kind slot.
+const REMOVE_PED_WEAPONS_OF_TYPE: u64 = 0xEA2B_B989_24C1_1E6C;
 /// INVENTORY::SET_INVENTORY_ITEM_COUNT (`Entity ped, Any item, int
 /// count`): "Any item" is probably an inventory item object, not a
 /// weapon hash — passing the hash crashed the title, so the constant
@@ -2249,6 +2269,23 @@ const GUARD_TASKS_CLEAR: u64 = 0x8D79_96B6_1B2A_921B;
 const GUARD_RESET: u64 = 0xBF11_3FA5_B6CE_F325;
 /// CptnMath's six stars: the wanted ceiling is a native away.
 const SET_MAX_WANTED_LEVEL: u64 = 0x11DC_91E6_D75B_42D3;
+/// PLAYER::_SET_MAX_WANTED_LEVEL_2: despite the name, the wanted
+/// SCORE's ceiling, not a level. The title caps the score one point
+/// under the sixth star's threshold (17011), so a raise to 6 stops at
+/// 5 unless the score cap is lifted with the level cap — what the
+/// title's own scripts do when it grants the sixth star itself.
+const SET_MAX_WANTED_LEVEL_2: u64 = 0xEA51_341D_1592_1F32;
+/// The score cap the sixth star needs: comfortably over its 17011
+/// threshold, the same value the title's scripts pass.
+const SIX_STAR_SCORE_CAP: u64 = 20000;
+/// The powertrain's first immobilizer switch (bit 13 of the flags):
+/// FALSE clears it, and the "Clone Key" demand with it — a modern car
+/// not bought asks for the Key Cloner before its engine starts, and
+/// the lock state (SET_VEHICLE_DOORS_LOCKED, declared with the vehicle
+/// natives) plus these two bits are what stops it.
+const IMMOBILIZER_A: u64 = 0xE0EF_4FFB_6A7C_23C7;
+/// The powertrain's second immobilizer switch (bit 12): FALSE clears it.
+const IMMOBILIZER_B: u64 = 0xEF71_85CF_3B34_C7C6;
 /// CptnMath's continuous car care: auto-repair is the fix native, the
 /// always-clean is the dirt reset, the decals and the four levels at 0.
 const REMOVE_DECALS_FROM_VEHICLE: u64 = 0x28D1_EA2E_EAD3_4512;
@@ -2262,19 +2299,6 @@ const SET_ENTITY_HEADING: u64 = 0xBA3B_9AE4_30D4_63F9;
 /// CptnMath's story-killable: the persistent-character chain — the
 /// ped's perschar index, the character's hash, the protection flag.
 const SET_PERSCHAR_CAN_BE_KILLED: u64 = 0x74F8_B4CE_E63F_4C87;
-/// CptnMath's freecam: a scripted camera of the title, born at the
-/// gameplay camera's place and steered with the fly keys; the player
-/// is frozen while it runs. Perfect recorder companion.
-const CREATE_CAMERA: u64 = 0x15B9_93B9_A832_0786;
-const DEFAULT_SCRIPTED_CAMERA: u64 = 0x0192_86A9;
-const SET_CAM_ACTIVE: u64 = 0x9EC7_FF37_78D6_A435;
-const RENDER_SCRIPT_CAMS: u64 = 0x1B6B_D1B0_CCD7_EE98;
-const SET_CAM_COORD: u64 = 0x611B_6219_0611_82BE;
-const SET_CAM_ROT: u64 = 0xF528_78E6_9C20_597E;
-const DESTROY_CAM: u64 = 0x2802_AEBA_B198_1F49;
-const SET_FOCUS_POS_AND_VEL: u64 = 0x99BA_BF1D_DA09_1077;
-const CLEAR_FOCUS: u64 = 0x1B6C_1041_7933_5083;
-const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
 /// CptnMath's ped spawner: the copy-nearest model lookup and the
 /// validity checks, the named story characters.
 const IS_MODEL_VALID: u64 = 0xF848_F103_C6D3_7271;
@@ -2987,6 +3011,9 @@ struct WeaponAcq {
     /// The weapon a superseded grant asked for: its title-side request
     /// may still land — removed if it does while this grant runs.
     stale: Option<u32>,
+    /// Slots of the weapon's carry class force-cleared after refusals:
+    /// two at most — the caps are two — then the grant truly is impossible.
+    trims: u8,
 }
 
 /// The weapon grant in flight, if any.
@@ -3494,6 +3521,15 @@ impl Game {
                 if native_here {
                     // SAFETY: forwarded from this function's contract.
                     let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[cap]) };
+                }
+                // The sixth star's second lock: the wanted SCORE is
+                // capped too, one point under the sixth star's
+                // threshold — the level cap alone still stops at 5,
+                // the score cap has to rise with it. What the title's
+                // scripts do when it grants the star itself.
+                if level >= 6 && self.natives.find(SET_MAX_WANTED_LEVEL_2).is_some() {
+                    // SAFETY: as above; one integer cap.
+                    let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL_2, &[SIX_STAR_SCORE_CAP]) };
                 }
                 // The ceiling is also a plain global (CptnMath reads it
                 // there): written directly, because the native's write
@@ -6149,10 +6185,9 @@ impl Game {
 /// GPL-3.0-or-later.
 fn freecam_job(ctx: &scriptthread::Ctx) {
     FREECAM_QUEUED.store(false, Ordering::Relaxed);
-    // A queued tick outlives its welcome: the toggle off destroyed the
-    // camera already — running on would birth it again behind the
-    // teardown's back. (The race before this guard: off, then a stale
-    // tick, then a ghost scripted camera and a frozen player.)
+    // A queued tick outlives its welcome: the toggle off restored the
+    // player already — running on would fly them again behind the
+    // teardown's back.
     if !FREECAM_ON.load(Ordering::Relaxed) {
         return;
     }
@@ -6161,47 +6196,51 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         return;
     };
     let me = [me[0], me[1]];
-    let mut cam = FREECAM_CAM.load(Ordering::Relaxed);
-    if cam == 0 {
-        // CptnMath's birth: at the gameplay camera, the entity frozen,
-        // scripted rendering on.
-        let Some(at) = nat(GET_GAMEPLAY_CAM_COORD, &[])
+
+    // The freecam is no-clip: the player is the flying camera. The
+    // title's own scripted cameras are not touched at all — the
+    // camera-creation native takes this build down the moment it is
+    // called (verified: the job never came back from it), so no
+    // camera type is tried, verified or rendered. What the reference
+    // menus use only as a fallback is the whole feature here —
+    // invisibility, no collision and a teleport every frame, the look
+    // the gameplay camera already gives.
+    let mut at = FREECAM_AT.lock().unwrap_or_else(|x| x.into_inner());
+    if at.1.is_none() {
+        // The flight's first tick: it begins where the player stands —
+        // the place kept for the exit — and the body is taken out of
+        // the world: invisible, collision-free, frozen against walking
+        // between the teleports.
+        let Some(here) = nat(GET_ENTITY_COORDS, &[me[0], me[1], 1])
             .map(|r| [r[0] as u32, (r[0] >> 32) as u32, r[1] as u32].map(f32::from_bits))
-            .filter(|at| at.iter().all(|c| c.is_finite() && c.abs() < 1.0e7))
+            .filter(|c| c.iter().all(|v| v.is_finite() && v.abs() < 1.0e7))
         else {
             return;
         };
-        // Step logging: the activation crash's last line names the
-        // killing call. The raw return is logged whole — if the camera
-        // is a two-slot reference like every entity of the title, the
-        // second half is in r[1] and masking r[0] is the birth's bug.
-        log("freecam: creating the camera");
-        let raw = nat(CREATE_CAMERA, &[DEFAULT_SCRIPTED_CAMERA, 0]);
-        log(&format!("freecam: create answered {raw:?}"));
-        let created = raw.map_or(0, |r| r[0] & 0xffff_ffff);
-        if created == 0 || created == 0xffff_ffff {
-            FREECAM_ON.store(false, Ordering::Relaxed);
-            log("freecam: the camera was not created, turned off");
-            return;
-        }
-        cam = created;
-        FREECAM_CAM.store(cam, Ordering::Relaxed);
-        let veh = nat(GET_VEHICLE_PED_IS_IN, &[me[0], me[1], 0])
-            .filter(|v| v[0] != 0)
-            .map(|v| [v[0], v[1]]);
-        let e = veh.unwrap_or(me);
-        log("freecam: freezing the entity");
-        nat(FREEZE_ENTITY_POSITION, &[e[0], e[1], 1]);
-        *FREECAM_AT.lock().unwrap_or_else(|x| x.into_inner()) = (at, Some(e));
-        let xy = u64::from(at[0].to_bits()) | (u64::from(at[1].to_bits()) << 32);
-        log("freecam: placing the camera");
-        nat(SET_CAM_COORD, &[cam, xy, u64::from(at[2].to_bits()), 0]);
-        log("freecam: activating the camera");
-        nat(SET_CAM_ACTIVE, &[cam, 1]);
-        log("freecam: scripted rendering on");
-        nat(RENDER_SCRIPT_CAMS, &[1, 0, 3000, 1, 0, 0]);
-        log(&format!("freecam: camera {cam:#x} at {at:?}"));
+        *FREECAM_START.lock().unwrap_or_else(|x| x.into_inner()) = here;
+        nat(SET_ENTITY_VISIBLE, &[me[0], me[1], 0]);
+        nat(SET_ENTITY_COLLISION, &[me[0], me[1], 0, 0, 0]);
+        nat(FREEZE_ENTITY_POSITION, &[me[0], me[1], 1]);
+        at.0 = here;
+        at.1 = Some(me);
+        log(&format!("freecam: no-clip flight begins at {here:?}"));
+        return;
     }
+
+    // A cutscene or a black screen pauses the flight: the teleports
+    // stop (a body torn out of a cutscene is worse than a paused
+    // camera), but the freeze stays or a collision-free body could
+    // fall through the world meanwhile.
+    let transitioning = nat(IS_CUTSCENE_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0)
+        || nat(IS_SCREEN_FADED_OUT, &[]).is_some_and(|r| r[0] & 0xff != 0);
+    if transitioning {
+        nat(FREEZE_ENTITY_POSITION, &[me[0], me[1], 1]);
+        return;
+    }
+
+    // The flight itself: the look follows the gameplay camera, the fly
+    // keys move. Same math as before — only where the place lands
+    // changes: not a camera's slots, the player's own coordinates.
     let now = std::time::Instant::now();
     let dt = FREECAM_LAST
         .lock()
@@ -6214,34 +6253,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     if !rotation.iter().all(|c| c.is_finite()) {
         return;
     }
-    // No camera writes through the title's transitions: a cutscene or
-    // a black screen is where scripted cameras are torn down behind
-    // the trainer's back, and writing them then is what crashed. The
-    // check comes before EVERY write of the frame — rotation included,
-    // which the earlier order wrote through the transition.
-    let transitioning = nat(IS_CUTSCENE_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0)
-        || nat(IS_SCREEN_FADED_OUT, &[]).is_some_and(|r| r[0] & 0xff != 0);
-    if transitioning {
-        // Mark the camera for re-birth: when the transition ends the
-        // title has torn the scripted camera down, and writing the dead
-        // handle next frame is the crash. The re-birth at the gameplay
-        // camera is CptnMath's own recovery.
-        if cam != 0 {
-            FREECAM_CAM.store(0, Ordering::Relaxed);
-            log("freecam: transition, the camera is reborn after it");
-        }
-        return;
-    }
-    if cam == 0 {
-        return;
-    }
-    let rv = [
-        u64::from(rotation[0].to_bits()) | (u64::from(rotation[1].to_bits()) << 32),
-        u64::from(rotation[2].to_bits()),
-    ];
-    nat(SET_CAM_ROT, &[cam, rv[0], rv[1], 2, 0]);
     let menu_open = crate::is_open();
-    let mut at = FREECAM_AT.lock().unwrap_or_else(|x| x.into_inner());
     let key = |vk: i32| -> f32 {
         // SAFETY: a Win32 call with no safety requirements.
         if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16
@@ -6281,17 +6293,26 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         at.0[i] += step * (f3[i] * fwd + r3[i] * right + if i == 2 { up } else { 0.0 });
     }
     if !at.0.iter().all(|c| c.is_finite() && c.abs() < 1.0e7) {
-        // The fly math ran away — a non-finite camera place crashes the
-        // renderer. The flight is over rather than the game.
+        // The fly math ran away — a non-finite place would put the
+        // player outside the world. The flight is over rather than
+        // the game.
         drop(at);
         FREECAM_ON.store(false, Ordering::Relaxed);
-        log("freecam: non-finite camera place, turned off");
+        log("freecam: non-finite place, turned off");
         return;
     }
     let xy = u64::from(at.0[0].to_bits()) | (u64::from(at.0[1].to_bits()) << 32);
-    nat(SET_CAM_COORD, &[cam, xy, u64::from(at.0[2].to_bits()), 0]);
-    // CptnMath keeps the world streamed around the camera.
-    nat(SET_FOCUS_POS_AND_VEL, &[xy, u64::from(at.0[2].to_bits()), 0, 0]);
+    // The body's three states are re-asserted every frame: the title
+    // restores its own on its events (respawn scripts, interiors), and
+    // a visible colliding body left behind mid-flight is the bug the
+    // first freecam had.
+    nat(SET_ENTITY_VISIBLE, &[me[0], me[1], 0]);
+    nat(SET_ENTITY_COLLISION, &[me[0], me[1], 0, 0, 0]);
+    nat(FREEZE_ENTITY_POSITION, &[me[0], me[1], 1]);
+    nat(
+        SET_ENTITY_COORDS,
+        &[me[0], me[1], xy, u64::from(at.0[2].to_bits()), 0, 0, 0, 0, 0],
+    );
 }
 
     /// CptnMath's freecam off: the scripted rendering and the camera
@@ -6300,28 +6321,35 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// # Safety
     /// On the title's thread, from the deferred call.
     unsafe fn freecam_off(&self) {
-        // CptnMath runs every camera native on a script thread — the
-        // main-thread calls the trainer first made took the game down.
+        // The body the flight borrowed comes back — on the title's
+        // script thread, the one place the entity natives are safe.
         if scriptthread::open() {
             scriptthread::post(Want::Any, |ctx| {
-                let cam = FREECAM_CAM.swap(0, Ordering::Relaxed);
-                if cam != 0 {
-                    ctx.native(RENDER_SCRIPT_CAMS, &[0, 0, 3000, 1, 0, 0]);
-                    ctx.native(SET_CAM_ACTIVE, &[cam, 0]);
-                    ctx.native(DESTROY_CAM, &[cam, 0]);
-                    ctx.native(CLEAR_FOCUS, &[]);
-                }
-                if let Some(e) = FREECAM_AT
+                let was = FREECAM_AT
                     .lock()
                     .unwrap_or_else(|x| x.into_inner())
                     .1
-                    .take()
+                    .take();
+                if was.is_some()
+                    && let Some(me) = ctx.native(PLAYER_PED_ID, &[]).filter(|m| m[0] != 0)
                 {
-                    ctx.native(FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
+                    // The exit, as the reference menus' no-clip ends
+                    // it: collision and visibility back, unfrozen, and
+                    // the body put down where the flight began.
+                    ctx.native(SET_ENTITY_COLLISION, &[me[0], me[1], 1, 1, 0]);
+                    ctx.native(SET_ENTITY_VISIBLE, &[me[0], me[1], 1]);
+                    ctx.native(FREEZE_ENTITY_POSITION, &[me[0], me[1], 0]);
+                    let start = *FREECAM_START.lock().unwrap_or_else(|x| x.into_inner());
+                    if start.iter().all(|c| c.is_finite() && c.abs() < 1.0e7) {
+                        let xy = u64::from(start[0].to_bits()) | (u64::from(start[1].to_bits()) << 32);
+                        ctx.native(
+                            SET_ENTITY_COORDS,
+                            &[me[0], me[1], xy, u64::from(start[2].to_bits()), 0, 0, 0, 0, 0],
+                        );
+                    }
                 }
             });
         } else {
-            FREECAM_CAM.store(0, Ordering::Relaxed);
             FREECAM_AT.lock().unwrap_or_else(|x| x.into_inner()).1 = None;
         }
     }
@@ -6335,7 +6363,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// On the title's thread, from the deferred call.
     unsafe fn freecam_tick(&self) {
         if !FREECAM_ON.load(Ordering::Relaxed) {
-            if FREECAM_CAM.load(Ordering::Relaxed) != 0 {
+            // A flight engaged is the cleanup's witness — the borrowed
+            // body is the only thing there is to restore.
+            if FREECAM_AT
+                .lock()
+                .unwrap_or_else(|x| x.into_inner())
+                .1
+                .is_some()
+            {
                 // SAFETY: as above.
                 unsafe { self.freecam_off() };
             }
@@ -6536,6 +6571,24 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             Ok(v) if v[0] != 0 => v,
             _ => return,
         };
+        // The engine power: the title's cheat scale does not hold, it
+        // is applied every frame while the row sets one — the same keep
+        // the reference menus use, or the pull falls back within a
+        // frame. The return to Off is one restoration write of x1,
+        // then silence.
+        let boost = BOOST_MULT.load(Ordering::Relaxed);
+        let blast = BOOST_KEPT.swap(boost, Ordering::Relaxed);
+        if boost != 1.0f32.to_bits() as usize {
+            // SAFETY: as above; the multiplier as float bits.
+            let _ = unsafe {
+                self.native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[car[0], car[1], boost as u64])
+            };
+        } else if blast != boost {
+            // SAFETY: as above; one x1 restoration, then no more writes.
+            let _ = unsafe {
+                self.native(SET_VEHICLE_CHEAT_POWER_INCREASE, &[car[0], car[1], F1])
+            };
+        }
         // The top speed cap: kept applied twice a second while the row
         // sets one above the game's own, so a vehicle just entered gets
         // it too; the return to Off is one restoration pass, then silence.
@@ -6546,19 +6599,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 // SAFETY: as above; the multiplier as float bits.
                 let _ = unsafe {
                     self.native(MODIFY_VEHICLE_TOP_SPEED, &[car[0], car[1], mult as u64])
-                };
-            }
-            // The acceleration pull, same keep shape: the native's three
-            // scales move together.
-            let boost = BOOST_MULT.load(Ordering::Relaxed);
-            let blast = BOOST_KEPT.swap(boost, Ordering::Relaxed);
-            if boost != 1.0f32.to_bits() as usize || blast != boost {
-                // SAFETY: as above.
-                let _ = unsafe {
-                    self.native(
-                        SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS,
-                        &[car[0], car[1], boost as u64, boost as u64, boost as u64],
-                    )
                 };
             }
         }
@@ -8206,6 +8246,44 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         .unwrap_or(false)
     }
 
+    /// Force-removes one carried weapon of the given weapon's carry
+    /// class through the title's own transaction
+    /// (`_REMOVE_PED_WEAPONS_OF_TYPE`): removed, not dropped and not
+    /// stored — nothing lands on the ground, no copies pile up in the
+    /// inventory. Answers false when the native is not in this build
+    /// or the call itself failed.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn force_trim_weapon_class(&self, ped: [u64; 2], weapon: u32) -> bool {
+        let Some((group, _)) = weapon_loadout(weapon) else {
+            return false;
+        };
+        // The menu's groups are the title's carry classes: 2 the
+        // handguns, 3 the long guns, 1 the one-of-a-kind slot.
+        let class = match group {
+            0 => 2u64,
+            1 => 3,
+            _ => 1,
+        };
+        if self.natives.find(REMOVE_PED_WEAPONS_OF_TYPE).is_none() {
+            return false;
+        }
+        // SAFETY: forwarded from this function's contract; the ped's
+        // two slots and the carry class — one weapon goes per call.
+        unsafe { self.native(REMOVE_PED_WEAPONS_OF_TYPE, &[ped[0], ped[1], class]) }
+            .map(|out| {
+                log(&format!(
+                    "weapon force-trim: one of carry class {class} removed (answer {out:?})"
+                ));
+                true
+            })
+            .unwrap_or_else(|why| {
+                log(&format!("weapon force-trim of class {class}: {why}"));
+                false
+            })
+    }
+
     /// Submits the weapon inventory request (CptnTrainer's
     /// `submit_weapon_acquisition`).
     ///
@@ -8320,38 +8398,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return Ok(format!("weapon {weapon:#010x} already held"));
         }
         // The title's weapon slots are per loadout group — two
-        // sidearms, two long guns, one melee — and a full group makes
-        // the request refused. Only the target's group is trimmed, one
-        // slot made room; the other groups' weapons stay.
-        if let Some((group, cap)) = weapon_loadout(weapon) {
-            let held: Vec<u32> = WEAPONS
-                .iter()
-                .filter(|&&(h, _, _)| {
-                    h != weapon
-                        && weapon_loadout(h).is_some_and(|(g, _)| g == group)
-                        // SAFETY: as above; HAS_PED_GOT_WEAPON's ped,
-                        // weapon hash and three slots.
-                        && unsafe { self.owns_weapon(ped, h) }
-                })
-                .map(|&(h, _, _)| h)
-                .collect();
-            let after = held.len() + 1;
-            let excess = after.saturating_sub(cap);
-            for owned in held.into_iter().take(excess) {
-                // SAFETY: as above; REMOVE_WEAPON_FROM_PED's ped (two
-                // slots), the weapon's hash and a flag. A form the
-                // title does not know is logged, not fatal.
-                match unsafe {
-                    self.native(
-                        REMOVE_WEAPON_FROM_PED,
-                        &[ped[0], ped[1], u64::from(owned), 0],
-                    )
-                } {
-                    Ok(_) => log(&format!("weapon slot clear {owned:#010x}: removed")),
-                    Err(why) => log(&format!("weapon slot clear {owned:#010x}: {why}")),
-                }
-            }
-        }
+        // handguns, two long guns, one of the one-of-a-kind kind — and
+        // a full group makes the request refused. Nothing is trimmed
+        // ahead: the refusal itself answers whether room was missing,
+        // and the grant's retry then force-removes one weapon of the
+        // class at a time through the title's own transaction (see the
+        // tick) — a carried weapon is never thrown away over a
+        // miscounted scan.
         *WEAPON_ACQ.lock().unwrap_or_else(|e| e.into_inner()) = Some(WeaponAcq {
             ped,
             weapon,
@@ -8362,6 +8415,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             last_try: 0,
             submitted: false,
             stale,
+            trims: 0,
         });
         Ok(format!("weapon {weapon:#010x} requested"))
     }
@@ -8403,13 +8457,30 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // the title's own equip flow passes.
             if unsafe { self.submit_weapon_acquisition(ped, weapon, 1) } {
                 acq.submitted = true;
-            } else {
+            } else if acq.trims < 2
+                && weapon_loadout(weapon).is_some()
+                && unsafe { self.force_trim_weapon_class(ped, weapon) }
+            {
                 // The title refused the request outright — no room in
-                // the loadout. Fail now and say so; the user drops a
-                // weapon and asks again.
+                // the loadout. The blocking weapon is force-removed by
+                // the title's own transaction and the request retried:
+                // the user never drops anything by hand. The class's
+                // cap is two, so two force-removals at most — then the
+                // grant truly is impossible.
+                acq.trims += 1;
+                log(&format!(
+                    "update {frame}: weapon {weapon:#010x} refused; a weapon of its class force-removed ({}), retrying",
+                    acq.trims
+                ));
+                // A few frames for the title to free the slot on its
+                // own update before the retry, and the deadline moved
+                // out — the refuse-trim-retry cycle needs the time.
+                acq.last_try = frame + 8;
+                acq.deadline = frame + 150;
+            } else {
                 *guard = None;
                 log(&format!("update {frame}: weapon {weapon:#010x} refused"));
-                crate::knobs::show_notice("Drop a Weapon first and try again.");
+                crate::knobs::show_notice("The weapon could not be given — its slots stay full.");
                 return;
             }
         }
@@ -10712,6 +10783,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                 last_try: 0,
                                 submitted: false,
                                 stale: None,
+                                trims: 0,
                             });
                     }
                 } else {
@@ -10870,7 +10942,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: as above; CptnMath's fly.
             unsafe { self.fly_tick(frame) };
         }
-        if FREECAM_ON.load(Ordering::Relaxed) || FREECAM_CAM.load(Ordering::Relaxed) != 0 {
+        if FREECAM_ON.load(Ordering::Relaxed)
+            || FREECAM_AT
+                .lock()
+                .unwrap_or_else(|x| x.into_inner())
+                .1
+                .is_some()
+        {
             // SAFETY: as above; CptnMath's freecam.
             unsafe { self.freecam_tick() };
         }
@@ -11101,6 +11179,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     self.base + MAX_WANTED_GLOBAL_RVA,
                     &(want as i32).to_le_bytes(),
                 );
+                // The score cap rides with the level cap at six stars,
+                // kept the same way: the title reasserts its own one
+                // on wanted-state changes, and without it the level
+                // falls back to five.
+                if want >= 6 && self.natives.find(SET_MAX_WANTED_LEVEL_2).is_some() {
+                    // SAFETY: as above.
+                    let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL_2, &[SIX_STAR_SCORE_CAP]) };
+                }
                 CAP_WAS.store(want, Ordering::Relaxed);
             } else if want < 0 && was == 0 {
                 // Never wanted is off: hand the ceiling back at once
@@ -11145,6 +11231,24 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 // SAFETY: forwarded from this function's contract; on foot
                 // the vehicle lookup fails and the call is skipped.
                 let _ = unsafe { self.native_on(NativeTarget::Vehicle, hash, args) };
+            }
+        }
+        // No key needed: a modern car not bought asks for the Key
+        // Cloner before its engine starts. What stops it is the car
+        // itself — its lock state and the two immobilizer bits — not an
+        // item the player carries, so the unlock is the three writes,
+        // kept up twice a second in case the title re-locks the car in
+        // its first frames. Any vehicle entered while the row is on is
+        // covered, stolen or spawned.
+        if NO_KEY.load(Ordering::Relaxed) && frame.is_multiple_of(30) {
+            for (hash, arg) in [
+                (SET_VEHICLE_DOORS_LOCKED, 1u64),
+                (IMMOBILIZER_A, 0),
+                (IMMOBILIZER_B, 0),
+            ] {
+                // SAFETY: as above; on foot the lookup fails and the
+                // call is skipped.
+                let _ = unsafe { self.native_on(NativeTarget::Vehicle, hash, &[arg]) };
             }
         }
         // Nitro: the mod part goes on the vehicle the player is in —
@@ -12115,6 +12219,18 @@ fn available(id: &str) -> Option<Result<(), String>> {
             .ok_or_else(|| {
                 "Not in this executable: the title's natives for it were not found.".to_owned()
             }),
+        "vehicle.no_key" => [
+            SET_VEHICLE_DOORS_LOCKED,
+            IMMOBILIZER_A,
+            IMMOBILIZER_B,
+            GET_PLAYERS_LAST_VEHICLE,
+        ]
+        .iter()
+        .all(|&hash| game.natives.find(hash).is_some())
+        .then_some(())
+        .ok_or_else(|| {
+            "Not in this executable: the title's natives for it were not found.".to_owned()
+        }),
         "teleport.waypoint" => [
             IS_WAYPOINT_ACTIVE,
             GET_ACTIVE_WAYPOINT_COORDS,
@@ -12476,7 +12592,7 @@ fn available(id: &str) -> Option<Result<(), String>> {
             [
                 PLAYER_PED_ID,
                 GET_VEHICLE_PED_IS_USING,
-                SET_CUSTOM_VEHICLE_SPEED_MULTIPLIERS,
+                SET_VEHICLE_CHEAT_POWER_INCREASE,
             ]
             .iter()
             .all(|&hash| game.natives.find(hash).is_some())
@@ -12752,6 +12868,7 @@ fn value(id: &str) -> Option<Value> {
         }
         "vehicle.fuel" => Value::Bool(FUEL_KEEP.load(Ordering::Relaxed)),
         "vehicle.nitro" => Value::Bool(NITRO.load(Ordering::Relaxed)),
+        "vehicle.no_key" => Value::Bool(NO_KEY.load(Ordering::Relaxed)),
         "display.no_vignette" => Value::Bool(VIGNETTE_OFF.load(Ordering::Relaxed)),
         "spawn.cheat" => Value::Number(SPAWN_CHEAT.load(Ordering::Relaxed).max(0) as f64),
         "world.no_traffic" => Value::Bool(NO_TRAFFIC.load(Ordering::Relaxed)),
@@ -13214,9 +13331,9 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             let mult = BOOST_VALUES[i];
             BOOST_MULT.store(mult.to_bits() as usize, Ordering::Relaxed);
             Ok(Some(if i == 0 {
-                "Speed boost off: the game's own acceleration.".into()
+                "Engine power off: the vehicle's own engine.".into()
             } else {
-                format!("Acceleration x{mult} — kept applied, new vehicles included.")
+                format!("Engine power x{mult} — held every frame, every vehicle you drive.")
             }))
         }
         ("vehicle.top_speed", Value::Bool(on)) => {
@@ -13646,6 +13763,14 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 "Nitro: the mod is installed on the vehicle and kept charged; each new vehicle gets it.".into()
             } else {
                 "Nitro left as each vehicle came with it.".into()
+            }))
+        }
+        ("vehicle.no_key", Value::Bool(on)) => {
+            NO_KEY.store(on, Ordering::Relaxed);
+            Ok(Some(if on {
+                "No key needed: the vehicle you're in never asks for the Key Cloner — stolen or spawned, its engine starts.".into()
+            } else {
+                "Keys as the title has them: a car not bought asks for the Key Cloner again.".into()
             }))
         }
         ("spawn.cheat", Value::Number(n)) => {
