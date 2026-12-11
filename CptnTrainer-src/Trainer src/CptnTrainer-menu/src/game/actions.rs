@@ -3070,10 +3070,45 @@ fn spawn_call_target(code: &[u8], at: usize) -> Option<usize> {
 
 /// The names the menu's weather choices are looked up by in the title's
 /// table of weather types (which holds the hashes of its types' names,
-/// loaded from the title's data), in the order of the menu's list. Only
-/// the ones the title is known to answer: SMOG and BROKEN named
-/// nothing it has.
-pub const WEATHER_NAMES: [&str; 5] = ["SUNNY", "CLOUDS", "OVERCAST", "RAIN", "THUNDER"];
+/// loaded from the title's data), in the order of the menu's list — all
+/// 33 of the main list the title loads, each confirmed against its
+/// weather data. The hash lower-cases, so the data's own casing of the
+/// AM_ names makes no difference.
+pub const WEATHER_NAMES: [&str; 33] = [
+    "am_highpressure",
+    "am_highpressure_cool",
+    "am_clear",
+    "am_clear_cool",
+    "am_sunny",
+    "am_scattered_clouds",
+    "am_clouds",
+    "am_mixed",
+    "am_mixed_heavy",
+    "am_overcast_light",
+    "am_overcast_bright",
+    "am_overcast",
+    "am_haze",
+    "am_haze_cool",
+    "am_veryhaze",
+    "am_misty",
+    "am_patchymist",
+    "am_fog",
+    "am_veryfoggy",
+    "am_seafog",
+    "am_drizzle",
+    "am_shower",
+    "am_heavyshowera",
+    "am_heavyshowerb",
+    "am_rain",
+    "am_heavyrain",
+    "am_convection",
+    "am_thunder",
+    "am_thunder_lightning",
+    "am_thunder_storm",
+    "am_tropical_storm",
+    "am_hurricane",
+    "sandstorm",
+];
 
 /// The menu's vehicle items, in the order of the title's nine vehicle
 /// cheats (7 to 15). Which vehicle each cheat holds is not known: the
