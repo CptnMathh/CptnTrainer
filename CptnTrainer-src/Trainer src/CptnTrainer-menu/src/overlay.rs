@@ -73,6 +73,17 @@ pub enum Cmd {
     Line { x1: f32, y1: f32, x2: f32, y2: f32, width: f32, colour: Colour },
     Circle { x: f32, y: f32, radius: f32, width: f32, colour: Colour },
     SemiCircle { x: f32, y: f32, radius: f32, colour: Colour },
+    /// A filled rounded rectangle in one primitive: painted in a single
+    /// pass it carries no overlaps, so a semi-transparent colour stays
+    /// even — what an assembly of rectangles and corner disks cannot do.
+    RoundRect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        colour: Colour,
+    },
 }
 
 /// Paints draw lists; keeps the glyph atlases of the sizes it has met.
@@ -161,6 +172,21 @@ impl Painter {
                     let (cx, cy) = (int(*x), int(*y));
                     (cx-r, cy-r, cx+r+1, cy+1, 0)
                 }
+                Cmd::RoundRect { x, y, w, h, colour, .. } => {
+                    if colour[3] == 0 || !(*w > 0.0 && *h > 0.0) {
+                        continue;
+                    }
+                    // A pixel of margin: the antialiased edge bleeds
+                    // outside the box the corners are rounded into.
+                    let (x0, y0) = (int(*x), int(*y));
+                    (
+                        x0 - 1,
+                        y0 - 1,
+                        x0 + int(*w).max(1) + 2,
+                        y0 + int(*h).max(1) + 2,
+                        0,
+                    )
+                }
             });
         }
         // The union of what is drawn, kept on the picture (no negative
@@ -223,6 +249,23 @@ impl Painter {
                     if colour[3] == 0 || *radius <= 0.0 { continue; }
                     let Some(&(a, b, _, _, _)) = at.next() else { break; };
                     canvas.fill_semi_circle(int(*x) - x0, int(*y) - y0, int(*radius), *colour);
+                    let _ = (a, b);
+                }
+                Cmd::RoundRect { x, y, w, h, radius, colour } => {
+                    if colour[3] == 0 || !(*w > 0.0 && *h > 0.0) {
+                        continue;
+                    }
+                    let Some(&(a, b, _, _, _)) = at.next() else { break; };
+                    let xi = int(*x);
+                    let yi = int(*y);
+                    canvas.fill_rounded_rect(
+                        xi - x0,
+                        yi - y0,
+                        xi + int(*w).max(1) - x0,
+                        yi + int(*h).max(1) - y0,
+                        (*radius * scale).max(0.0),
+                        *colour,
+                    );
                     let _ = (a, b);
                 }
             }
