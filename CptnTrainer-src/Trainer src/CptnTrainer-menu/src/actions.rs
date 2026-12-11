@@ -99,30 +99,30 @@ pub const KEYPAD_CODES: &[(&str, &str)] = &[
 ];
 
 /// The saved teleport's place as the settings file keeps it
-/// (`tp_save_x/y/z`), or none while it has no readable triple.
+/// (`teleport.saved.pos`), or none while it has no readable triple.
 fn saved_stored() -> Option<[f32; 3]> {
-    let pairs = crate::settings::load();
-    let get = |key: &str| crate::settings::get(&pairs, key)?.parse::<f32>().ok();
-    Some([get("tp_save_x")?, get("tp_save_y")?, get("tp_save_z")?])
+    let doc = crate::settings::Settings::load();
+    let pos = doc.numbers("teleport.saved.pos");
+    if pos.len() == 3 {
+        Some([pos[0] as f32, pos[1] as f32, pos[2] as f32])
+    } else {
+        None
+    }
 }
 
 /// Writes the saved teleport's place into the settings file, keeping
-/// every other key it already has.
+/// everything else it already has.
 fn saved_persist(p: [f32; 3]) {
-    let mut pairs = crate::settings::load();
-    for (key, value) in [
-        ("tp_save_x", p[0]),
-        ("tp_save_y", p[1]),
-        ("tp_save_z", p[2]),
-    ] {
-        let text = value.to_string();
-        if let Some(entry) = pairs.iter_mut().find(|(k, _)| k == key) {
-            entry.1 = text;
-        } else {
-            pairs.push((key.to_owned(), text));
-        }
-    }
-    crate::settings::save(&pairs);
+    crate::settings::write_through(|doc| {
+        doc.set(
+            "teleport.saved.pos",
+            toml::Value::Array(vec![
+                crate::settings::float(p[0] as f64),
+                crate::settings::float(p[1] as f64),
+                crate::settings::float(p[2] as f64),
+            ]),
+        );
+    });
 }
 
 /// The script features through [`NotYet`], and the teleports through the

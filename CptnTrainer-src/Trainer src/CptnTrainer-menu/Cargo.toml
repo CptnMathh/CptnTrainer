@@ -9,7 +9,7 @@
 [package]
 name = "CptnTrainer-menu"
 description = "The in-game trainer menu: its model, input, run-time settings and a CPU painter for the overlay."
-version = "3.1.0"
+version = "3.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -17,6 +17,7 @@ publish = false
 
 [dependencies]
 memchr = "2.8.3"
+toml = { version = "1.2.3", features = ["preserve_order"] }
 zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -220,73 +220,46 @@ pub fn start() {
                 Ok(())
             },
         );
-        // The saved settings (`CptnTrainer-Setting.txt`): the panels and
+        // The saved settings (`CptnTrainer-Setting.toml`): the panels and
         // the log toggle back on as they were left; the menu's position
         // loads on its first read.
-        let saved = crate::settings::load();
-        let _ = knobs::DETAILS_HUD.set(crate::settings::flag(&saved, "details_panel"));
-        if let Some(scale) = crate::settings::get(&saved, "menu_scale")
-            .and_then(|v| v.parse::<f32>().ok())
-        {
-            knobs::MENU_SCALE.set(scale.clamp(0.6, 1.6));
+        let saved = crate::settings::Settings::load();
+        let num = |path: &str, default: usize| {
+            saved
+                .integer(path)
+                .map(|i| i.max(0) as usize)
+                .unwrap_or(default)
+        };
+        let _ = knobs::DETAILS_HUD.set(saved.boolean("menu.details_panel"));
+        if let Some(scale) = saved.number("menu.scale") {
+            knobs::MENU_SCALE.set((scale as f32).clamp(0.6, 1.6));
         }
         #[cfg(windows)]
         {
-            crate::game::set_speedo_mode(crate::settings::index_or_flag(&saved, "speedo"));
-            crate::game::set_speedo_style(
-                crate::settings::get(&saved, "speedo_style")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(1),
-            );
-            crate::game::set_speedo_colour(
-                crate::settings::get(&saved, "speedo_colour")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(0),
-            );
-            crate::game::set_speedo_text_colour(
-                crate::settings::get(&saved, "speedo_text_colour")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(5),
-            );
-            crate::game::set_speedo_units(
-                crate::settings::get(&saved, "speedo_units")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(0),
-            );
-            crate::game::set_speedo_refresh(
-                crate::settings::get(&saved, "speedo_refresh")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(2),
-            );
+            crate::game::set_speedo_mode(saved.index_or_flag("speedo.mode"));
+            crate::game::set_speedo_style(num("speedo.style", 1));
+            crate::game::set_speedo_colour(num("speedo.colour", 0));
+            crate::game::set_speedo_text_colour(num("speedo.text_colour", 5));
+            crate::game::set_speedo_units(num("speedo.units", 0));
+            crate::game::set_speedo_refresh(num("speedo.refresh", 2));
         }
         #[cfg(windows)]
-        crate::game::set_esp(
-            crate::settings::get(&saved, "esp_mode")
-                .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(0),
-            crate::settings::get(&saved, "esp_range")
-                .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(1),
-        );
+        crate::game::set_esp(num("esp.mode", 0), num("esp.range", 1));
         {
             // Only the black bars off-switch persists across sessions;
             // the other cheats always start off.
             let mut on = [false; 6];
-            on[5] = crate::settings::flag(&saved, "no_bars");
+            on[5] = saved.boolean("kept.no_bars");
             crate::game::set_kept_toggles(on);
             crate::game::restore_pos_slots(&saved);
             crate::game::restore_extras(&saved);
         }
-        // Logs default on; only an explicit 0/false/off turns them off.
+        // Logs default on; only an explicit false turns them off — a
+        // missing key is a new install, and that logs.
         crate::settings::set_logs(
-            !crate::settings::get(&saved, "logs")
-                .is_some_and(|v| matches!(v, "0" | "false" | "off")),
+            saved.get("input.logs").map_or(true, |_| saved.boolean("input.logs")),
         );
-        crate::knobs::set_pad_backend(
-            crate::settings::get(&saved, "pad_input")
-                .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(0),
-        );
+        crate::knobs::set_pad_backend(num("input.pad", 0));
         #[cfg(windows)]
         {
             crate::game::start();
@@ -1631,9 +1604,9 @@ impl App {
         // The menu's tongue first: the pages build translated.
         #[cfg(not(test))]
         {
-            let saved = crate::settings::load();
-            if let Some(key) = crate::settings::get(&saved, "language") {
-                crate::lang::set_index(crate::lang::from_key(&key));
+            let saved = crate::settings::Settings::load();
+            if let Some(key) = saved.text("menu.language") {
+                crate::lang::set_index(crate::lang::from_key(key));
             }
         }
         #[allow(unused_mut)]
@@ -1641,9 +1614,10 @@ impl App {
         // The favourites the settings file kept (not under `cargo test`).
         #[cfg(not(test))]
         {
-            let saved = crate::settings::load();
-            if let Some(list) = crate::settings::get(&saved, "favourites") {
-                menu.set_favourites(&list.split(',').map(str::trim).collect::<Vec<_>>());
+            let saved = crate::settings::Settings::load();
+            let favourites = saved.strings("menu.favourites");
+            if !favourites.is_empty() {
+                menu.set_favourites(&favourites.iter().map(String::as_str).collect::<Vec<_>>());
             }
         }
         App {
@@ -2241,7 +2215,16 @@ fn run() {
         }
         changed |= app.refresh_mods();
         if let Some(favs) = app.menu.take_favourites_changed() {
-            crate::settings::write("favourites", &favs.join(","));
+            crate::settings::write_through(|doc| {
+                doc.set(
+                    "menu.favourites",
+                    toml::Value::Array(
+                        favs.iter()
+                            .map(|f| crate::settings::text(*f))
+                            .collect(),
+                    ),
+                );
+            });
         }
         // The visual changed: the tree's conditional items are rebuilt.
         if knobs::take_tree_stale() {
