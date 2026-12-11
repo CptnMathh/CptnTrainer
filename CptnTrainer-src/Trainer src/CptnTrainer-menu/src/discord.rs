@@ -44,6 +44,11 @@ const BUTTON_URL: &str = "https://github.com/CptnMathh/CptnTrainer";
 static ON: AtomicBool = AtomicBool::new(false);
 /// Whether the presence thread runs (spawned once, first enable).
 static THREAD_UP: AtomicBool = AtomicBool::new(false);
+/// The module is unloading: the thread must leave it at its next wake —
+/// a thread still inside when the module unmaps is the uninject crash.
+static STOP: AtomicBool = AtomicBool::new(false);
+/// The presence thread's join handle, taken once by the shutdown.
+static THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 /// A handshake Discord answered but refused: the application id is
 /// wrong for this build — retrying changes nothing. Cleared when the
 /// toggle cycles, so a fixed id gets a fresh try.
@@ -129,9 +134,14 @@ pub fn set_on(on: bool) {
         let spawned = std::thread::Builder::new()
             .name("discord-presence".into())
             .spawn(presence_thread);
-        if spawned.is_err() {
-            THREAD_UP.store(false, Ordering::Relaxed);
-            crate::game::log("discord: the presence thread did not spawn");
+        match spawned {
+            Ok(thread) => {
+                *THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread);
+            }
+            Err(_) => {
+                THREAD_UP.store(false, Ordering::Relaxed);
+                crate::game::log("discord: the presence thread did not spawn");
+            }
         }
     }
     if on {
@@ -241,12 +251,21 @@ fn activity_json(snap: &Snapshot) -> String {
          \"small_image\":\"{SMALL_IMAGE}\",\"small_text\":\"CptnTrainer v{}\"}}",
         env!("CARGO_PKG_VERSION")
     );
+    // Empty fields stay out of the payload rather than going as empty
+    // strings — the client reads a missing line as no line, an empty
+    // one is undefined territory. Only the joining and loading states
+    // have no second line at all.
+    let state = state.join(" — ");
+    let state = if state.is_empty() {
+        String::new()
+    } else {
+        format!("\"state\":\"{}\",", json_escape(&state))
+    };
     format!(
-        "{{\"details\":\"{}\",\"state\":\"{}\",\
+        "{{\"details\":\"{}\",{state}\
          \"timestamps\":{{\"start\":{}}},\"assets\":{assets},\
          \"buttons\":[{{\"label\":\"{BUTTON_LABEL}\",\"url\":\"{BUTTON_URL}\"}}]}}",
         json_escape(&details),
-        json_escape(&state.join(" — ")),
         session_start(),
     )
 }
@@ -361,6 +380,44 @@ mod pipe {
     }
 }
 
+/// The shutdown's ask: the thread leaves the module before it unmaps.
+/// True when it did; false keeps the module loaded inert — an unmapped
+/// module under a live thread is the uninject crash, a dormant thread
+/// in a still-mapped module is nothing at all.
+pub fn stop() -> bool {
+    STOP.store(true, Ordering::Relaxed);
+    ON.store(false, Ordering::Relaxed);
+    let thread = THREAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let Some(thread) = thread else { return true };
+    // The thread's own sleeps come in short slices, so two seconds is
+    // generous; a block inside the pipe's read is the only slow case.
+    for _ in 0..200 {
+        if thread.is_finished() {
+            let _ = thread.join();
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    thread.is_finished()
+}
+
+/// A sleep the shutdown cuts short, in slices small enough that the
+/// stop's join never waits long. True when the stop was asked — the
+/// thread returns rather than looping on.
+fn sleep_or_stop(dur: std::time::Duration) -> bool {
+    let slices = (dur.as_millis().div_ceil(50)).max(1) as u32;
+    for _ in 0..slices {
+        if STOP.load(Ordering::Relaxed) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    STOP.load(Ordering::Relaxed)
+}
+
 /// The presence thread: dormant while off, a slow reconnect while
 /// Discord is away, and one activity refresh every twenty seconds while
 /// live (Discord rate-limits at fifteen). A broken pipe or a toggle-off
@@ -381,19 +438,38 @@ fn presence_thread() {
     // (a chase starting, the loading ending) publish as soon as the
     // limit allows.
     const RATE_LIMIT: Duration = Duration::from_secs(15);
+    // The quiet heartbeat: a dead pipe is only ever noticed by writing
+    // to it, and unchanged lines write nothing — without this a Discord
+    // restart while the player stands still would never come back. One
+    // tiny write a minute, far past the rate limit, heals it.
+    const HEARTBEAT: Duration = Duration::from_secs(60);
+    // Backdating the last send publishes a fresh connection at once;
+    // the checked subtraction never panics, however young the uptime.
+    let backdated = || {
+        std::time::Instant::now()
+            .checked_sub(RATE_LIMIT)
+            .unwrap_or_else(std::time::Instant::now)
+    };
     let mut last_sent = String::new();
-    let mut last_send_at = std::time::Instant::now() - RATE_LIMIT;
+    let mut last_send_at = backdated();
     let mut failures = 0u32;
     loop {
+        if STOP.load(Ordering::Relaxed) {
+            return;
+        }
         if !on() {
             if pipe.take().is_some() {
                 crate::game::log("discord: presence cleared");
             }
-            std::thread::sleep(Duration::from_secs(2));
+            if sleep_or_stop(Duration::from_secs(2)) {
+                return;
+            }
             continue;
         }
         if pipe.is_none() && REFUSED.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_secs(2));
+            if sleep_or_stop(Duration::from_secs(2)) {
+                return;
+            }
             continue;
         }
         if pipe.is_none() {
@@ -407,7 +483,12 @@ fn presence_thread() {
                 match p.read() {
                     Some((1, body)) if body.windows(5).any(|w| w == b"READY") => {
                         crate::game::log("discord: presence connected");
-                        last_send_at = std::time::Instant::now() - RATE_LIMIT;
+                        // A fresh connection owes the lines whatever they
+                        // are: Discord dropped the presence when the last
+                        // pipe closed, so an unchanged status must publish
+                        // again — the change detection starts over.
+                        last_sent.clear();
+                        last_send_at = backdated();
                         Some(p)
                     }
                     other => {
@@ -429,7 +510,9 @@ fn presence_thread() {
                 } else {
                     RETRY_SLOW
                 };
-                std::thread::sleep(wait);
+                if sleep_or_stop(wait) {
+                    return;
+                }
                 continue;
             }
             failures = 0;
@@ -439,7 +522,11 @@ fn presence_thread() {
         // answer is read either way (it carries any error, and eating
         // it keeps the pipe drained).
         let json = activity_json(&snapshot());
-        if pipe.is_some() && json != last_sent && last_send_at.elapsed() >= RATE_LIMIT {
+        let quiet = last_send_at.elapsed();
+        if pipe.is_some()
+            && quiet >= RATE_LIMIT
+            && (json != last_sent || quiet >= HEARTBEAT)
+        {
             let pid = std::process::id();
             let cmd = format!(
                 "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{json}}},\"nonce\":\"{pid}\"}}"
@@ -474,7 +561,9 @@ fn presence_thread() {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(500));
+        if sleep_or_stop(Duration::from_millis(500)) {
+            return;
+        }
     }
 }
 

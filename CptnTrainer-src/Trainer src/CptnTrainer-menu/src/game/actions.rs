@@ -11382,10 +11382,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             *ESP_MARKS.lock().unwrap_or_else(|e| e.into_inner()) = marks;
         }
         // Discord rich presence: the snapshot the presence thread
-        // builds the status lines from. Once a second while the toggle
-        // is on, a handful of natives and memory reads — the loop's
-        // wake for it is mirrored in work_waits.
-        if crate::discord::on() && frame.is_multiple_of(60) {
+        // builds the status lines from. Once every five seconds while
+        // the toggle is on, a handful of natives and memory reads — the
+        // loop's wake for it is mirrored in work_waits. A status line
+        // has no use for a faster cadence, and the title's functions
+        // are asked all the more rarely.
+        if crate::discord::on() && frame.is_multiple_of(300) {
             let mut snap = crate::discord::Snapshot::default();
             // The reads the menu's rows already pay for, reused: nothing
             // here is collected for the presence alone.
@@ -11457,7 +11459,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                     );
                                 }
                                 // SAFETY: as above; the speedometer's own
-                                // native, once a second instead of a frame.
+                                // native, once a cadence instead of a frame.
                                 snap.speed_mps = unsafe {
                                     self.native(GET_ENTITY_SPEED, &[v[0], v[1]])
                                 }
@@ -12418,8 +12420,8 @@ fn work_waits(frame: u64) -> bool {
         || (frame.is_multiple_of(30)
             && (TOP_SPEED_MULT.load(Ordering::Relaxed) != 1.0f32.to_bits() as usize
                 || TOP_SPEED_KEPT.load(Ordering::Relaxed) != TOP_SPEED_MULT.load(Ordering::Relaxed)))
-        // The presence's once-a-second snapshot.
-        || (crate::discord::on() && frame.is_multiple_of(60))
+        // The presence's snapshot, on its own slow cadence.
+        || (crate::discord::on() && frame.is_multiple_of(300))
         || (frame.is_multiple_of(30) && FUEL_KEEP.load(Ordering::Relaxed))
         || (frame.is_multiple_of(30) && NO_KEY.load(Ordering::Relaxed))
         || (frame.is_multiple_of(4)
