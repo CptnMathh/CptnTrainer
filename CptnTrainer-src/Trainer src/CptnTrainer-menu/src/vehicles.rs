@@ -77,6 +77,13 @@ pub fn is_bike_key(key: u64) -> bool {
     keys.binary_search(&key).is_ok()
 }
 
+/// The roster vehicle a model key belongs to — the presence's name
+/// lookup: hashed once, then a linear scan of a few hundred entries on
+/// the rare read is nothing.
+pub fn find(key: u64) -> Option<&'static Vehicle> {
+    VEHICLES.iter().find(|v| crate::peds::model_key(v.model) == key)
+}
+
 /// Every vehicle, in kind order then roster order.
 pub const VEHICLES: &[Vehicle] = &[
     Vehicle {
