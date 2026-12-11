@@ -1217,6 +1217,20 @@ fn ped_model_key(entity: usize) -> Option<u64> {
     mem::read_u64(model.checked_add(0x60)?).filter(|&key| key != 0)
 }
 
+/// The played body's display name for the rich presence: the
+/// protagonists first, then the catalogue's proper names, then the
+/// cleaned kit name. None when the model is outside every list — the
+/// status falls back to a generic line.
+fn presence_who(key: u64) -> Option<String> {
+    if key == MODEL_PLAYER_JASON {
+        return Some("Jason".into());
+    }
+    if key == MODEL_PLAYER_LUCIA {
+        return Some("Lucia".into());
+    }
+    crate::peds::find(key).map(|model| crate::peds::npc_label(model.name, false))
+}
+
 static SLOWMO_RATE: AtomicU64 = AtomicU64::new(F1);
 /// The CE table's `w_slowmo_scale`: the rate Slow motion runs at
 /// (0.3 there; the table clamps its float 0.05..1.0).
@@ -3154,6 +3168,44 @@ pub const WEATHER_NAMES: [&str; 33] = [
     "am_tropical_storm",
     "am_hurricane",
     "sandstorm",
+];
+
+/// The menu's weather labels, index-aligned with WEATHER_NAMES — the
+/// presence's state line uses them too.
+pub const WEATHER_LABELS: [&str; 33] = [
+    "High Pressure",
+    "High Pressure, Cool",
+    "Clear",
+    "Clear, Cool",
+    "Sunny",
+    "Scattered Clouds",
+    "Cloudy",
+    "Mixed Clouds",
+    "Heavy Clouds",
+    "Light Overcast",
+    "Bright Overcast",
+    "Overcast",
+    "Haze",
+    "Haze, Cool",
+    "Heavy Haze",
+    "Misty",
+    "Patchy Mist",
+    "Fog",
+    "Thick Fog",
+    "Sea Fog",
+    "Drizzle",
+    "Showers",
+    "Heavy Showers",
+    "Heavy Showers 2",
+    "Rain",
+    "Heavy Rain",
+    "Storm Clouds Building",
+    "Thunder",
+    "Thunder and Lightning",
+    "Thunderstorm",
+    "Tropical Storm",
+    "Hurricane",
+    "Sandstorm",
 ];
 
 /// The menu's vehicle items, in the order of the title's nine vehicle
@@ -11316,6 +11368,68 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let marks = timed!(REGION_ESP, unsafe { self.esp_scan(ESP_MODE.load(Ordering::Relaxed)) });
             *ESP_MARKS.lock().unwrap_or_else(|e| e.into_inner()) = marks;
         }
+        // Discord rich presence: the snapshot the presence thread
+        // builds the status lines from. Once a second while the toggle
+        // is on, a handful of natives and memory reads — the loop's
+        // wake for it is mirrored in work_waits.
+        if crate::discord::on() && frame.is_multiple_of(60) {
+            let mut snap = crate::discord::Snapshot::default();
+            // The reads the menu's rows already pay for, reused: nothing
+            // here is collected for the presence alone.
+            snap.flying = FLY_ON.load(Ordering::Relaxed) || NOCLIP.load(Ordering::Relaxed);
+            snap.freecam = FREECAM_ON.load(Ordering::Relaxed) || FREECAM_ENGAGED.load(Ordering::Relaxed);
+            if let Some(w) = self.weather() {
+                if let Some(hash) = w.hashes.get(w.next as usize) {
+                    snap.weather = WEATHER_NAMES
+                        .iter()
+                        .position(|name| joaat(name) == *hash)
+                        .and_then(|i| WEATHER_LABELS.get(i))
+                        .map(|label| (*label).to_string());
+                }
+            }
+            if let Some(ped) = self.ped() {
+                snap.in_game = true;
+                if let Some(key) = ped_model_key(ped) {
+                    snap.who = presence_who(key);
+                }
+                snap.clock = self.clock().map(|(h, m, _)| (h, m));
+                // SAFETY: forwarded from this function's contract.
+                snap.wanted = unsafe { self.wanted_level(ped) }.unwrap_or(0);
+                // SAFETY: as above; the cutscene predicate takes nothing.
+                snap.cutscene = unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) }
+                    .is_ok_and(|r| r[0] & 0xff != 0);
+                // SAFETY: as above; the vehicle chain takes the ped's
+                // own id slots.
+                if let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) } {
+                    if me[0] != 0 {
+                        // SAFETY: as above.
+                        let veh = unsafe {
+                            self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0])
+                        }
+                        .ok()
+                        .filter(|v| v[0] != 0);
+                        if let Some(v) = veh {
+                            // SAFETY: as above; the vehicle's slots.
+                            if let Ok(m) = unsafe { self.native(ENTITY_MODEL, &[v[0], v[1]]) } {
+                                snap.vehicle = Some(
+                                    crate::vehicles::find(m[0])
+                                        .map(|veh| veh.name.to_string())
+                                        .unwrap_or_default(),
+                                );
+                            }
+                            // SAFETY: as above; the speedometer's own
+                            // native, once a second instead of a frame.
+                            snap.speed_mps = unsafe {
+                                self.native(GET_ENTITY_SPEED, &[v[0], v[1]])
+                            }
+                            .ok()
+                            .map(|r| f32::from_bits(r[0] as u32));
+                        }
+                    }
+                }
+            }
+            crate::discord::publish(snap);
+        }
         let speedo_mode = SPEEDO_MODE.load(Ordering::Relaxed);
         timed!(REGION_SPEEDO, if speedo_mode != 0 {
             // CptnMath's speedometer: the entity-speed native on the
@@ -12261,6 +12375,8 @@ fn work_waits(frame: u64) -> bool {
         || (frame.is_multiple_of(30)
             && (TOP_SPEED_MULT.load(Ordering::Relaxed) != 1.0f32.to_bits() as usize
                 || TOP_SPEED_KEPT.load(Ordering::Relaxed) != TOP_SPEED_MULT.load(Ordering::Relaxed)))
+        // The presence's once-a-second snapshot.
+        || (crate::discord::on() && frame.is_multiple_of(60))
         || (frame.is_multiple_of(30) && FUEL_KEEP.load(Ordering::Relaxed))
         || (frame.is_multiple_of(30) && NO_KEY.load(Ordering::Relaxed))
         || (frame.is_multiple_of(4)

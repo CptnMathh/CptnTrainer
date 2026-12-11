@@ -50,6 +50,7 @@ pub mod paint;
 pub mod peds;
 pub mod png;
 pub mod pins;
+pub mod discord;
 #[cfg(windows)]
 pub mod poll;
 pub mod previews;

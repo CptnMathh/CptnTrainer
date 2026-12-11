@@ -231,6 +231,7 @@ pub fn start() {
                 .unwrap_or(default)
         };
         let _ = knobs::DETAILS_HUD.set(saved.boolean("menu.details_panel"));
+        crate::discord::set_on(saved.boolean("menu.discord"));
         if let Some(scale) = saved.number("menu.scale") {
             knobs::MENU_SCALE.set((scale as f32).clamp(0.6, 1.6));
         }

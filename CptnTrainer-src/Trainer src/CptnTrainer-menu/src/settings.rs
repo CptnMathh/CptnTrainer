@@ -597,6 +597,7 @@ pub fn save_current() {
         boolean(crate::knobs::DETAILS_HUD.get().unwrap_or(false)),
     );
     s.set("input.logs", boolean(logs_on()));
+    s.set("menu.discord", boolean(crate::discord::on()));
     #[cfg(windows)]
     {
         s.set("speedo.mode", integer(crate::game::speedo_mode() as i64));

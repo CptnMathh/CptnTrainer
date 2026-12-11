@@ -215,75 +215,12 @@ fn body_pages() -> &'static [Vec<Item>] {
 /// The named people and animal models, grouped by the source list's
 /// filters. `play` picks the row action: becoming the model or only
 /// spawning it nearby.
-mod npc_display {
-    include!("npc_display.inc");
-}
-
-/// The proper character name for a model, when the community sites know
-/// the person behind the kit name (grandtheft.gg). Everything else falls
-/// back to the tag-stripped kit name.
-fn npc_display_name(model: &str) -> Option<&'static str> {
-    npc_display::NPC_DISPLAY
-        .iter()
-        .find(|(m, _)| *m == model)
-        .map(|(_, n)| *n)
-}
-
-/// The catalogue label for a model: the proper character name when the
-/// community sites know it, else the kit name cleaned of its tags.
-/// `keep_tail` keeps the gender/version tail — used when rows collide
-/// without it, so variants stay tellable apart.
+/// The catalogue label for a model — moved to the peds module, the
+/// presence uses it too.
 fn npc_label(model: &str, keep_tail: bool) -> String {
-    let mut pretty = model;
-    const TAGS: [&str; 11] = [
-        "cs_", "ci_", "cra_", "sws_", "player_", "ig_", "u_m_", "u_f_",
-        "mp_", "s_", "g_",
-    ];
-    for tag in TAGS {
-        if let Some(rest) = pretty.strip_prefix(tag) {
-            pretty = rest;
-            break;
-        }
-    }
-    if !keep_tail {
-        let bytes = pretty.as_bytes();
-        let len = bytes.len();
-        if len >= 5
-            && matches!(bytes[len - 4], b'm' | b'f')
-            && bytes[len - 5] == b'_'
-            && bytes[len - 2..].iter().all(|b| b.is_ascii_digit())
-            && bytes[len - 3] == b'_'
-        {
-            pretty = &pretty[..len - 5];
-        } else if len >= 3
-            && bytes[len - 3] == b'_'
-            && bytes[len - 2..].iter().all(|b| b.is_ascii_digit())
-        {
-            pretty = &pretty[..len - 3];
-        }
-        for tail in ["_m", "_f"] {
-            if let Some(head) = pretty.strip_suffix(tail) {
-                if !head.is_empty() && head.chars().last().is_some_and(|c| c.is_ascii_alphabetic()) {
-                    pretty = head;
-                }
-                break;
-            }
-        }
-    }
-    let fallback = pretty
-        .replace('_', " ")
-        .split(' ')
-        .map(|w| {
-            let mut c = w.chars();
-            match c.next() {
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    npc_display_name(model).map(str::to_string).unwrap_or(fallback)
+    crate::peds::npc_label(model, keep_tail)
 }
+
 
 fn ped_catalog_pages(play: bool) -> &'static [Vec<Item>] {
     static PLAY: std::sync::OnceLock<Vec<Vec<Item>>> = std::sync::OnceLock::new();
@@ -329,43 +266,13 @@ const DRIFT_TIERS: [&str; 5] = ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"
 
 /// The engine power row's multipliers — Off is the game's own engine.
 /// The ladder is the title's cheat scale's, x1.5 to x50.
+/// The weather choice labels — the list itself lives with the
+/// internal names in the game module, so the two never drift out of
+/// order.
+use crate::game::WEATHER_LABELS as WEATHERS;
+
 const BOOST_MULTS: [&str; 8] = ["Off", "x1.5", "x2", "x3", "x5", "x10", "x25", "x50"];
 
-const WEATHERS: [&str; 33] = [
-    "High Pressure",
-    "High Pressure, Cool",
-    "Clear",
-    "Clear, Cool",
-    "Sunny",
-    "Scattered Clouds",
-    "Cloudy",
-    "Mixed Clouds",
-    "Heavy Clouds",
-    "Light Overcast",
-    "Bright Overcast",
-    "Overcast",
-    "Haze",
-    "Haze, Cool",
-    "Heavy Haze",
-    "Misty",
-    "Patchy Mist",
-    "Fog",
-    "Thick Fog",
-    "Sea Fog",
-    "Drizzle",
-    "Showers",
-    "Heavy Showers",
-    "Heavy Showers 2",
-    "Rain",
-    "Heavy Rain",
-    "Storm Clouds Building",
-    "Thunder",
-    "Thunder and Lightning",
-    "Thunderstorm",
-    "Tropical Storm",
-    "Hurricane",
-    "Sandstorm",
-];
 const LAYOUTS: [&str; 3] = ["Base", "New Controller", "New PC"];
 const TOGGLE_STYLES: [&str; 2] = ["ON / OFF", "CheckBox"];
 const PALETTES: [&str; 3] = ["Discord", "Base", "GTA 6 New"];
@@ -2688,6 +2595,11 @@ pub fn pages() -> Vec<Page> {
                 "Logs",
                 "Writes the trainer's log to %LOCALAPPDATA%\\CptnTrainer\\CptnTrainer.log while on.",
             ),
+            toggle(
+                "settings.discord",
+                "Discord presence",
+                "Shows the game in your Discord status: who you play, on foot or driving what, the in-game time. Needs the Discord app running.",
+            ),
             action(
                 "settings.open_cache",
                 "Open caches folder",
@@ -2828,6 +2740,7 @@ impl Backend for CptnTrainer {
             }
             "display.details" => Value::Bool(knobs::DETAILS_HUD.get().unwrap_or(false)),
             "settings.logs" => Value::Bool(crate::settings::logs_on()),
+            "settings.discord" => Value::Bool(crate::discord::on()),
             "settings.trainer" => Value::Bool(crate::trainer_enabled()),
             "misc.record" => Value::Bool(knobs::RECORD.get().unwrap_or(false)),
             "misc.rec_fps" => Value::Index(rec_fps_index()),
@@ -2869,6 +2782,10 @@ impl Backend for CptnTrainer {
             }
             ("settings.logs", Value::Bool(on)) => {
                 crate::settings::set_logs(on);
+                crate::settings::save_current();
+            }
+            ("settings.discord", Value::Bool(on)) => {
+                crate::discord::set_on(on);
                 crate::settings::save_current();
             }
             ("settings.trainer", Value::Bool(on)) => {

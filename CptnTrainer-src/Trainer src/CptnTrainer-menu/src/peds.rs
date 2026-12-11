@@ -75,6 +75,75 @@ pub fn find(key: u64) -> Option<&'static Model> {
     all().iter().find(|model| model.key == key)
 }
 
+mod npc_display {
+    include!("npc_display.inc");
+}
+
+/// The proper character name for a model, when the community sites know
+/// the person behind the kit name (grandtheft.gg).
+pub fn npc_display_name(model: &str) -> Option<&'static str> {
+    npc_display::NPC_DISPLAY
+        .iter()
+        .find(|(m, _)| *m == model)
+        .map(|(_, n)| *n)
+}
+
+/// The catalogue label for a model: the proper character name when the
+/// community sites know it, else the kit name cleaned of its tags.
+/// `keep_tail` keeps the gender/version tail — used when rows collide
+/// without it, so variants stay tellable apart.
+pub fn npc_label(model: &str, keep_tail: bool) -> String {
+    let mut pretty = model;
+    const TAGS: [&str; 11] = [
+        "cs_", "ci_", "cra_", "sws_", "player_", "ig_", "u_m_", "u_f_",
+        "mp_", "s_", "g_",
+    ];
+    for tag in TAGS {
+        if let Some(rest) = pretty.strip_prefix(tag) {
+            pretty = rest;
+            break;
+        }
+    }
+    if !keep_tail {
+        let bytes = pretty.as_bytes();
+        let len = bytes.len();
+        if len >= 5
+            && matches!(bytes[len - 4], b'm' | b'f')
+            && bytes[len - 5] == b'_'
+            && bytes[len - 2..].iter().all(|b| b.is_ascii_digit())
+            && bytes[len - 3] == b'_'
+        {
+            pretty = &pretty[..len - 5];
+        } else if len >= 3
+            && bytes[len - 3] == b'_'
+            && bytes[len - 2..].iter().all(|b| b.is_ascii_digit())
+        {
+            pretty = &pretty[..len - 3];
+        }
+        for tail in ["_m", "_f"] {
+            if let Some(head) = pretty.strip_suffix(tail) {
+                if !head.is_empty() && head.chars().last().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    pretty = head;
+                }
+                break;
+            }
+        }
+    }
+    let fallback = pretty
+        .replace('_', " ")
+        .split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    npc_display_name(model).map(str::to_string).unwrap_or(fallback)
+}
+
 /// The GTA VI model key: low 64 bits of MurmurHash3_x64_128(seed 0) over the
 /// ASCII-lowercase model name.
 pub fn model_key(name: &str) -> u64 {

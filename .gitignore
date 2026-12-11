@@ -220,3 +220,7 @@ CptnTrainer-old*.dll
 
 # OS noise
 nul
+
+# The Discord developer application's id for the rich presence (local,
+# never pushed — each fork registers its own)
+**/discord-app.id
