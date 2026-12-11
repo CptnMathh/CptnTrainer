@@ -12,7 +12,7 @@
 //! reached through the ped's ECS entity chain; the game's own setter
 //! writes a control's value. The chain, the store layout, the control
 //! table and the keep-and-yield discipline are ported from
-//! ACDevkit/Kerosene `src/bodyshape.cpp` (GPL-3.0), which credits the
+//! ACDevkit/CptnMath `src/bodyshape.cpp` (GPL-3.0), which credits the
 //! Modmee Character Editor (GPL-3.0, used with permission) for the
 //! method, KLVS and Z-ROX for the underlying research — their notice
 //! requires this credit in any derivative work — and SixNG/OpenVI
@@ -29,7 +29,7 @@
 //!   keeps resetting is yielded to it, or the body twitches;
 //! - only Jason and Lucia are shaped, never another model;
 //! - the fat and muscle rows are macros over the per-part controls,
-//!   exactly Kerosene's Body Fat / Body Muscle rows: every fat control
+//!   exactly CptnMath's Body Fat / Body Muscle rows: every fat control
 //!   moves together, every muscle control moves together, clamped.
 
 use super::mem;
@@ -79,54 +79,64 @@ const SIGS: [(usize, [u8; 16]); 2] = [
 /// (`less`) the character's own — `less` 0 means one input only — and
 /// what the macros treat it as: 0 a shape control, 1 fat, 2 muscle.
 pub struct Control {
-    /// The control's name, SixNG/OpenVI's — documentation for now; the
-    /// per-part rows the macros may grow into will show it.
-    #[allow(dead_code)]
+    /// The control's name, SixNG/OpenVI's — the row ids and the
+    /// settings keys are built on it.
     pub key: &'static str,
+    /// The row's English label, CptnMath's — the translations key on it.
+    pub label: &'static str,
+    /// The body part page the row sits on: 0 chest, 1 belly and waist,
+    /// 2 hips and butt, 3 legs, 4 arms and shoulders, 5 back and neck.
+    pub group: u8,
     pub more: u32,
     pub less: u32,
     pub kind: u8,
 }
 
-/// The body controls, Kerosene's table with SixNG/OpenVI's names; only
-/// the fat (1) and muscle (2) kinds move with the trainer's rows.
+/// The part pages' count (chest, belly and waist, hips and butt, legs,
+/// arms and shoulders, back and neck).
+pub const GROUPS: usize = 6;
+
+
+/// The body controls, CptnMath's table with SixNG/OpenVI's names:
+/// every one answers to its own menu row, the fat (1) and muscle (2)
+/// kinds also move together with the two macro rows.
 pub const CONTROLS: [Control; 36] = [
-    Control { key: "chest_fat", more: 0xFBC1_8785, less: 0x4716_4EB7, kind: 1 },
-    Control { key: "chest_muscle", more: 0xF8CA_1901, less: 0, kind: 2 },
-    Control { key: "breast_size", more: 0x377B_0101, less: 0x48F9_0678, kind: 0 },
-    Control { key: "breast_height", more: 0xF9BC_636E, less: 0x12B6_DD5F, kind: 0 },
-    Control { key: "breast_spacing", more: 0xB3E7_142F, less: 0x36C8_00C8, kind: 0 },
-    Control { key: "breast_round", more: 0x8A7D_0C78, less: 0xB2EF_CB7F, kind: 0 },
-    Control { key: "cleavage", more: 0xF9DC_7B4C, less: 0xC771_7EDF, kind: 0 },
-    Control { key: "chest_height", more: 0xA064_C82B, less: 0x9B89_A2B0, kind: 0 },
-    Control { key: "belly_fat", more: 0xEFC8_58C0, less: 0x74A5_940E, kind: 1 },
-    Control { key: "belly_muscle", more: 0x860A_629A, less: 0, kind: 2 },
-    Control { key: "belly_round", more: 0xA1AE_DE2A, less: 0, kind: 0 },
-    Control { key: "love_handles", more: 0xB0C8_1E7F, less: 0x9FFE_C641, kind: 1 },
-    Control { key: "love_handles_muscle", more: 0x3F08_8CD7, less: 0, kind: 2 },
-    Control { key: "hip_fat", more: 0x0978_BF99, less: 0x596B_89F1, kind: 1 },
-    Control { key: "hip_muscle", more: 0xFC1A_AED3, less: 0, kind: 2 },
-    Control { key: "hip_width", more: 0x6C83_D62B, less: 0, kind: 0 },
-    Control { key: "hip_height", more: 0xA64A_2B22, less: 0xEE16_A69C, kind: 0 },
-    Control { key: "butt_fat", more: 0xB65F_7951, less: 0x1D70_BFC2, kind: 1 },
-    Control { key: "butt_muscle", more: 0x2267_FEEB, less: 0, kind: 2 },
-    Control { key: "butt_size", more: 0x5A50_2AE2, less: 0, kind: 0 },
-    Control { key: "thigh_fat", more: 0x525A_6395, less: 0x7636_CA63, kind: 1 },
-    Control { key: "thigh_muscle", more: 0x9E37_DC2E, less: 0, kind: 2 },
-    Control { key: "calf_fat", more: 0x4C92_B04A, less: 0xB392_5C52, kind: 1 },
-    Control { key: "calf_muscle", more: 0x798A_A11F, less: 0, kind: 2 },
-    Control { key: "shoulder_fat", more: 0x6D82_64CA, less: 0xFB03_9566, kind: 1 },
-    Control { key: "shoulder_muscle", more: 0xAB82_DA7B, less: 0, kind: 2 },
-    Control { key: "upper_arm_fat", more: 0xC8A4_1369, less: 0x5A70_29E5, kind: 1 },
-    Control { key: "upper_arm_muscle", more: 0x3765_7A6B, less: 0, kind: 2 },
-    Control { key: "biceps", more: 0xC0FD_5915, less: 0, kind: 2 },
-    Control { key: "triceps", more: 0xA981_E727, less: 0, kind: 2 },
-    Control { key: "forearm_fat", more: 0x7E5F_130B, less: 0x49C5_AC98, kind: 1 },
-    Control { key: "forearm_muscle", more: 0x33C4_E1EA, less: 0, kind: 2 },
-    Control { key: "back_fat", more: 0x722B_3991, less: 0xE794_22CF, kind: 1 },
-    Control { key: "back_muscle", more: 0x083E_8443, less: 0, kind: 2 },
-    Control { key: "neck_fat", more: 0x3346_33C1, less: 0xEFC4_DBFF, kind: 1 },
-    Control { key: "neck_muscle", more: 0x97D1_11CF, less: 0, kind: 2 },
+    Control { key: "chest_fat", label: "Chest Fat", group: 0, more: 0xFBC1_8785, less: 0x4716_4EB7, kind: 1 },
+    Control { key: "chest_muscle", label: "Chest Muscle", group: 0, more: 0xF8CA_1901, less: 0, kind: 2 },
+    Control { key: "breast_size", label: "Breast Size", group: 0, more: 0x377B_0101, less: 0x48F9_0678, kind: 0 },
+    Control { key: "breast_height", label: "Breast Height", group: 0, more: 0xF9BC_636E, less: 0x12B6_DD5F, kind: 0 },
+    Control { key: "breast_spacing", label: "Breast Spacing", group: 0, more: 0xB3E7_142F, less: 0x36C8_00C8, kind: 0 },
+    Control { key: "breast_round", label: "Breast Roundness", group: 0, more: 0x8A7D_0C78, less: 0xB2EF_CB7F, kind: 0 },
+    Control { key: "cleavage", label: "Cleavage", group: 0, more: 0xF9DC_7B4C, less: 0xC771_7EDF, kind: 0 },
+    Control { key: "chest_height", label: "Chest Height", group: 0, more: 0xA064_C82B, less: 0x9B89_A2B0, kind: 0 },
+    Control { key: "belly_fat", label: "Belly Fat", group: 1, more: 0xEFC8_58C0, less: 0x74A5_940E, kind: 1 },
+    Control { key: "belly_muscle", label: "Belly Muscle", group: 1, more: 0x860A_629A, less: 0, kind: 2 },
+    Control { key: "belly_round", label: "Belly Roundness", group: 1, more: 0xA1AE_DE2A, less: 0, kind: 0 },
+    Control { key: "love_handles", label: "Love Handles", group: 1, more: 0xB0C8_1E7F, less: 0x9FFE_C641, kind: 1 },
+    Control { key: "love_handles_muscle", label: "Love Handles Muscle", group: 1, more: 0x3F08_8CD7, less: 0, kind: 2 },
+    Control { key: "hip_fat", label: "Hip Fat", group: 2, more: 0x0978_BF99, less: 0x596B_89F1, kind: 1 },
+    Control { key: "hip_muscle", label: "Hip Muscle", group: 2, more: 0xFC1A_AED3, less: 0, kind: 2 },
+    Control { key: "hip_width", label: "Hip Width", group: 2, more: 0x6C83_D62B, less: 0, kind: 0 },
+    Control { key: "hip_height", label: "Hip Height", group: 2, more: 0xA64A_2B22, less: 0xEE16_A69C, kind: 0 },
+    Control { key: "butt_fat", label: "Butt Fat", group: 2, more: 0xB65F_7951, less: 0x1D70_BFC2, kind: 1 },
+    Control { key: "butt_muscle", label: "Butt Muscle", group: 2, more: 0x2267_FEEB, less: 0, kind: 2 },
+    Control { key: "butt_size", label: "Butt Size", group: 2, more: 0x5A50_2AE2, less: 0, kind: 0 },
+    Control { key: "thigh_fat", label: "Thigh Fat", group: 3, more: 0x525A_6395, less: 0x7636_CA63, kind: 1 },
+    Control { key: "thigh_muscle", label: "Thigh Muscle", group: 3, more: 0x9E37_DC2E, less: 0, kind: 2 },
+    Control { key: "calf_fat", label: "Calf Fat", group: 3, more: 0x4C92_B04A, less: 0xB392_5C52, kind: 1 },
+    Control { key: "calf_muscle", label: "Calf Muscle", group: 3, more: 0x798A_A11F, less: 0, kind: 2 },
+    Control { key: "shoulder_fat", label: "Shoulder Fat", group: 4, more: 0x6D82_64CA, less: 0xFB03_9566, kind: 1 },
+    Control { key: "shoulder_muscle", label: "Shoulder Muscle", group: 4, more: 0xAB82_DA7B, less: 0, kind: 2 },
+    Control { key: "upper_arm_fat", label: "Upper Arm Fat", group: 4, more: 0xC8A4_1369, less: 0x5A70_29E5, kind: 1 },
+    Control { key: "upper_arm_muscle", label: "Upper Arm Muscle", group: 4, more: 0x3765_7A6B, less: 0, kind: 2 },
+    Control { key: "biceps", label: "Biceps", group: 4, more: 0xC0FD_5915, less: 0, kind: 2 },
+    Control { key: "triceps", label: "Triceps", group: 4, more: 0xA981_E727, less: 0, kind: 2 },
+    Control { key: "forearm_fat", label: "Forearm Fat", group: 4, more: 0x7E5F_130B, less: 0x49C5_AC98, kind: 1 },
+    Control { key: "forearm_muscle", label: "Forearm Muscle", group: 4, more: 0x33C4_E1EA, less: 0, kind: 2 },
+    Control { key: "back_fat", label: "Back Fat", group: 5, more: 0x722B_3991, less: 0xE794_22CF, kind: 1 },
+    Control { key: "back_muscle", label: "Back Muscle", group: 5, more: 0x083E_8443, less: 0, kind: 2 },
+    Control { key: "neck_fat", label: "Neck Fat", group: 5, more: 0x3346_33C1, less: 0xEFC4_DBFF, kind: 1 },
+    Control { key: "neck_muscle", label: "Neck Muscle", group: 5, more: 0x97D1_11CF, less: 0, kind: 2 },
 ];
 
 type EntityFromIdFn = unsafe extern "win64" fn(u32) -> usize;
@@ -141,7 +151,7 @@ pub struct Dof {
     pub has: bool,
 }
 
-/// The checked image and the routines Kerosene's research gives for it.
+/// The checked image and the routines CptnMath's research gives for it.
 pub struct BodyShape {
     base: usize,
 }

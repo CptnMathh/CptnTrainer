@@ -9,8 +9,8 @@
 //! MetaPed outfit removal and exact piece restore.
 //!
 //! The layout, RVAs, signatures and category tables are ported from
-//! ACDevkit/Kerosene `src/metaped.cpp` (MIT), whose research documents the
-//! working path on GTA VI 1.0.2.1. Kerosene in turn credits arcalone and
+//! ACDevkit/CptnMath `src/metaped.cpp` (MIT), whose research documents the
+//! working path on GTA VI 1.0.2.1. CptnMath in turn credits arcalone and
 //! nvianin's in-game findings. The important points are:
 //!
 //! - inventory "unworn" flags are not enough: the game dresses the ped again
@@ -64,7 +64,7 @@ pub const BASE_BOTTOMS: u32 = 0x4E34_7DC1;
 pub const BODY_UPPERS: u32 = 0x3817_131D;
 pub const BODY_LOWERS: u32 = 0x4492_5BFD;
 
-// Kerosene's category table: underwear/swimwear and clothes that cover the body.
+// CptnMath's category table: underwear/swimwear and clothes that cover the body.
 const COVERING: &[u32] = &[
     0x768BC00A, 0x3E3E663E, 0xC78A7E1B, 0xA997270C, 0x05028601, 0xF8B760F6, 0xB26E035D,
     0x156C4292, 0x8BE5B104, 0x1FA32872, 0x12E116B2, 0xDBF778A1, 0x1B3E549C, 0xD0C4E8D3,
@@ -79,7 +79,7 @@ const COVERING: &[u32] = &[
     0x12805080, 0x8E88BCDE, 0xF31023B4, 0xD8814344,
 ];
 
-// Kerosene's category table: accessories over the clothes, safe on any ped.
+// CptnMath's category table: accessories over the clothes, safe on any ped.
 const ACCESSORIES: &[u32] = &[
     0x9925C067, 0x1D79B81C, 0xF9C3EB12, 0x119F1244, 0xFC12C26E, 0x6AA98185, 0x7505EF42,
     0xAD29236E, 0xD06BD5B2, 0xD49A5421, 0xBE054C73, 0x1C1DD8CE, 0x7A4CDFC3, 0xBD36AE49,
@@ -111,7 +111,7 @@ fn has_body(categories: &[u32]) -> bool {
 }
 
 /// What comes off: accessories always; covering clothes only when the body
-/// is known to remain underneath. Kerosene's Jason/Lucia exception is the
+/// is known to remain underneath. CptnMath's Jason/Lucia exception is the
 /// `body_known` argument: their live component list can omit the base layers.
 pub fn plan(categories: &[u32], body_known: bool) -> Vec<u32> {
     let strip = has_body(categories) || body_known;
@@ -158,7 +158,7 @@ struct Delegate {
     destroy: usize,
 }
 
-/// Twelve meaningful key bytes in the same 16-byte aligned cell Kerosene
+/// Twelve meaningful key bytes in the same 16-byte aligned cell CptnMath
 /// passes to the loader routines.
 #[repr(align(16))]
 struct Key([u8; 16]);
@@ -176,7 +176,7 @@ type RequestFn = unsafe extern "win64" fn(
     *const Delegate,
 ) -> usize;
 
-/// The checked image and the routines Kerosene's research gives for it.
+/// The checked image and the routines CptnMath's research gives for it.
 pub struct MetaPed {
     base: usize,
 }
@@ -352,7 +352,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn game_call_layouts_match_kerosene() {
+    fn game_call_layouts_match_CptnMath() {
         assert_eq!(std::mem::size_of::<CategorySlice>(), 16);
         assert_eq!(std::mem::size_of::<Delegate>(), 32);
         assert_eq!(std::mem::align_of::<Delegate>(), 16);

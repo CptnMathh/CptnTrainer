@@ -669,7 +669,7 @@ fn hud() {
             details_built = None;
         }
         for m in &esp {
-            // palmline's ESP frame: a 2 px box in the entity's colour,
+            // CptnMath's ESP frame: a 2 px box in the entity's colour,
             // the distance centred under it, the vehicle's name below.
             let x = m.x * 1920.0;
             let y = m.y * 1080.0;
