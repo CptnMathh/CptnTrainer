@@ -367,7 +367,6 @@ mod pipe {
 /// ends the connection — closing it is what clears the status.
 fn presence_thread() {
     use std::time::Duration;
-    const REFRESH: Duration = Duration::from_secs(20);
     // The reconnect's patience: quick for the first minute — Discord
     // launched just after the game is the common case — then five
     // minutes between tries. A player who never runs Discord pays a
@@ -376,7 +375,14 @@ fn presence_thread() {
     const RETRY_SLOW: Duration = Duration::from_secs(300);
     const RETRY_FAST_TRIES: u32 = 6;
     let mut pipe: Option<pipe::Pipe> = None;
-    let mut next_update = std::time::Instant::now();
+    // The change-driven publish: what was last sent and when — the
+    // rate limit's floor backdated, so a fresh connection publishes
+    // at once. Quiet periods send nothing at all; the lines moving
+    // (a chase starting, the loading ending) publish as soon as the
+    // limit allows.
+    const RATE_LIMIT: Duration = Duration::from_secs(15);
+    let mut last_sent = String::new();
+    let mut last_send_at = std::time::Instant::now() - RATE_LIMIT;
     let mut failures = 0u32;
     loop {
         if !on() {
@@ -401,7 +407,7 @@ fn presence_thread() {
                 match p.read() {
                     Some((1, body)) if body.windows(5).any(|w| w == b"READY") => {
                         crate::game::log("discord: presence connected");
-                        next_update = std::time::Instant::now();
+                        last_send_at = std::time::Instant::now() - RATE_LIMIT;
                         Some(p)
                     }
                     other => {
@@ -428,20 +434,23 @@ fn presence_thread() {
             }
             failures = 0;
         }
-        // Live: refresh the activity, read the answer (it carries any
-        // error, and eating it keeps the pipe drained), sleep it off.
-        if next_update <= std::time::Instant::now() {
-            let snap = snapshot();
+        // Live: publish when the lines change, never faster than the
+        // rate limit — and nothing at all while they hold still. The
+        // answer is read either way (it carries any error, and eating
+        // it keeps the pipe drained).
+        let json = activity_json(&snapshot());
+        if pipe.is_some() && json != last_sent && last_send_at.elapsed() >= RATE_LIMIT {
             let pid = std::process::id();
             let cmd = format!(
-                "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{}}},\"nonce\":\"{pid}\"}}",
-                activity_json(&snap)
+                "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{json}}},\"nonce\":\"{pid}\"}}"
             );
             let Some(p) = pipe.as_ref() else { continue };
             if p.write(&frame(1, &cmd)).is_none() {
                 pipe = None;
                 continue;
             }
+            last_sent = json;
+            last_send_at = std::time::Instant::now();
             // The response and anything riding with it; a ping is
             // answered, a broken read drops the connection.
             for _ in 0..4 {
@@ -464,7 +473,6 @@ fn presence_thread() {
                     }
                 }
             }
-            next_update = std::time::Instant::now() + REFRESH;
         }
         std::thread::sleep(Duration::from_millis(500));
     }

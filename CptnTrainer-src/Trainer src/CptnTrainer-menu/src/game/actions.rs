@@ -902,6 +902,16 @@ static PINS_KEEP_LAST: AtomicU64 = AtomicU64::new(0);
 /// sixty updates a second: the game drifts those values slowly, and
 /// the background cost stays invisible.
 const PINS_KEEP_EVERY: u64 = 1800;
+/// The ped the presence's reads last saw — a different one re-arms
+/// the settle grace (fresh spawns, respawns and body swaps are the
+/// frames the title's own functions must not be asked about).
+static PRESENCE_PED: AtomicUsize = AtomicUsize::new(0);
+/// The frame that ped was first seen on.
+static PRESENCE_PED_AT: AtomicU64 = AtomicU64::new(0);
+/// Frames a ped must have stood before the presence asks the title's
+/// functions about it — five seconds' worth; the spawn's wiring and
+/// the boot's pinned-rows restore land inside the window before it.
+const PRESENCE_GRACE: u64 = 300;
 
 /// The restore's remaining work: the round in progress, the frame it
 /// may go on, the rows left in it, and the failures owed a later round.
@@ -11383,20 +11393,30 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             snap.freecam = FREECAM_ON.load(Ordering::Relaxed) || FREECAM_ENGAGED.load(Ordering::Relaxed);
             if let Some(ped) = self.ped() {
                 snap.in_game = true;
+                // A ped that just appeared is still being wired — the
+                // boot restore of the pinned rows lands in the same
+                // seconds. The plain memory reads answer at once; the
+                // title's own functions wait until this same ped has
+                // stood its grace, so no question is ever put to an
+                // entity half-built.
+                if PRESENCE_PED.swap(ped, Ordering::Relaxed) != ped {
+                    PRESENCE_PED_AT.store(frame, Ordering::Relaxed);
+                }
+                let settled = frame >= PRESENCE_PED_AT.load(Ordering::Relaxed) + PRESENCE_GRACE;
                 // SAFETY: forwarded from this function's contract; the
-                // ped's own id slots.
+                // ped's own id slots. The pins gate probes the same
+                // native every frame — proven in the fresh frames too.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
                     .ok()
                     .filter(|m| m[0] != 0);
-                if let Some(me) = me {
-                    // Who the persistent-character record says — Jason
-                    // and Lucia keep their names whatever body the
-                    // story dresses them in (the player_story models
-                    // read as placeholders otherwise). The bodyshape
-                    // keeper's own chain, cached inside it: free when
-                    // the keeper runs, a few natives a second when not.
-                    // SAFETY: as above.
-                    snap.who = match unsafe { self.bodyshape_who([me[0], me[1]]) } {
+                // Who the body shape keeper's own watch already
+                // decided — Jason and Lucia keep their names whatever
+                // body the story dresses them in (the player_story
+                // models read as placeholders otherwise). The atomic
+                // only: the perschar chain behind it creates records,
+                // which is the keeper's business, not a status line's.
+                if me.is_some() {
+                    snap.who = match SHAPE_WHO.load(Ordering::Relaxed) {
                         0 => Some("Jason Duval".to_string()),
                         1 => Some("Lucia Caminos".to_string()),
                         _ => None,
@@ -11407,42 +11427,49 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         snap.who = presence_who(key);
                     }
                 }
-                // SAFETY: forwarded from this function's contract.
-                snap.wanted = unsafe { self.wanted_level(ped) }.unwrap_or(0);
-                // SAFETY: as above; the cutscene predicate takes nothing.
-                snap.cutscene = unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) }
-                    .is_ok_and(|r| r[0] & 0xff != 0);
-                // SAFETY: as above; the vehicle chain takes the ped's
-                // own id slots.
-                if let Some(me) = me {
-                    // me[0] != 0 already — the fetch above filtered it.
-                    {
+                if settled {
+                    // SAFETY: forwarded from this function's contract —
+                    // the title's wanted lookup, on a ped that has stood
+                    // its grace (a fresh one's entity id may still lie).
+                    snap.wanted = unsafe { self.wanted_level(ped) }.unwrap_or(0);
+                    // SAFETY: as above; the cutscene predicate takes nothing.
+                    snap.cutscene = unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) }
+                        .is_ok_and(|r| r[0] & 0xff != 0);
+                    // SAFETY: as above; the vehicle chain takes the ped's
+                    // own id slots.
+                    if let Some(me) = me {
+                        // me[0] != 0 already — the fetch above filtered it.
+                        {
 
-                        // SAFETY: as above.
-                        let veh = unsafe {
-                            self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0])
-                        }
-                        .ok()
-                        .filter(|v| v[0] != 0);
-                        if let Some(v) = veh {
-                            // SAFETY: as above; the vehicle's slots.
-                            if let Ok(m) = unsafe { self.native(ENTITY_MODEL, &[v[0], v[1]]) } {
-                                snap.vehicle = Some(
-                                    crate::vehicles::find(m[0])
-                                        .map(|veh| veh.name.to_string())
-                                        .unwrap_or_default(),
-                                );
-                            }
-                            // SAFETY: as above; the speedometer's own
-                            // native, once a second instead of a frame.
-                            snap.speed_mps = unsafe {
-                                self.native(GET_ENTITY_SPEED, &[v[0], v[1]])
+                            // SAFETY: as above.
+                            let veh = unsafe {
+                                self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0])
                             }
                             .ok()
-                            .map(|r| f32::from_bits(r[0] as u32));
+                            .filter(|v| v[0] != 0);
+                            if let Some(v) = veh {
+                                // SAFETY: as above; the vehicle's slots.
+                                if let Ok(m) = unsafe { self.native(ENTITY_MODEL, &[v[0], v[1]]) } {
+                                    snap.vehicle = Some(
+                                        crate::vehicles::find(m[0])
+                                            .map(|veh| veh.name.to_string())
+                                            .unwrap_or_default(),
+                                    );
+                                }
+                                // SAFETY: as above; the speedometer's own
+                                // native, once a second instead of a frame.
+                                snap.speed_mps = unsafe {
+                                    self.native(GET_ENTITY_SPEED, &[v[0], v[1]])
+                                }
+                                .ok()
+                                .map(|r| f32::from_bits(r[0] as u32));
+                            }
                         }
                     }
                 }
+            } else {
+                // No ped — the next one's grace starts fresh.
+                PRESENCE_PED.store(0, Ordering::Relaxed);
             }
             crate::discord::publish(snap);
         }
