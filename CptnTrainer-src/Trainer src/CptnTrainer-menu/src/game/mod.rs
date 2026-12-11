@@ -415,11 +415,14 @@ pub fn shutdown() -> bool {
         // Entries the title's deferred queue still holds must find a
         // `ret`, not this module's code, once it is gone.
         actions::quiet_closures();
+        // The presence thread is this module's code too: it leaves
+        // before the unload, or the unload does not happen.
+        let presence_gone = crate::discord::stop();
         // A job still inside the module when it unmapped was the
         // uninject crash: staying loaded inert beats taking the game
         // down — the hooks are restored either way, so nothing of the
         // trainer shows any more.
-        return clean && scripts_clear;
+        return clean && scripts_clear && presence_gone;
     }
     #[cfg(not(windows))]
     {
