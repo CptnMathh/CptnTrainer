@@ -49,6 +49,7 @@ pub mod overlay;
 pub mod paint;
 pub mod peds;
 pub mod png;
+pub mod pins;
 #[cfg(windows)]
 pub mod poll;
 pub mod previews;

@@ -253,6 +253,9 @@ pub fn start() {
             crate::game::set_kept_toggles(on);
             crate::game::restore_pos_slots(&saved);
             crate::game::restore_extras(&saved);
+            // The player's own pins mirror into memory; the game's
+            // restore applies them once the world is there.
+            crate::pins::load(&saved);
         }
         // Logs default on; only an explicit false turns them off — a
         // missing key is a new install, and that logs.
@@ -2392,6 +2395,11 @@ impl TextKeys {
         if !typing && pressed & crate::input::PAD_R3 != 0 {
             changed |= app.menu.toggle_favourite();
         }
+        // The left-stick click pins instead — the keep-across-restarts
+        // mark, not the favourite's ordering one.
+        if !typing && pressed & crate::input::PAD_L3 != 0 {
+            changed |= app.menu.toggle_pin(&app.backend);
+        }
         // Typing is the keyboard's: the pad writes nothing. Its B backs
         // out of an entry through the usual input path.
         if !focused {
@@ -2411,6 +2419,11 @@ impl TextKeys {
         // game's own again.
         if !typing && self.edge(b'H') {
             changed |= app.menu.toggle_favourite();
+        }
+        // A bare J pins the row — same deal as H: never consumed while
+        // typing, so the letter still writes into the search or a rename.
+        if !typing && self.edge(b'J') {
+            changed |= app.menu.toggle_pin(&app.backend);
         }
         if self.edge(Self::VK_F2) {
             changed |= app.menu.rename_selected(&app.backend);
@@ -2619,6 +2632,8 @@ fn run() {
                 knobs::set_work(knobs::DRAW, true);
             }
         }
+        // A pinned value that moved settles, then writes through once.
+        crate::pins::flush();
         // The New PC menu follows the mouse: a faster beat while it is up.
         let beat = match (open, knobs::pc_layout()) {
             (true, true) => 4,
