@@ -1218,17 +1218,20 @@ fn ped_model_key(entity: usize) -> Option<u64> {
 }
 
 /// The played body's display name for the rich presence: the
-/// protagonists first, then the catalogue's proper names, then the
-/// cleaned kit name. None when the model is outside every list — the
-/// status falls back to a generic line.
+/// the catalogue's proper names first, then the cleaned kit name —
+/// unless it still carries digits, in which case it is a placeholder
+/// ("Story000"), not a name, and the line does without. None when the
+/// model is outside every list.
 fn presence_who(key: u64) -> Option<String> {
-    if key == MODEL_PLAYER_JASON {
-        return Some("Jason".into());
+    let model = crate::peds::find(key)?;
+    if let Some(proper) = crate::peds::npc_display_name(model.name) {
+        return Some(proper.to_string());
     }
-    if key == MODEL_PLAYER_LUCIA {
-        return Some("Lucia".into());
+    let label = crate::peds::npc_label(model.name, false);
+    if label.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
     }
-    crate::peds::find(key).map(|model| crate::peds::npc_label(model.name, false))
+    Some(label)
 }
 
 static SLOWMO_RATE: AtomicU64 = AtomicU64::new(F1);
@@ -11378,21 +11381,32 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // here is collected for the presence alone.
             snap.flying = FLY_ON.load(Ordering::Relaxed) || NOCLIP.load(Ordering::Relaxed);
             snap.freecam = FREECAM_ON.load(Ordering::Relaxed) || FREECAM_ENGAGED.load(Ordering::Relaxed);
-            if let Some(w) = self.weather() {
-                if let Some(hash) = w.hashes.get(w.next as usize) {
-                    snap.weather = WEATHER_NAMES
-                        .iter()
-                        .position(|name| joaat(name) == *hash)
-                        .and_then(|i| WEATHER_LABELS.get(i))
-                        .map(|label| (*label).to_string());
-                }
-            }
             if let Some(ped) = self.ped() {
                 snap.in_game = true;
-                if let Some(key) = ped_model_key(ped) {
-                    snap.who = presence_who(key);
+                // SAFETY: forwarded from this function's contract; the
+                // ped's own id slots.
+                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
+                    .ok()
+                    .filter(|m| m[0] != 0);
+                if let Some(me) = me {
+                    // Who the persistent-character record says — Jason
+                    // and Lucia keep their names whatever body the
+                    // story dresses them in (the player_story models
+                    // read as placeholders otherwise). The bodyshape
+                    // keeper's own chain, cached inside it: free when
+                    // the keeper runs, a few natives a second when not.
+                    // SAFETY: as above.
+                    snap.who = match unsafe { self.bodyshape_who([me[0], me[1]]) } {
+                        0 => Some("Jason Duval".to_string()),
+                        1 => Some("Lucia Caminos".to_string()),
+                        _ => None,
+                    };
                 }
-                snap.clock = self.clock().map(|(h, m, _)| (h, m));
+                if snap.who.is_none() {
+                    if let Some(key) = ped_model_key(ped) {
+                        snap.who = presence_who(key);
+                    }
+                }
                 // SAFETY: forwarded from this function's contract.
                 snap.wanted = unsafe { self.wanted_level(ped) }.unwrap_or(0);
                 // SAFETY: as above; the cutscene predicate takes nothing.
@@ -11400,8 +11414,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     .is_ok_and(|r| r[0] & 0xff != 0);
                 // SAFETY: as above; the vehicle chain takes the ped's
                 // own id slots.
-                if let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) } {
-                    if me[0] != 0 {
+                if let Some(me) = me {
+                    // me[0] != 0 already — the fetch above filtered it.
+                    {
+
                         // SAFETY: as above.
                         let veh = unsafe {
                             self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0])
