@@ -48,6 +48,8 @@ use super::pe::Image;
 use super::scriptthread::{self, Want};
 use super::sites::{self as places, Site, Sites};
 use super::metaped::{self, MetaPed};
+use super::bodyshape::{self, BodyShape};
+use super::wallet::Wallet;
 use crate::model::Value;
 
 /// The title's deferred call takes four words: what the function is given,
@@ -281,6 +283,9 @@ enum Request {
     /// difference against the balance the title reports, so spending
     /// and asking again only tops up what is missing.
     AddCashTo(i64),
+    /// The bank balance set to this total through the inventory's own
+    /// cash items (Kerosene's walk and validated write).
+    SetBank(i64),
     /// Noclip on or off: the ped (or its vehicle) frozen, collision off,
     /// moved by the camera each update (the CptnTrainer approach).
     Noclip(bool),
@@ -785,6 +790,21 @@ fn write_pos_slot(i: usize, at: [f32; 4]) {
     );
 }
 
+/// The character's own body control values, written through to the
+/// settings file in one batch: the base is read once per character,
+/// and a reload must find it — or the shaped body would be mistaken
+/// for the natural one. `bodybase_j_XXXXXXXX` / `bodybase_l_XXXXXXXX`.
+fn persist_shape_bases(st: &ShapeState) {
+    let mut lines = crate::settings::load();
+    lines.retain(|(k, _)| !k.starts_with("bodybase_"));
+    for (who, tag) in [(0usize, "j"), (1usize, "l")] {
+        for (&id, &v) in st.base[who].iter() {
+            lines.push((format!("bodybase_{tag}_{id:08X}"), format!("{v}")));
+        }
+    }
+    crate::settings::save(&lines);
+}
+
 /// One `key=value` of the settings file written through; an empty
 /// value takes the key out.
 fn write_key(key: &str, value: String) {
@@ -956,6 +976,19 @@ pub(crate) fn extra_saves() -> Vec<(String, String)> {
             v.push((format!("ped{}", i + 1), format!("{model:x}")));
         }
     }
+    // The body shape percents of both characters — written through on
+    // every slider move already, repeated here so a plain settings save
+    // keeps them too. The base values persist at their capture time.
+    let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    for (who, tag) in [(0usize, "j"), (1usize, "l")] {
+        if st.fat[who] != 0.0 {
+            v.push((format!("bodyfat_{tag}"), format!("{}", st.fat[who])));
+        }
+        if st.muscle[who] != 0.0 {
+            v.push((format!("bodymuscle_{tag}"), format!("{}", st.muscle[who])));
+        }
+    }
+    drop(st);
     v
 }
 
@@ -1010,6 +1043,38 @@ pub(crate) fn restore_extras(saved: &[(String, String)]) {
             .and_then(|v| u64::from_str_radix(v, 16).ok())
             .filter(|&key| key != 0);
         *PED_SLOTS[i].lock().unwrap_or_else(|e| e.into_inner()) = model;
+    }
+    // The body shape: the percents clamped to the rows' ranges, the
+    // base values clamped to a control's own — a hand-edited file can
+    // never push a control past what the game itself would write.
+    {
+        let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+        for (who, tag) in [(0usize, "j"), (1usize, "l")] {
+            if let Some(v) = get(&format!("bodyfat_{tag}")).and_then(|v| v.parse::<f32>().ok()) {
+                st.fat[who] = v.clamp(-100.0, 120.0);
+            }
+            if let Some(v) = get(&format!("bodymuscle_{tag}")).and_then(|v| v.parse::<f32>().ok()) {
+                st.muscle[who] = v.clamp(-40.0, 120.0);
+            }
+        }
+        for (key, value) in saved {
+            let Some(rest) = key.strip_prefix("bodybase_") else {
+                continue;
+            };
+            let Some(hex) = rest.strip_prefix("j_").or_else(|| rest.strip_prefix("l_")) else {
+                continue;
+            };
+            let who = usize::from(rest.starts_with('l'));
+            let (Ok(id), Ok(v)) = (
+                u32::from_str_radix(hex, 16),
+                value.parse::<f32>(),
+            ) else {
+                continue;
+            };
+            if v.is_finite() && st.base[who].len() < 4096 {
+                st.base[who].insert(id, v.clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX));
+            }
+        }
     }
 }
 
@@ -1366,6 +1431,64 @@ static CASH_BAL: AtomicI64 = AtomicI64::new(-1);
 /// Whether the menu wants the cash read from the stat engine at the
 /// next update (set when `player.cash`'s value is asked for).
 static CASH_SAMPLE: AtomicBool = AtomicBool::new(false);
+
+/// The played body shaped per story character: the fat and muscle
+/// percents the menu rows hold, the character's own control values
+/// read before anything was written (the base), what the keeper wrote,
+/// and the anti-fight discipline — a control the game keeps resetting
+/// is yielded to it, or the body twitches (Kerosene's discipline).
+struct ShapeState {
+    fat: [f32; 2],
+    muscle: [f32; 2],
+    base: [std::collections::BTreeMap<u32, f32>; 2],
+    written: std::collections::BTreeMap<u32, f32>,
+    fights: std::collections::BTreeMap<u32, (u32, std::time::Instant)>,
+    letgo: std::collections::BTreeSet<u32>,
+    ped: usize,
+    ped_who: i32,
+    base_read: bool,
+}
+
+impl Default for ShapeState {
+    fn default() -> Self {
+        Self {
+            fat: [0.0; 2],
+            muscle: [0.0; 2],
+            base: [std::collections::BTreeMap::new(), std::collections::BTreeMap::new()],
+            written: std::collections::BTreeMap::new(),
+            fights: std::collections::BTreeMap::new(),
+            letgo: std::collections::BTreeSet::new(),
+            ped: 0,
+            ped_who: -1,
+            base_read: false,
+        }
+    }
+}
+
+impl ShapeState {
+    /// Anything to hold or restore for either character.
+    fn active(&self) -> bool {
+        self.fat.iter().chain(self.muscle.iter()).any(|&v| v != 0.0) || !self.written.is_empty()
+    }
+}
+
+static SHAPE: Mutex<ShapeState> = Mutex::new(ShapeState {
+    fat: [0.0; 2],
+    muscle: [0.0; 2],
+    base: [std::collections::BTreeMap::new(), std::collections::BTreeMap::new()],
+    written: std::collections::BTreeMap::new(),
+    fights: std::collections::BTreeMap::new(),
+    letgo: std::collections::BTreeSet::new(),
+    ped: 0,
+    ped_who: -1,
+    base_read: false,
+});
+/// The character the played body is (0 Jason, 1 Lucia, -1 anything
+/// else), refreshed by the keeper — the menu rows read it.
+static SHAPE_WHO: AtomicI64 = AtomicI64::new(-1);
+/// The body-shaping feature check: 0 unchecked yet, 1 usable, -1 the
+/// title's routines are not there (locked for the session).
+static SHAPE_OK: AtomicI64 = AtomicI64::new(0);
 /// The last vehicle cheat number the menu asked for (the spawn picker's
 /// shown value).
 static SPAWN_CHEAT: AtomicI64 = AtomicI64::new(-1);
@@ -2038,6 +2161,17 @@ const IS_PED_HUMAN: u64 = 0x566D_8862_467F_F9E2;
 const GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS: u64 = 0x4F1E_D7B7_E766_0CD7;
 const GET_PERSCHAR_INDEX_FROM_PED_INDEX: u64 = 0xC2AF_EF69_CD5E_1C47;
 const GET_PERSCHAR_INFO_HASH: u64 = 0xE14D_40F7_F7B2_B95D;
+/// PERSCHAR::_CREATE_PERSISTENT_CHARACTER and _GET_PERSCHAR_PED_INDEX
+/// (the same native database): Kerosene's bodyshape fallback — the
+/// persistent record knows which ped is its character even when the
+/// hash natives answer nothing for the ped being played.
+const CREATE_PERSISTENT_CHARACTER: u64 = 0x9A7C_26AE_B089_1C98;
+const GET_PERSCHAR_PED_INDEX: u64 = 0x9351_E011_CE38_F58E;
+/// The story characters body shaping is allowed on (Kerosene's
+/// kJasonHash / kLuciaHash): anyone else — a swapped model above all —
+/// is never shaped.
+const PERSCHAR_JASON: u64 = 0x072B_3FF4;
+const PERSCHAR_LUCIA: u64 = 0xD058_819F;
 const HAS_ROUTE_IN_GPS_SLOT: u64 = 0xA622_71C0_366E_CBA9;
 /// palmline's auto-skip: down or arrested, the fail screen's skip
 /// option pressed for you (the game offers it from the third fail).
@@ -5079,6 +5213,11 @@ impl Game {
                 // SAFETY: forwarded from this function's contract.
                 unsafe { self.sync_cash(total, frame) }
             }
+            Request::SetBank(total) => {
+                self.ready(&[], true)?;
+                // SAFETY: forwarded from this function's contract.
+                unsafe { self.set_bank_to(total, frame) }
+            }
             Request::Noclip(on) => {
                 self.ready(&[], true)?;
                 NOCLIP.store(on, Ordering::Relaxed);
@@ -5280,6 +5419,31 @@ impl Game {
         // SAFETY: same contract as this function's.
         unsafe { self.start_cash(delta, frame) }
             .map(|msg| format!("cash {before} -> {total}: {msg}"))
+    }
+
+    /// Sets the bank balance to `total` by writing the inventory's own
+    /// cash items (Kerosene's validated walk), then reads the balance
+    /// back through the title's stat engine. The HUD's update message
+    /// is deliberately not posted for the bank: the screens showed
+    /// about double the balance when it was — the title redraws it on
+    /// its own.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn set_bank_to(&self, total: i64, _frame: u64) -> Result<String, String> {
+        if !(0..=999_999_999).contains(&total) {
+            return Err("bank: a total from 0 to 999999999".into());
+        }
+        let wallet = Wallet::checked(self.base, self.size as u32)?;
+        // SAFETY: forwarded from this function's contract; the walk is
+        // fed the player's physical entity, the object family it
+        // understands (Kerosene's guardedPed, exact).
+        let (before, after) = unsafe { wallet.set_bank(total) }?;
+        BANK.store(after, Ordering::Relaxed);
+        log(&format!(
+            "bank write: the title reports {before} -> {after} (target {total})"
+        ));
+        Ok(format!("bank {before} -> {after}"))
     }
 
     /// Reads the bank balance through the title's stat engine, then
@@ -9642,6 +9806,304 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
 
+    /// The body shape keeper: the fat and muscle controls of the played
+    /// character's parameter store, written on top of the character's own
+    /// values and re-written whenever the title puts its own back. The
+    /// discipline is Kerosene's: the character's own values are read once
+    /// before anything is written (and kept in the settings file, so a
+    /// reload does not mistake the shaped body for the natural one), a
+    /// control the game itself keeps resetting is yielded to it after 45
+    /// lost fights in three seconds — holding it would make the body
+    /// twitch — and a slider back at zero restores the base once, then
+    /// the control is the game's again.
+    ///
+    /// Whose story body is played: 0 Jason, 1 Lucia, -1 anyone else.
+    /// Kerosene's `whoOf`, exact: the character hash natives answer
+    /// nothing for the ped being played in most of the game, so the
+    /// persistent records themselves are asked which ped is theirs.
+    /// The answer is kept for the same ped two seconds — the natives
+    /// are not cheap — and logged when it changes.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn bodyshape_who(&self, me: [u64; 2]) -> i32 {
+        static CACHE: Mutex<Option<([u64; 2], i32, std::time::Instant)>> = Mutex::new(None);
+        {
+            let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((ped, who, at)) = *cache {
+                if ped == me && at.elapsed().as_millis() < 2000 {
+                    return who;
+                }
+            }
+        }
+        let hash_of = |hash: u64| -> i32 {
+            if hash == PERSCHAR_JASON {
+                0
+            } else if hash == PERSCHAR_LUCIA {
+                1
+            } else {
+                -1
+            }
+        };
+        // Kerosene's first ask: the character hash of the ped itself
+        // (their VI_GET_PERSCHAR_CHARACTER_HASH — the same native the
+        // trainer knows as GET_PERSCHAR_INFO_HASH).
+        // SAFETY: forwarded from this function's contract.
+        let direct = unsafe { self.native(GET_PERSCHAR_INFO_HASH, &[me[0], me[1]]) }
+            .map(|out| out[0] & 0xffff_ffff)
+            .unwrap_or(0);
+        let mut who = hash_of(direct);
+        if who < 0 {
+            // palmline's chain: the perschar index behind the ped, then
+            // the character hash — zero means not a story ped.
+            // SAFETY: as above.
+            let chained = unsafe { self.native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &[me[0], me[1]]) }
+                .ok()
+                .filter(|r| r[0] != 0)
+                .and_then(|r| unsafe { self.native(GET_PERSCHAR_INFO_HASH, &[r[0], r[1]]) }.ok())
+                .map_or(0, |r| r[0] & 0xffff_ffff);
+            who = hash_of(chained);
+            if who < 0 {
+                // The records themselves know which ped is theirs —
+                // the answer even when both hash asks come back empty.
+                // SAFETY: as above.
+                for (hash, candidate) in [(PERSCHAR_JASON, 0i32), (PERSCHAR_LUCIA, 1i32)] {
+                    let Ok(pc) = (unsafe { self.native(CREATE_PERSISTENT_CHARACTER, &[hash]) })
+                    else {
+                        continue;
+                    };
+                    if pc[0] == 0 {
+                        continue;
+                    }
+                    // SAFETY: as above.
+                    let Ok(their_ped) =
+                        (unsafe { self.native(GET_PERSCHAR_PED_INDEX, &[pc[0], pc[1]]) })
+                    else {
+                        continue;
+                    };
+                    if their_ped[0] == me[0] && their_ped[1] == me[1] {
+                        who = candidate;
+                        break;
+                    }
+                    // A near miss — the same first slot, another second
+                    // slot — means the references' generations read
+                    // differently: worth one log line, it would make the
+                    // exact comparison above too strict.
+                    if their_ped[0] == me[0] && their_ped[1] != me[1] {
+                        log(&format!(
+                            "bodyshape: record {hash:#x} ped matches the first slot only ({:x}:{:x} vs {:x}:{:x})",
+                            their_ped[0], their_ped[1], me[0], me[1]
+                        ));
+                    }
+                }
+            }
+        }
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let before = cache.map(|(_, w, _)| w);
+        if before != Some(who) {
+            log(&format!(
+                "bodyshape: the ped played is {} (hash ask {direct:#x})",
+                match who {
+                    0 => "Jason",
+                    1 => "Lucia",
+                    _ => "not Jason or Lucia",
+                }
+            ));
+        }
+        *cache = Some((me, who, std::time::Instant::now()));
+        who
+    }
+
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn bodyshape_tick(&self, frame: u64) {
+        match SHAPE_OK.load(Ordering::Relaxed) {
+            1 => {}
+            0 => {
+                let ok = BodyShape::checked(self.base, self.size as u32).is_ok()
+                    && MetaPed::checked(self.base, self.size as u32).is_ok();
+                SHAPE_OK.store(if ok { 1 } else { -1 }, Ordering::Relaxed);
+                if !ok {
+                    log(&format!(
+                        "update {frame}: body shaping locked: the title's routines were not found"
+                    ));
+                    return;
+                }
+            }
+            _ => return,
+        }
+        // Nothing set for either character and nothing of ours on the
+        // game: the who refresh for the menu rows is all that runs, at
+        // a low rate.
+        let active = SHAPE.lock().unwrap_or_else(|e| e.into_inner()).active();
+        if !active && !frame.is_multiple_of(30) {
+            return;
+        }
+        // SAFETY: forwarded from this function's contract.
+        let Ok(me) = (unsafe { self.native(PLAYER_PED_ID, &[]) }) else {
+            return;
+        };
+        if me[0] == 0 {
+            SHAPE_WHO.store(-1, Ordering::Relaxed);
+            return;
+        }
+        // The persistent character record decides: Jason's and Lucia's
+        // own bodies only — a swapped model is never shaped, whoever
+        // the character is.
+        let who = unsafe { self.bodyshape_who([me[0], me[1]]) };
+        SHAPE_WHO.store(i64::from(who), Ordering::Relaxed);
+        if !active || who < 0 {
+            return;
+        }
+        let mp = match MetaPed::checked(self.base, self.size as u32) {
+            Ok(mp) => mp,
+            Err(_) => return,
+        };
+        // SAFETY: as above; the player's own two-slot reference.
+        let ped = unsafe { mp.resolve([me[0], me[1]]) }.unwrap_or(0);
+        if ped == 0 {
+            return;
+        }
+        let bs = match BodyShape::checked(self.base, self.size as u32) {
+            Ok(bs) => bs,
+            Err(_) => return,
+        };
+        let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+        if ped != st.ped || who != st.ped_who {
+            // A new body: what was written on the one before goes back
+            // to that character's own values first, once — the game
+            // drives them again from there.
+            if st.ped != 0 && st.ped_who >= 0 && !st.written.is_empty() {
+                // SAFETY: as above; the old store is only written when
+                // its chain still resolves.
+                if let Some(old_store) = unsafe { bs.store_of(st.ped) } {
+                    let old_who = st.ped_who as usize;
+                    for (&id, _) in st.written.clone().iter() {
+                        if let Some(&base) = st.base[old_who].get(&id) {
+                            // SAFETY: as above.
+                            unsafe { bs.set_param(old_store, id, base) };
+                        }
+                    }
+                }
+            }
+            st.written.clear();
+            st.fights.clear();
+            st.letgo.clear();
+            st.ped = ped;
+            st.ped_who = who;
+            st.base_read = false;
+        }
+        // SAFETY: as above.
+        let Some(store) = (unsafe { bs.store_of(ped) }) else {
+            return;
+        };
+        let who = who as usize;
+        let dofs = BodyShape::dofs_of(store);
+        if dofs.is_empty() {
+            return;
+        }
+        // The character's own control values, read once before anything
+        // of ours is on them — never re-read afterwards: after a reload
+        // the shaped values would otherwise become the base.
+        if !st.base_read {
+            let mut added = false;
+            for dof in &dofs {
+                if dof.has
+                    && bodyshape::CONTROLS
+                        .iter()
+                        .any(|c| c.more == dof.id || (c.less != 0 && c.less == dof.id))
+                    && !st.base[who].contains_key(&dof.id)
+                {
+                    st.base[who].insert(
+                        dof.id,
+                        dof.value.clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX),
+                    );
+                    added = true;
+                }
+            }
+            st.base_read = true;
+            if added {
+                log(&format!(
+                    "update {frame}: body base read for character {who} ({} controls)",
+                    st.base[who].len()
+                ));
+                persist_shape_bases(&st);
+            }
+        }
+        // The values each control should have: base + the slider, the
+        // more input for a positive percent, the less input for a
+        // negative one — one-input controls take the signed value.
+        let mut want: std::collections::BTreeMap<u32, f32> = std::collections::BTreeMap::new();
+        let present = |id: u32| dofs.iter().any(|d| d.id == id);
+        for c in bodyshape::CONTROLS.iter() {
+            let percent = match c.kind {
+                1 => st.fat[who],
+                2 => st.muscle[who],
+                _ => 0.0,
+            };
+            if percent == 0.0 || !present(c.more) {
+                continue;
+            }
+            let share = percent / 100.0;
+            let pair = c.less != 0 && present(c.less);
+            let base_more = st.base[who].get(&c.more).copied().unwrap_or(0.0);
+            let add_more = if pair { share.max(0.0) } else { share };
+            want.insert(
+                c.more,
+                (base_more + add_more).clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX),
+            );
+            if pair {
+                let base_less = st.base[who].get(&c.less).copied().unwrap_or(0.0);
+                want.insert(
+                    c.less,
+                    (base_less + (-share).max(0.0)).clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX),
+                );
+            }
+        }
+        // A control we wrote that is wanted no more: the character's own
+        // value goes back once, then it is the game's again.
+        let written_ids: Vec<u32> = st.written.keys().copied().collect();
+        for id in written_ids {
+            if want.contains_key(&id) {
+                continue;
+            }
+            if let Some(&base) = st.base[who].get(&id) {
+                // SAFETY: forwarded from this function's contract.
+                unsafe { bs.set_param(store, id, base) };
+            }
+            st.written.remove(&id);
+        }
+        let now = std::time::Instant::now();
+        for (&id, &target) in want.iter() {
+            if st.letgo.contains(&id) {
+                continue;
+            }
+            let Some(dof) = dofs.iter().find(|d| d.id == id) else {
+                continue;
+            };
+            if dof.has && (dof.value - target).abs() <= 1e-4 {
+                continue;
+            }
+            // A control the game sets back again and again is one its
+            // animation drives: holding it makes the body twitch.
+            let fights = st.fights.entry(id).or_insert((0, now));
+            if now.duration_since(fights.1).as_secs_f32() > 3.0 {
+                *fights = (0, now);
+            }
+            fights.0 += 1;
+            if fights.0 > 45 {
+                st.letgo.insert(id);
+                log(&format!(
+                    "update {frame}: the game keeps setting control {id:08X} back: left to the game"
+                ));
+                continue;
+            }
+            // SAFETY: forwarded from this function's contract.
+            unsafe { bs.set_param(store, id, target) };
+            st.written.insert(id, target);
+        }
+    }
+
     /// Removes the current body's safe clothing categories through the
     /// game's live MetaPed removal routine, saving exact piece keys first.
     ///
@@ -10167,6 +10629,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         unsafe { self.outfit_tick(frame) };
         // SAFETY: as above; drift tyres are installed asynchronously too.
         unsafe { self.drift_tick(frame) };
+        // SAFETY: as above; the body shape keeper.
+        unsafe { self.bodyshape_tick(frame) };
         // The body-switch carry-over's pump: no grant in flight, a
         // queue waiting — start the next weapon on the current body.
         // One acquisition at a time, the machinery's own pacing.
@@ -11566,6 +12030,9 @@ fn available(id: &str) -> Option<Result<(), String>> {
         // pressable and the (heavy) memory search runs only when the
         // command is applied — see the apply arms below.
         "player.cash" | "player.bank" => Ok(()),
+        // The body shape rows never gate on the feature check either:
+        // the keeper's lock message answers the first actual use.
+        "player.bodyfat" | "player.bodymuscle" => Ok(()),
         // The Give Item money rows are technique probes: each reports
         // its own misses when pressed, so nothing greys out up front.
         id if id.starts_with("give.") => Ok(()),
@@ -12199,6 +12666,22 @@ fn value(id: &str) -> Option<Value> {
                 Value::Number(f64::from(money::bank().unwrap_or(0)))
             }
         }
+        "player.bodyfat" | "player.bodymuscle" => {
+            // The played character's percent; zero while another model
+            // is played (the rows only ever shape Jason and Lucia).
+            let who = SHAPE_WHO.load(Ordering::Relaxed);
+            let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+            let v = if (0..2).contains(&who) {
+                if id == "player.bodyfat" {
+                    st.fat[who as usize]
+                } else {
+                    st.muscle[who as usize]
+                }
+            } else {
+                0.0
+            };
+            Value::Number(f64::from(v))
+        }
         id if flag(id).is_some() => Value::Bool(
             FLAGS_ON
                 .lock()
@@ -12400,6 +12883,47 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 Request::AddCashTo(amount),
                 format!("Asked to sync the cash to {amount}."),
             )
+        }
+        ("player.bank", Value::Number(amount)) => {
+            let amount = amount.round().clamp(0.0, 999_999_999.0) as i64;
+            // Set through the inventory's own cash items (Kerosene's
+            // walk): the write is direct, validated and read back.
+            money::wake();
+            asked(
+                Request::SetBank(amount),
+                format!("Asked to set the bank to {amount}."),
+            )
+        }
+        ("player.bodyfat", Value::Number(v)) | ("player.bodymuscle", Value::Number(v)) => {
+            let who = SHAPE_WHO.load(Ordering::Relaxed);
+            if !(0..2).contains(&who) {
+                return Some(Err(
+                    "Only while playing Jason or Lucia — a swapped model is never shaped.".into(),
+                ));
+            }
+            let fat = id == "player.bodyfat";
+            let (lo, hi) = if fat { (-100.0, 120.0) } else { (-40.0, 120.0) };
+            let v = v.clamp(lo, hi) as f32;
+            let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+            if fat {
+                st.fat[who as usize] = v;
+            } else {
+                st.muscle[who as usize] = v;
+            }
+            // A slider moved: the controls the game took back are tried
+            // again — the yield list was for the old position.
+            st.letgo.clear();
+            st.fights.clear();
+            drop(st);
+            let tag = if who == 0 { "j" } else { "l" };
+            let key = if fat {
+                format!("bodyfat_{tag}")
+            } else {
+                format!("bodymuscle_{tag}")
+            };
+            write_key(&key, format!("{v}"));
+            let name = if fat { "body fat" } else { "body muscle" };
+            Ok(Some(format!("{name} {v:+.0}% — kept on the body every frame")))
         }
         ("player.god", Value::Bool(on)) => {
             // Shown at once; kept up on the title's thread while on.

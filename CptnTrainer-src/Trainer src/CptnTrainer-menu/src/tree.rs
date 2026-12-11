@@ -1959,11 +1959,11 @@ pub fn pages() -> Vec<Page> {
             ),
             Item::new(
                 "player.bank",
-                "[WIP] Bank balance",
-                "The bank balance, read from the title's stat engine; Enter asks the title to set it (the write path is being mapped).",
+                "Bank balance",
+                "The bank balance, read from the title's stat engine; Enter sets it through the inventory's own cash items (validated and read back).",
                 Kind::Number {
                     min: 0.0,
-                    max: 100_000_000.0,
+                    max: 999_999_999.0,
                     step: 1000.0,
                     decimals: 0,
                     suffix: "$",
@@ -1991,6 +1991,30 @@ pub fn pages() -> Vec<Page> {
                 "people.toggle_outfit",
                 "Remove/Restore Outfits",
                 "One button for both: takes every safe clothing and accessory category off the body you currently control, or puts the saved pieces back when they are off.",
+            ),
+            Item::new(
+                "player.bodyfat",
+                "Body fat",
+                "Fat on every part of the body at once, on top of the character's own (-100% less, +120% most). Jason and Lucia only, kept on the body every frame and saved per character.",
+                Kind::Number {
+                    min: -100.0,
+                    max: 120.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
+            ),
+            Item::new(
+                "player.bodymuscle",
+                "Body muscle",
+                "Muscle on every part of the body at once, on top of the character's own (-40% less, +120% most). Jason and Lucia only, kept on the body every frame and saved per character.",
+                Kind::Number {
+                    min: -40.0,
+                    max: 120.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
             ),
             page(
                 "go.lucia_stats",
