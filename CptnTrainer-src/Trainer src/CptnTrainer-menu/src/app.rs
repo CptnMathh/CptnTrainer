@@ -1183,7 +1183,9 @@ fn ultra_speedo_cmds(
     let radius = 18.0_f32;
     let left = cx - width / 2.0;
     let right = left + width;
-    let top = 922.0_f32;
+    // Bottom-aligned with the Old School cluster's pivot line (1068):
+    // the styles sit at the same height whichever is picked.
+    let top = 1068.0_f32 - height;
     let bottom = top + height;
     let panel = [4, 7, 11, 229];
     let edge = [70, 83, 91, 160];
@@ -1511,7 +1513,11 @@ fn ultra_speedo_cmds(
     let speed_w = text_w(speed_text, speed_size);
     cmds.push(Cmd::Text {
         x: cx - speed_w / 2.0,
-        y: top + 67.1,
+        // Measured on the real font: at this size the digits' ink spans
+        // y+20 to y+60 — placed here it lands inside the panel, clear
+        // of the lower sweep, not across the frame as a plain
+        // compression of the offsets put it.
+        y: top + 54.0,
         text: speed_text.into(),
         size: speed_size,
         colour: text_colour,
