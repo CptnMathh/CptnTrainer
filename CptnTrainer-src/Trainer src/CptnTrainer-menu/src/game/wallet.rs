@@ -12,7 +12,7 @@
 //! bank and stash are `int64` quantities on inventory items of type
 //! `currency_cash` (0x7C407083), filed under a per-bucket currency
 //! definition. The walk, the item layout, the bucket hashes and the
-//! write validation are ported from ACDevkit/Kerosene `src/wallet.cpp`
+//! write validation are ported from ACDevkit/CptnMath `src/wallet.cpp`
 //! (MIT), which credits KillianG's mod SDK `src/game/wallet.cpp` (MIT)
 //! for the walk, the item checks and the HUD update call, and
 //! letilav0/VISE `plugins/vise-menu/src/scarlett_runtime.cpp` (MIT) for
@@ -31,7 +31,7 @@
 //!   and then there is nothing left to change;
 //! - the HUD's "wallet updated" message is left to the title for the
 //!   bank: posting it after a bank write made the screens show about
-//!   double the balance (Kerosene's finding, 2026-12-05).
+//!   double the balance (CptnMath's finding, 2026-12-05).
 
 use super::mem;
 
@@ -180,7 +180,7 @@ unsafe extern "win64" fn collect(payload: *const usize, element: usize, variant:
     1
 }
 
-/// The checked image and the routines Kerosene's research gives for it.
+/// The checked image and the routines CptnMath's research gives for it.
 pub struct Wallet {
     base: usize,
 }
@@ -278,7 +278,7 @@ impl Wallet {
         Ok(out)
     }
 
-    /// The local player's physical entity, the way Kerosene resolves
+    /// The local player's physical entity, the way CptnMath resolves
     /// it: the information global's pointer, the ped handle at its
     /// +0x9C, the title's entity lookup. This — not the script-facing
     /// ped object — is what the inventory walk understands.

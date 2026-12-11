@@ -136,7 +136,11 @@ const PEOPLE_MODEL_COUNT: usize =
 const SPAWN_MODEL_ROOT: usize = PEOPLE_MODEL_FIRST + PEOPLE_MODEL_COUNT;
 const SPAWN_MODEL_FILTERS: usize = SPAWN_MODEL_ROOT + 1;
 const SPAWN_MODEL_FIRST: usize = SPAWN_MODEL_FILTERS + 1;
-pub const MODS: usize = SPAWN_MODEL_FIRST + PEOPLE_MODEL_COUNT;
+/// Player > Character & money > Body shape: the root page and its six
+/// body part pages, in `bodyshape::CONTROLS` group order.
+const BODY_SHAPE: usize = SPAWN_MODEL_FIRST + PEOPLE_MODEL_COUNT;
+const BODY_GROUP_FIRST: usize = BODY_SHAPE + 1;
+pub const MODS: usize = BODY_GROUP_FIRST + crate::game::bodyshape::GROUPS;
 
 /// The weapon catalog's category names, in `weapon_catalog.inc` order.
 const WPN_CATS: [&str; WPN_PAGES] = [
@@ -175,6 +179,33 @@ fn weapon_pages() -> &'static [Vec<Item>] {
                 label,
                 "Gives this weapon to the current character; the weapon slots are cleared first.",
                 Kind::Action,
+            ));
+        }
+        pages
+    })
+}
+
+/// The body shape part pages' rows, built once: every control of
+/// `game::bodyshape::CONTROLS` becomes a percent row whose id carries
+/// its key (`player.bodyctl.<key>`), on its body part's page.
+fn body_pages() -> &'static [Vec<Item>] {
+    static PAGES: std::sync::OnceLock<Vec<Vec<Item>>> = std::sync::OnceLock::new();
+    PAGES.get_or_init(|| {
+        let mut pages = vec![Vec::new(); crate::game::bodyshape::GROUPS];
+        for c in crate::game::bodyshape::CONTROLS.iter() {
+            let id: &'static str =
+                Box::leak(format!("player.bodyctl.{}", c.key).into_boxed_str());
+            pages[c.group as usize].push(Item::new(
+                id,
+                c.label,
+                "Right is more, left is less; 0 is the character's own. Jason and Lucia only, kept on the body every frame and saved per character.",
+                Kind::Number {
+                    min: -100.0,
+                    max: 150.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
             ));
         }
         pages
@@ -920,7 +951,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "player.fast_run",
                 "Fast run",
-                "Sprint up to half again as fast (palmline's x1.5; the resolver is verified on this build before any write).",
+                "Sprint up to half again as fast (x1.5; the write is verified on this build first).",
             ),
             toggle(
                 "player.focus",
@@ -1088,7 +1119,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "vehicle.autopilot",
                 "Autopilot to waypoint",
-                "The car drives you to the map waypoint on its own; press again to take the wheel back (palmline's).",
+                "The car drives you to the map waypoint on its own; press again to take the wheel back.",
             ),
             page(
                 "go.speedometer",
@@ -1151,7 +1182,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "vehicle.remove_tracker",
                 "Remove tracker",
-                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell (palmline's).",
+                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell.",
             ),
             toggle(
                 "vehicle.nitro",
@@ -1198,12 +1229,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "vehicle.bring_nearest",
                 "Bring nearest vehicle",
-                "The closest vehicle within 60 m is moved 3 m in front of you, on its wheels (palmline's).",
+                "The closest vehicle within 60 m is moved 3 m in front of you, on its wheels.",
             ),
             action(
                 "vehicle.doors",
                 "Doors open/shut",
-                "Any door open shuts them all, otherwise they all open — hood and trunk too (palmline's).",
+                "Any door open shuts them all, otherwise they all open — hood and trunk too.",
             ),
         ],
     };
@@ -1213,12 +1244,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "people.play_nearest",
                 "Play as nearest person",
-                "Become the closest person within 10 m — never a story character, never mid-mission or mid-cutscene (palmline's).",
+                "Become the closest person within 10 m — never a story character, never mid-mission or mid-cutscene.",
             ),
             action(
                 "people.back_to_me",
                 "Back to yourself",
-                "Return to your own body after playing as someone else (palmline's).",
+                "Return to your own body after playing as someone else.",
             ),
             toggle(
                 "people.save_bodyswap",
@@ -1240,19 +1271,19 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "people.guards",
                 "Spawn bodyguards",
-                "Left/Right picks how many, Enter spawns them: armed, they follow you on foot and into your car (palmline's).",
+                "Left/Right picks how many, Enter spawns them: armed, they follow you on foot and into your car.",
                 Kind::Choice(&GUARD_COUNTS),
             ),
             Item::new(
                 "people.guards_dismiss",
                 "Dismiss bodyguards",
-                "Send the bodyguards away (palmline's).",
+                "Send the bodyguards away.",
                 Kind::Action,
             ),
             toggle(
                 "people.story_killable",
                 "Story characters killable",
-                "Lifts the protection of story characters near you — they can be hurt and killed like anyone (palmline's). Off puts the protection back.",
+                "Lifts the protection of story characters near you — they can be hurt and killed like anyone. Off puts the protection back.",
             ),
         ],
     };
@@ -1666,7 +1697,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "weapons.explosive_ammo",
                 "Explosive ammo",
-                "Every bullet explodes on impact (palmline’s native, not the title’s crashing cheat).",
+                "Every bullet explodes on impact — without the title's own crashing cheat.",
             ),
             toggle(
                 "weapons.fire_ammo",
@@ -1828,7 +1859,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "world.reveal_map",
                 "Reveal map",
-                "Reveals the whole map through the fog of war (the CE table's method).",
+                "Reveals the whole map through the fog of war.",
             ),
         ],
     };
@@ -1881,12 +1912,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "teleport.objective",
                 "To mission objective",
-                "Jump to the end of the mission GPS route — the objective itself (palmline's).",
+                "Jump to the end of the mission GPS route — the objective itself.",
             ),
             page(
                 "go.tp_slots",
                 "Saved positions — 10 slots",
-                "Save the player's place into ten slots and jump back to them — palmline's multi-slots, kept across sessions.",
+                "Save the player's place into ten slots and jump back to them — kept across sessions.",
                 TP_SLOTS,
             ),
             page(
@@ -1928,12 +1959,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "teleport.forward50",
                 "50 m forward",
-                "Jump 50 metres ahead, through whatever is in the way — the vehicle comes along (palmline's).",
+                "Jump 50 metres ahead, through whatever is in the way — the vehicle comes along.",
             ),
             action(
                 "teleport.up20",
                 "20 m up",
-                "Jump 20 metres straight up — the vehicle comes along (palmline's).",
+                "Jump 20 metres straight up — the vehicle comes along.",
             ),
             action(
                 "teleport.where",
@@ -1972,7 +2003,7 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "gm.crim_status",
                 "Criminal status",
-                "Applies to BOTH Jason and Lucia — the protagonists' criminal status (the CE table's): Natural, Psycho, Violent, Hardened or Professional.",
+                "Applies to BOTH Jason and Lucia — the protagonists' criminal status: Natural, Psycho, Violent, Hardened or Professional.",
                 Kind::Choice(&CRIM_MODES),
             ),
             Item::new(
@@ -1992,29 +2023,11 @@ pub fn pages() -> Vec<Page> {
                 "Remove/Restore Outfits",
                 "One button for both: takes every safe clothing and accessory category off the body you currently control, or puts the saved pieces back when they are off.",
             ),
-            Item::new(
-                "player.bodyfat",
-                "Body fat",
-                "Fat on every part of the body at once, on top of the character's own (-100% less, +120% most). Jason and Lucia only, kept on the body every frame and saved per character.",
-                Kind::Number {
-                    min: -100.0,
-                    max: 120.0,
-                    step: 5.0,
-                    decimals: 0,
-                    suffix: "%",
-                },
-            ),
-            Item::new(
-                "player.bodymuscle",
-                "Body muscle",
-                "Muscle on every part of the body at once, on top of the character's own (-40% less, +120% most). Jason and Lucia only, kept on the body every frame and saved per character.",
-                Kind::Number {
-                    min: -40.0,
-                    max: 120.0,
-                    step: 5.0,
-                    decimals: 0,
-                    suffix: "%",
-                },
+            page(
+                "go.bodyshape",
+                "Body shape",
+                "Fat and muscle on every part at once or part by part, kept on the body every frame and saved per character. Jason and Lucia only.",
+                BODY_SHAPE,
             ),
             page(
                 "go.lucia_stats",
@@ -2030,6 +2043,92 @@ pub fn pages() -> Vec<Page> {
             ),
         ],
     };
+    // writes over the per-part rows — then the six part pages, and a
+    // reset. Everything lives on the played character only.
+    pages[BODY_SHAPE] = Page {
+        title: "Body shape",
+        items: vec![
+            Item::new(
+                "player.bodyfat",
+                "Body fat",
+                "Fat on every part of the body at once, on top of the character's own (-100% less, +120% most). The part pages below fine-tune each part.",
+                Kind::Number {
+                    min: -100.0,
+                    max: 120.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
+            ),
+            Item::new(
+                "player.bodymuscle",
+                "Body muscle",
+                "Muscle on every part of the body at once, on top of the character's own (-40% less, +120% most). The part pages below fine-tune each part.",
+                Kind::Number {
+                    min: -40.0,
+                    max: 120.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
+            ),
+            page(
+                "go.bodyshape_chest",
+                "Chest",
+                "Chest fat and muscle, breast size, height, spacing and roundness, cleavage, chest height.",
+                BODY_GROUP_FIRST,
+            ),
+            page(
+                "go.bodyshape_belly",
+                "Belly & Waist",
+                "Belly fat, muscle and roundness, love handles.",
+                BODY_GROUP_FIRST + 1,
+            ),
+            page(
+                "go.bodyshape_hips",
+                "Hips & Butt",
+                "Hip fat, muscle, width and height; butt fat, muscle and size.",
+                BODY_GROUP_FIRST + 2,
+            ),
+            page(
+                "go.bodyshape_legs",
+                "Legs",
+                "Thigh and calf fat and muscle.",
+                BODY_GROUP_FIRST + 3,
+            ),
+            page(
+                "go.bodyshape_arms",
+                "Arms & Shoulders",
+                "Shoulder, upper arm and forearm fat and muscle, biceps, triceps.",
+                BODY_GROUP_FIRST + 4,
+            ),
+            page(
+                "go.bodyshape_back",
+                "Back & Neck",
+                "Back fat and muscle, neck fat and muscle.",
+                BODY_GROUP_FIRST + 5,
+            ),
+            action(
+                "player.bodyreset",
+                "Reset body",
+                "Every body slider of both characters back to zero — the natural shapes are restored part by part.",
+            ),
+        ],
+    };
+    for (group, rows) in body_pages().iter().enumerate() {
+        const GROUP_TITLES: [&str; 6] = [
+            "Chest",
+            "Belly & Waist",
+            "Hips & Butt",
+            "Legs",
+            "Arms & Shoulders",
+            "Back & Neck",
+        ];
+        pages[BODY_GROUP_FIRST + group] = Page {
+            title: GROUP_TITLES[group],
+            items: rows.clone(),
+        };
+    }
     // Retired slots, unreachable from any menu: the rows live in
     // Vehicle mods now (the care ones are indestructible's job).
     for (slot, id) in [
@@ -2182,12 +2281,12 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "camera.freecam",
                 "Freecam",
-                "Free-flying camera — the player freezes in place, WASD + Space/Ctrl move it, Shift x3, the look follows your mouse. The screen recorder's perfect companion (palmline's).",
+                "Free-flying camera — the player freezes in place, WASD + Space/Ctrl move it, Shift x3, the look follows your mouse. The screen recorder's perfect companion.",
             ),
             toggle(
                 "player.first_person",
                 "First person (FPS) view",
-                "The first-person camera (the CE table's FPS view).",
+                "The first-person camera.",
             ),
             toggle(
                 "misc.hide_hud",
@@ -2197,7 +2296,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "misc.no_black_bars",
                 "No black bars",
-                "Cinematics play without the letterbox strips — cleaner footage (palmline's switch, verified on this build before any write).",
+                "Cinematics play without the letterbox strips — cleaner footage (verified on this build before any write).",
             ),
             toggle(
                 "player.see_through",
@@ -2227,12 +2326,12 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "player.super_strength",
                 "Super strength",
-                "Your punches launch people through the air (palmline's).",
+                "Your punches launch people through the air.",
             ),
             Item::new(
                 "world.slow_motion",
                 "Slow motion",
-                "The time scale: 1.00x is normal speed, lower is slower (0.30 in the CE table).",
+                "The time scale: 1.00x is normal speed, lower is slower.",
                 Kind::Number {
                     min: 0.05,
                     max: 1.0,
@@ -2250,12 +2349,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "world.nuke",
                 "Nuke the waypoint",
-                "Nine type-55 explosions at the map waypoint — never closer than 150 m to you (palmline's).",
+                "Nine type-55 explosions at the map waypoint — never closer than 150 m to you.",
             ),
             toggle(
                 "people.riot",
                 "Riot",
-                "The people within 40 m arm themselves and fight each other; off calms the turned ones (palmline's).",
+                "The people within 40 m arm themselves and fight each other; off calms the turned ones.",
             ),
             toggle(
                 "player.wip_panic",
@@ -2271,12 +2370,12 @@ pub fn pages() -> Vec<Page> {
             action(
                 "misc.skip_checkpoint",
                 "[WIP] Skip checkpoint",
-                "The mission jumps to its next stage — the game's own skip, sent as a script event (palmline's).",
+                "The mission jumps to its next stage — the game's own skip, sent as a script event.",
             ),
             toggle(
                 "misc.auto_skip",
                 "Auto-skip on fail",
-                "When you go down or get arrested, the fail screen's skip option is pressed for you — the game offers it from the third fail (palmline's).",
+                "When you go down or get arrested, the fail screen's skip option is pressed for you — the game offers it from the third fail.",
             ),
             toggle(
                 "misc.skip_cutscenes",
@@ -2378,7 +2477,7 @@ pub fn pages() -> Vec<Page> {
             page(
                 "go.misc_story",
                 "Story helpers",
-                "Skip a checkpoint, skip on fail, skip cutscenes (palmline's).",
+                "Skip a checkpoint, skip on fail, skip cutscenes.",
                 MISC_STORY,
             ),
             page(
@@ -2653,10 +2752,10 @@ static SPEEDO_COLOURS: [&str; 8] = [
 static SPEEDO_UNITS: [&str; 2] = ["km/h", "mph"];
 /// The speedometer overlay's repaint rates. Index 2, 30 Hz, is the default.
 static SPEEDO_REFRESH_RATES: [&str; 5] = ["10 fps", "20 fps", "30 fps", "45 fps", "60 fps"];
-/// The ESP's modes (palmline's, without the loot half for now).
-/// The bodyguard count's choices: palmline's sizes.
+/// The ESP's modes (CptnMath's, without the loot half for now).
+/// The bodyguard count's choices: CptnMath's sizes.
 static GUARD_COUNTS: [&str; 4] = ["1 guard", "2 guards", "3 guards", "5 guards"];
-/// The Fly row: off, then palmline's four speeds.
+/// The Fly row: off, then CptnMath's four speeds.
 static ESP_MODES: [&str; 4] = ["Off", "People", "Vehicles", "People & vehicles"];
 /// The ESP's range steps.
 static ESP_RANGES: [&str; 4] = ["50 m", "100 m", "200 m", "400 m"];

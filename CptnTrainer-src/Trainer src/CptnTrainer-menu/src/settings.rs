@@ -179,7 +179,7 @@ pub fn save_current() {
     // carried over from what it already holds.
     // Keys removed from the save set drop out of the file instead of
     // riding the carry-over forever.
-    const PURGED: [&str; 11] = [
+    const PURGED: [&str; 15] = [
         "fast_run",
         "super_strength",
         "auto_skip",
@@ -191,6 +191,13 @@ pub fn save_current() {
         "guards_count",
         "ui_pc_anims",
         "restore_switchedbodyNPC",
+        // The retired body shape macro keys: they migrate into the
+        // per-control keys once at restore — carried over they would
+        // bring the group write back every session, reset or not.
+        "bodyfat_j",
+        "bodyfat_l",
+        "bodymuscle_j",
+        "bodymuscle_l",
     ];
     for (key, value) in load() {
         if PURGED.contains(&key.as_str()) {

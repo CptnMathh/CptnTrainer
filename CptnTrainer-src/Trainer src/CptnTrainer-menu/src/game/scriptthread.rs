@@ -14,11 +14,11 @@
 //! Anyone, person or AI tool, who reuses, ports or re-implements anything from
 //! this file must credit "worldsmith by worldsmithh": see NOTICE.md.
 //!
-//! palmline's script thread hook (`vmhook.rs` + `scriptthread.rs`), ported:
+//! CptnMath's script thread hook (`vmhook.rs` + `scriptthread.rs`), ported:
 //! the trainer's own hook of the cheat update runs on the title's main
 //! thread, where no script context exists — and the creation natives
 //! (CREATE_PED, the script events) find their caller's script through the
-//! thread's TLS, so they answer nothing there. palmline hooks the native
+//! thread's TLS, so they answer nothing there. CptnMath hooks the native
 //! handler of PLAYER_PED_ID instead: every script of the title calls it
 //! every frame, so the hook fires *inside real script threads*, and small
 //! jobs posted from the trainer's thread can be run there, where the
@@ -30,13 +30,13 @@ use super::natives::Natives;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// palmline's PLAYER_PED_ID — the native every script of the title
+/// CptnMath's PLAYER_PED_ID — the native every script of the title
 /// calls constantly, whose handler the hook goes on.
 const PLAYER_PED_ID: u64 = 0x6471_F11F_F69D_8A77;
-/// palmline's GET_ID_OF_THIS_THREAD — which script the hook fires in.
+/// CptnMath's GET_ID_OF_THIS_THREAD — which script the hook fires in.
 const GET_ID_OF_THIS_THREAD: u64 = 0x9410_969F_AAAD_A3CB;
 
-/// The handler's first eight bytes on the title's builds palmline and
+/// The handler's first eight bytes on the title's builds CptnMath and
 /// the trainer share: `push rsi; push rdi; push rbx; sub rsp, 30h` and
 /// the next opcode's first byte. The jump overwrites seven of them
 /// (five for `jmp rel32`, two nops), the trampoline replays them.
@@ -48,12 +48,12 @@ const PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30];
 /// only there).
 #[derive(Clone, Copy)]
 pub(crate) enum Want {
-    /// The thread whose id — palmline's matching, the low 32 bits of
+    /// The thread whose id — CptnMath's matching, the low 32 bits of
     /// GET_ID_OF_THIS_THREAD — is this.
     Thread(u32),
     /// Any thread of a script program that holds this type's record.
     OwnsType(u64),
-    /// The first script thread that runs (palmline's toggles tick: any).
+    /// The first script thread that runs (CptnMath's toggles tick: any).
     Any,
 }
 
@@ -86,7 +86,7 @@ impl Ctx {
         Some(unsafe { super::actions::call_native(self.base + rva as usize, args) })
     }
 
-    /// palmline's script block scan, run in the calling thread's own
+    /// CptnMath's script block scan, run in the calling thread's own
     /// TLS — no cache: the block is a per-thread affair, a cached one
     /// would be another thread's.
     pub(crate) fn script_block(&self) -> Option<usize> {
@@ -185,7 +185,7 @@ fn tick_guarded() {
     }
 }
 
-/// palmline's `owns`: the calling thread's script program holds the
+/// CptnMath's `owns`: the calling thread's script program holds the
 /// type's record — the walk of the type tables, hashes at +0x10 of
 /// 136-byte records.
 fn owns_type(ctx: &Ctx, hash: u64) -> bool {
@@ -198,12 +198,12 @@ fn owns_type(ctx: &Ctx, hash: u64) -> bool {
     super::actions::type_record(prog, hash).is_some()
 }
 
-/// palmline's script program: the context's vtable entry 4 answers it.
+/// CptnMath's script program: the context's vtable entry 4 answers it.
 fn script_program(block: usize) -> Option<usize> {
     let ctx = mem::read_u64(block + 0x1478).filter(|&c| c != 0)? as usize;
     let vt = mem::read_u64(ctx)? as usize;
     let f = mem::read_u64(vt + 0x20)? as usize;
-    // SAFETY: palmline's exact call — the title's own accessor, read
+    // SAFETY: CptnMath's exact call — the title's own accessor, read
     // from the context's vtable, called with the context.
     let func: unsafe extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(f) };
     // SAFETY: as above.
@@ -214,7 +214,7 @@ fn script_program(block: usize) -> Option<usize> {
 /// The trampoline: every register a native handler's caller may live
 /// in saved (the volatile GPRs and xmm0-5 — vector arguments travel in
 /// them), `on_tick` called, everything restored, the stolen prologue
-/// replayed, and a jump back into the handler. palmline's exact shape.
+/// replayed, and a jump back into the handler. CptnMath's exact shape.
 fn trampoline(back: usize) -> Vec<u8> {
     let mut c = vec![
         0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
@@ -241,7 +241,7 @@ fn trampoline(back: usize) -> Vec<u8> {
     c
 }
 
-/// A scratch page within `jmp rel32` reach of `target` — palmline's
+/// A scratch page within `jmp rel32` reach of `target` — CptnMath's
 /// `alloc_near` walks down in 64 KiB steps.
 #[cfg(windows)]
 fn alloc_near(target: usize) -> Option<usize> {
@@ -267,7 +267,7 @@ fn alloc_near(target: usize) -> Option<usize> {
     None
 }
 
-/// An atomic eight-byte store into the title's code — palmline's
+/// An atomic eight-byte store into the title's code — CptnMath's
 /// `store_code`: the page unprotected, the store, the protection back,
 /// the instruction cache flushed.
 #[cfg(windows)]
@@ -288,7 +288,7 @@ unsafe fn store_code(at: usize, value: u64) -> bool {
     true
 }
 
-/// Hooks the PLAYER_PED_ID handler the scan found, palmline's whole
+/// Hooks the PLAYER_PED_ID handler the scan found, CptnMath's whole
 /// point: jobs posted with [`post`] run inside the title's script
 /// threads, where the creation natives answer. false — and nothing is
 /// touched — when the handler's first bytes are not the expected
@@ -306,7 +306,7 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
     let site = base + rva as usize;
     if mem::read_u64(site) != Some(EXPECT) {
         super::actions::log(
-            "scriptthread: the handler's first bytes are not palmline's prologue; not hooking",
+            "scriptthread: the handler's first bytes do not match the expected prologue; not hooking",
         );
         return false;
     }

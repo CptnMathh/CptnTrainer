@@ -7,11 +7,6 @@
 // removed.
 
 //! Named GTA VI ped and animal models.
-//!
-//! The bundled names and their categories come from Kerosene's `data/peds.txt`
-//! (MIT; see `data/KEROSENE-NOTICE.txt`). They are candidate model names, not
-//! a promise that every entry is spawnable by this game build. The game checks
-//! each selected model with `IS_MODEL_VALID` and `IS_MODEL_A_PED` before use.
 
 use std::sync::OnceLock;
 

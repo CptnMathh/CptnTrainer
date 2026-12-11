@@ -175,7 +175,7 @@ enum Request {
     Teleport {
         to: [f32; 3],
     },
-    /// palmline's multi-slot positions: save the player into slot `i`
+    /// CptnMath's multi-slot positions: save the player into slot `i`
     /// (0-9), or jump back to it.
     SaveSlot(usize),
     TeleportSlot(usize),
@@ -189,36 +189,36 @@ enum Request {
     PlayModel(u64),
     /// Spawn the catalogued model nearby as a plain person (no switch).
     SpawnModel(u64),
-    /// palmline's micro teleports: forward through walls (50 m) and
+    /// CptnMath's micro teleports: forward through walls (50 m) and
     /// straight up (20 m).
     NudgeForward,
     NudgeUp,
-    /// palmline's bring-nearest: the closest vehicle moved to the
+    /// CptnMath's bring-nearest: the closest vehicle moved to the
     /// player, on its wheels.
     BringNearestVehicle,
     /// The player set at the map's active waypoint
     /// (IS_WAYPOINT_ACTIVE, then GET_ACTIVE_WAYPOINT_COORDS, then
     /// [`Request::Teleport`]).
     Waypoint,
-    /// palmline's doors control: one open door shuts them all,
+    /// CptnMath's doors control: one open door shuts them all,
     /// otherwise every door opens.
     VehicleDoors,
-    /// palmline's autopilot: the car driven to the map's waypoint
+    /// CptnMath's autopilot: the car driven to the map's waypoint
     /// (true), the driving task cleared (false).
     Autopilot(bool),
-    /// palmline's body-switching: become the nearest person within
+    /// CptnMath's body-switching: become the nearest person within
     /// 10 m, or back to the player's own ped.
     PlayNearest,
     BackToMe,
-    /// palmline's teleport to the mission objective: the mission GPS
+    /// CptnMath's teleport to the mission objective: the mission GPS
     /// route's end; nuke: nine explosions at the waypoint.
     TeleportObjective,
     NukeWaypoint,
-    /// palmline's bodyguards: the ped creation submitted to the
+    /// CptnMath's bodyguards: the ped creation submitted to the
     /// script tasks; the poll finishes it. The usize is the count.
     SpawnGuards(usize),
     DismissGuards,
-    /// palmline's ped spawner: the model, the count, what the ped
+    /// CptnMath's ped spawner: the model, the count, what the ped
     /// becomes (2 plain, 3 enemy).
     SpawnPeds {
         model: u64,
@@ -226,14 +226,14 @@ enum Request {
         kind: u8,
     },
     SpawnCopyNearest,
-    /// palmline's skip checkpoint: the mission's own skip-stage event.
+    /// CptnMath's skip checkpoint: the mission's own skip-stage event.
     SkipCheckpoint,
-    /// palmline's personal vehicle: claim the current car, bring it
+    /// CptnMath's personal vehicle: claim the current car, bring it
     /// to the player, drop the claim.
     MakeMine,
     BringMine,
     ForgetMine,
-    /// palmline's tracker removal: the installed anti-theft mod stripped
+    /// CptnMath's tracker removal: the installed anti-theft mod stripped
     /// from the closest vehicle's component list.
     RemoveTracker,
     /// The player's ped set so many metres above (or below) its place in
@@ -284,7 +284,6 @@ enum Request {
     /// and asking again only tops up what is missing.
     AddCashTo(i64),
     /// The bank balance set to this total through the inventory's own
-    /// cash items (Kerosene's walk and validated write).
     SetBank(i64),
     /// Noclip on or off: the ped (or its vehicle) frozen, collision off,
     /// moved by the camera each update (the CptnTrainer approach).
@@ -383,9 +382,9 @@ static SAMPLE: AtomicBool = AtomicBool::new(false);
 static NEVER_WANTED: AtomicBool = AtomicBool::new(false);
 /// The wanted ceiling the menu wants enforced: -1 the title's own, 0
 /// while never wanted is on, 6 while the slider's sixth star is up.
-/// palmline's tick re-asserts it — the title puts its own cap back when
+/// CptnMath's tick re-asserts it — the title puts its own cap back when
 /// the wanted state changes, so a one-shot write does not survive.
-/// (palmline's values are 0-6: nothing above MAX_LEVEL is valid.)
+/// (CptnMath's values are 0-6: nothing above MAX_LEVEL is valid.)
 static WANTED_CAP: AtomicI32 = AtomicI32::new(-1);
 /// The ceiling last written through here: the transition back to the
 /// title's own restores the default once rather than every tick.
@@ -429,16 +428,16 @@ static WPN_HASH_OUT: AtomicU64 = AtomicU64::new(0);
 /// (1.0 is the title's own) and whether the toggle is on — `work`
 /// re-asserts it while on and the drain gives 1.0 back.
 static SLOWMO_ON: AtomicBool = AtomicBool::new(false);
-/// palmline's skip cutscenes: the toggle, the frame the playing cutscene
+/// CptnMath's skip cutscenes: the toggle, the frame the playing cutscene
 /// was first seen (0 = none), and whether this one was given up on.
 static SKIP_CUTSCENES: AtomicBool = AtomicBool::new(false);
 static SCENE_FIRST: AtomicU64 = AtomicU64::new(0);
 static SCENE_GAVE_UP: AtomicBool = AtomicBool::new(false);
-/// palmline's hide HUD: no interface on screen while on.
+/// CptnMath's hide HUD: no interface on screen while on.
 static HIDE_HUD: AtomicBool = AtomicBool::new(false);
-/// palmline's no black bars: cinematics without the letterbox strips.
+/// CptnMath's no black bars: cinematics without the letterbox strips.
 static NO_BARS: AtomicBool = AtomicBool::new(false);
-/// palmline's fast run: the toggle, and the multiplier slot's place and
+/// CptnMath's fast run: the toggle, and the multiplier slot's place and
 /// what the title had in it, for the restore.
 static FAST_RUN: AtomicBool = AtomicBool::new(false);
 static RUN_HELD: Mutex<Option<(usize, f32)>> = Mutex::new(None);
@@ -532,7 +531,7 @@ struct SavedOutfit {
 static OUTFIT_SAVED: Mutex<Option<SavedOutfit>> = Mutex::new(None);
 
 /// A strip being verified while the game rebuilds the ped over the next
-/// seconds. Kerosene's in-game testing showed that a category can return after
+/// seconds. CptnMath's in-game testing showed that a category can return after
 /// the first removal; those categories are removed once more, then reported.
 struct OutfitStrip {
     ped: [u64; 2],
@@ -595,7 +594,7 @@ static DRIFT_VEH: Mutex<Option<([u64; 2], usize)>> = Mutex::new(None);
 /// item means the slot was empty — nothing can be reinstalled then.
 static DRIFT_ORIGINAL: Mutex<Vec<([u64; 2], u64)>> = Mutex::new(Vec::new());
 
-/// One ESP rectangle in screen space (fractions of the frame), palmline's
+/// One ESP rectangle in screen space (fractions of the frame), CptnMath's
 /// frame and text as the hud thread's snapshot unit: the colour, the
 /// distance line and the vehicle's name under it when known.
 #[derive(Clone)]
@@ -609,36 +608,36 @@ pub struct EspMark {
     pub sub: String,
 }
 
-/// palmline's ESP: the mode (0 off, 1 people, 2 vehicles, 3 both), the
+/// CptnMath's ESP: the mode (0 off, 1 people, 2 vehicles, 3 both), the
 /// step into [`ESP_RANGES_M`], and the hud thread's snapshot.
 static ESP_MODE: AtomicUsize = AtomicUsize::new(0);
 static ESP_RANGE: AtomicUsize = AtomicUsize::new(1);
 pub(crate) static ESP_MARKS: Mutex<Vec<EspMark>> = Mutex::new(Vec::new());
-/// The range steps of palmline's ESP, metres.
+/// The range steps of CptnMath's ESP, metres.
 pub(crate) const ESP_RANGES_M: [f32; 4] = [50.0, 100.0, 200.0, 400.0];
-/// palmline's super strength: the toggle, and the melee target's last
+/// CptnMath's super strength: the toggle, and the melee target's last
 /// health — a drop while it is the same entity is the hit.
 static SUPER_STRENGTH: AtomicBool = AtomicBool::new(false);
 static STRUCK: Mutex<([u64; 2], u32)> = Mutex::new(([0; 2], 0));
-/// palmline's vehicle unit controls: the hazard lights and the lights
+/// CptnMath's vehicle unit controls: the hazard lights and the lights
 /// mode (0 as the game has them, then forced on, then forced off), and
 /// the autopilot's state.
 static AUTOPILOT: AtomicBool = AtomicBool::new(false);
-/// palmline's body-switching: the player's own ped while borrowed.
+/// CptnMath's body-switching: the player's own ped while borrowed.
 static SWAP_ORIGINAL: Mutex<Option<[u64; 2]>> = Mutex::new(None);
-/// palmline's auto-skip: the toggle, and the frame the player went
-/// down (the high bit: the screen has faded since), palmline's thirty
+/// CptnMath's auto-skip: the toggle, and the frame the player went
+/// down (the high bit: the screen has faded since), CptnMath's thirty
 /// seconds window.
 static FAIL_SKIP: AtomicBool = AtomicBool::new(false);
 static FAIL_ARMED: AtomicU64 = AtomicU64::new(0);
 const FAIL_WINDOW_FRAMES: u64 = 1800;
 const FAIL_FADED: u64 = 1 << 63;
-/// palmline's riot: the toggle and the peds already turned (at most
+/// CptnMath's riot: the toggle and the peds already turned (at most
 /// 200, the oldest forgotten) so they calm down when it goes off.
 static RIOT_ON: AtomicBool = AtomicBool::new(false);
 static RIOTERS: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
 
-/// palmline's scriptspawn: a ped creation submitted to the title's
+/// CptnMath's scriptspawn: a ped creation submitted to the title's
 /// script tasks, polled across frames until the task reports done —
 /// blocking the title's thread would stall the very scheduler that
 /// completes it, so the machine sleeps between frames, not within.
@@ -649,7 +648,7 @@ struct PedSpawnJob {
     /// on the main thread. The answers come back on channels.
     state: SpawnState,
     /// What the ped becomes when it lands: 1 bodyguard, 2 plain person
-    /// (palmline's spawn — stands still, armed when a cop), 3 enemy.
+    /// (CptnMath's spawn — stands still, armed when a cop), 3 enemy.
     kind: u8,
     /// Kept so a successful body switch can persist the exact model.
     model: u64,
@@ -659,7 +658,7 @@ struct PedSpawnJob {
     frame0: u64,
 }
 
-/// palmline's scriptspawn machine, spread across the script threads:
+/// CptnMath's scriptspawn machine, spread across the script threads:
 enum SpawnState {
     /// The creation was posted, the pin's holder and the owning
     /// thread's id come back on the channel.
@@ -686,7 +685,7 @@ enum PollAnswer {
 }
 
 
-/// palmline's dress pipeline, the same task machine as the spawns: an
+/// CptnMath's dress pipeline, the same task machine as the spawns: an
 /// outfit request is submitted and polled in the script threads, then
 /// applied on the owning thread. One restore at a time is plenty.
 struct DressJob {
@@ -703,14 +702,14 @@ static DRESS_JOBS: Mutex<Vec<DressJob>> = Mutex::new(Vec::new());
 static SPAWN_JOBS: Mutex<Vec<PedSpawnJob>> = Mutex::new(Vec::new());
 /// The bodyguards in the world, for the dismissal and the count.
 static GUARDS_LIST: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
-/// How many guards one press asks for: palmline's sizes cycle.
+/// How many guards one press asks for: CptnMath's sizes cycle.
 static GUARD_COUNT: AtomicUsize = AtomicUsize::new(0);
 const GUARD_SIZES: [usize; 4] = [1, 2, 3, 5];
-/// palmline's personal vehicle: the claimed car's guid, this session
+/// CptnMath's personal vehicle: the claimed car's guid, this session
 /// (a guid does not survive the title's reloads — the garage that
 /// respawns a copy is the full system, this is the honest core).
 static MY_CAR: Mutex<Option<[u64; 2]>> = Mutex::new(None);
-/// The ten position slots (palmline's multi-slot saves): x, y, z and
+/// The ten position slots (CptnMath's multi-slot saves): x, y, z and
 /// the heading, written through to the settings file on every save.
 static POS_SLOTS: [Mutex<Option<[f32; 4]>>; 10] = [const { Mutex::new(None) }; 10];
 /// The slot the save action writes (the menu's picker, 0-9).
@@ -719,7 +718,7 @@ static SLOT_INDEX: AtomicUsize = AtomicUsize::new(0);
 /// ped handles or multiple entities from the world.
 static PED_SLOTS: [Mutex<Option<u64>>; 10] = [const { Mutex::new(None) }; 10];
 static PED_SLOT_INDEX: AtomicUsize = AtomicUsize::new(0);
-/// palmline's continuous car care toggles.
+/// CptnMath's continuous car care toggles.
 static CAR_FIX_ON: AtomicBool = AtomicBool::new(false);
 
 /// The top speed row's multiplier as float bits: 1.0 is the game's own
@@ -740,14 +739,14 @@ static BOOST_KEPT: AtomicUsize = AtomicUsize::new(1.0f32.to_bits() as usize);
 /// tree.rs follow it exactly.
 const BOOST_VALUES: [f32; 5] = [1.0, 1.5, 2.0, 3.0, 5.0];
 static CAR_CLEAN_ON: AtomicBool = AtomicBool::new(false);
-/// palmline's fly: the toggle, the speed (f32 bits, 12 m/s like their
+/// CptnMath's fly: the toggle, the speed (f32 bits, 12 m/s like their
 /// Normal), and whether the gravity/ragdoll pin was planted.
 static FLY_ON: AtomicBool = AtomicBool::new(false);
 static FLY_SPEED: AtomicU64 = AtomicU64::new(12.0f32.to_bits() as u64);
 static FLY_PINNED: AtomicBool = AtomicBool::new(false);
-/// The Fly row's speeds after Off: palmline's Slow, Normal, Fast, Very fast.
+/// The Fly row's speeds after Off: CptnMath's Slow, Normal, Fast, Very fast.
 const FLY_STEPS: [f32; 4] = [4.0, 12.0, 35.0, 90.0];
-/// palmline's freecam: the toggle, the camera handle, its place and
+/// CptnMath's freecam: the toggle, the camera handle, its place and
 /// the frozen entity, and the last tick's instant for the frame delta.
 static FREECAM_ON: AtomicBool = AtomicBool::new(false);
 static FREECAM_CAM: AtomicU64 = AtomicU64::new(0);
@@ -756,12 +755,12 @@ static FREECAM_CAM: AtomicU64 = AtomicU64::new(0);
 /// busy — wasted work, and a longer race window at teardown.
 static FREECAM_QUEUED: AtomicBool = AtomicBool::new(false);
 /// One weapons-anywhere re-assert in the script-thread queue at a time —
-/// palmline's ARMED runs every tick of theirs, not once a second: the
+/// CptnMath's ARMED runs every tick of theirs, not once a second: the
 /// title re-holsters within the frame in restricted areas.
 static WPN_ANY_QUEUED: AtomicBool = AtomicBool::new(false);
 static FREECAM_AT: Mutex<([f32; 3], Option<[u64; 2]>)> = Mutex::new(([0.0; 3], None));
 static FREECAM_LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-/// palmline's story-killable: the toggle and the characters already
+/// CptnMath's story-killable: the toggle and the characters already
 /// turned (hashes — turned back when the toggle goes off).
 static KILLABLE_ON: AtomicBool = AtomicBool::new(false);
 static KILLABLE_LIST: Mutex<Vec<u64>> = Mutex::new(Vec::new());
@@ -794,6 +793,35 @@ fn write_pos_slot(i: usize, at: [f32; 4]) {
 /// settings file in one batch: the base is read once per character,
 /// and a reload must find it — or the shaped body would be mistaken
 /// for the natural one. `bodybase_j_XXXXXXXX` / `bodybase_l_XXXXXXXX`.
+/// Every control percent of one character into the settings file in
+/// one pass: `bodyctl_<tag>_<key>` for each — nonzero or not, so a
+/// slider back at zero takes its key out. `who` is the SHAPE_WHO
+/// reading (0 Jason, 1 Lucia).
+fn persist_shape_values(who: i64) {
+    if !(0..2).contains(&who) {
+        return;
+    }
+    let who = who as usize;
+    let tag = if who == 0 { "j" } else { "l" };
+    let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut lines = crate::settings::load();
+    lines.retain(|(k, _)| {
+        !k.starts_with(&format!("bodyctl_{tag}_"))
+            && !matches!(
+                k.as_str(),
+                "bodyfat_j" | "bodyfat_l" | "bodymuscle_j" | "bodymuscle_l"
+            )
+    });
+    for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+        let v = st.ctl[who][index];
+        if v != 0.0 {
+            lines.push((format!("bodyctl_{tag}_{}", c.key), format!("{v}")));
+        }
+    }
+    drop(st);
+    crate::settings::save(&lines);
+}
+
 fn persist_shape_bases(st: &ShapeState) {
     let mut lines = crate::settings::load();
     lines.retain(|(k, _)| !k.starts_with("bodybase_"));
@@ -976,16 +1004,19 @@ pub(crate) fn extra_saves() -> Vec<(String, String)> {
             v.push((format!("ped{}", i + 1), format!("{model:x}")));
         }
     }
-    // The body shape percents of both characters — written through on
-    // every slider move already, repeated here so a plain settings save
-    // keeps them too. The base values persist at their capture time.
+    // The body shape percents of both characters, control by control —
+    // written through on every slider move already, repeated here so a
+    // plain settings save keeps them too. The base values persist at
+    // their capture time; the macros are derived, never saved.
     let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
     for (who, tag) in [(0usize, "j"), (1usize, "l")] {
-        if st.fat[who] != 0.0 {
-            v.push((format!("bodyfat_{tag}"), format!("{}", st.fat[who])));
-        }
-        if st.muscle[who] != 0.0 {
-            v.push((format!("bodymuscle_{tag}"), format!("{}", st.muscle[who])));
+        for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+            if st.ctl[who][index] != 0.0 {
+                v.push((
+                    format!("bodyctl_{tag}_{}", c.key),
+                    format!("{}", st.ctl[who][index]),
+                ));
+            }
         }
     }
     drop(st);
@@ -1046,15 +1077,25 @@ pub(crate) fn restore_extras(saved: &[(String, String)]) {
     }
     // The body shape: the percents clamped to the rows' ranges, the
     // base values clamped to a control's own — a hand-edited file can
-    // never push a control past what the game itself would write.
+    // never push a control past what the game itself would write. The
+    // retired macro keys still read in first, as the group write they
+    // were — a file from before the per-part rows keeps its shape; the
+    // control keys then win where they exist.
     {
         let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
         for (who, tag) in [(0usize, "j"), (1usize, "l")] {
             if let Some(v) = get(&format!("bodyfat_{tag}")).and_then(|v| v.parse::<f32>().ok()) {
-                st.fat[who] = v.clamp(-100.0, 120.0);
+                st.set_all(who, 1, v.clamp(-100.0, 120.0));
             }
             if let Some(v) = get(&format!("bodymuscle_{tag}")).and_then(|v| v.parse::<f32>().ok()) {
-                st.muscle[who] = v.clamp(-40.0, 120.0);
+                st.set_all(who, 2, v.clamp(-40.0, 120.0));
+            }
+            for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+                if let Some(v) = get(&format!("bodyctl_{tag}_{}", c.key))
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
+                    st.ctl[who][index] = v.clamp(-100.0, 150.0);
+                }
             }
         }
         for (key, value) in saved {
@@ -1147,7 +1188,7 @@ pub(crate) fn noclip_on() -> bool {
     NOCLIP.load(Ordering::Relaxed)
 }
 
-/// palmline's gauge: the speedometer snapshot while its mode is on, the
+/// CptnMath's gauge: the speedometer snapshot while its mode is on, the
 /// speed is real and the camera is not first person (the dashboard shows
 /// it there).
 pub(crate) fn speedo() -> Option<Speedo> {
@@ -1260,7 +1301,7 @@ pub(crate) fn set_esp(mode: usize, range: usize) {
     }
 }
 
-/// The kept palmline toggles' states, for the settings file: the
+/// The kept CptnMath toggles' states, for the settings file: the
 /// benign ones persist across sessions (riot and the autopilot do
 /// not — chaos and a driving car are no way to start a game).
 pub(crate) fn kept_toggles() -> [bool; 6] {
@@ -1290,15 +1331,15 @@ pub(crate) fn esp_marks() -> Vec<EspMark> {
     ESP_MARKS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// palmline's script block scan: the thread-local slots hold the
+/// CptnMath's script block scan: the thread-local slots hold the
 /// script runtime's block — the one whose context chain lands in the
 /// title's image. Cached: the block does not move within a session.
-/// palmline's script program: the context's vtable entry 4 answers it.
+/// CptnMath's script program: the context's vtable entry 4 answers it.
 fn script_program(block: usize) -> Option<usize> {
     let ctx = mem::read_u64(block + 0x1478).filter(|&c| c != 0)? as usize;
     let vt = mem::read_u64(ctx)? as usize;
     let f = mem::read_u64(vt + 0x20)? as usize;
-    // SAFETY: palmline's exact call — the title's own accessor, read
+    // SAFETY: CptnMath's exact call — the title's own accessor, read
     // from the context's vtable, called with the context.
     let func: unsafe extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(f) };
     // SAFETY: as above.
@@ -1306,7 +1347,7 @@ fn script_program(block: usize) -> Option<usize> {
     (p != 0).then_some(p)
 }
 
-/// palmline's task token: the program's type ranges, each module's
+/// CptnMath's task token: the program's type ranges, each module's
 /// records 136 bytes wide, the type hash at +0x10 — the token is the
 /// registration's own index.
 fn task_token(prog: usize, hash: u64) -> Option<u32> {
@@ -1333,7 +1374,7 @@ fn task_token(prog: usize, hash: u64) -> Option<u32> {
     None
 }
 
-/// palmline's type record: the same walk as the token's, but the
+/// CptnMath's type record: the same walk as the token's, but the
 /// record's own address — the script events need it, not the token.
 pub(super) fn type_record(prog: usize, hash: u64) -> Option<usize> {
     let tab = mem::read_u64(prog + 0x148)? as usize;
@@ -1359,7 +1400,7 @@ pub(super) fn type_record(prog: usize, hash: u64) -> Option<usize> {
     None
 }
 
-/// palmline's handle resolution: the object table behind the script
+/// CptnMath's handle resolution: the object table behind the script
 /// context, the handle's high bits picked off.
 fn resolve_task(block: usize, handle: u32) -> Option<usize> {
     let ctx = mem::read_u64(block + 0x1470).filter(|&c| c != 0)? as usize;
@@ -1374,13 +1415,13 @@ fn resolve_task(block: usize, handle: u32) -> Option<usize> {
     (at != 0).then_some(at)
 }
 
-/// palmline's vector math, free-standing for the scan's closures.
+/// CptnMath's vector math, free-standing for the scan's closures.
 fn f3(b: &[u8], at: usize) -> [f32; 3] {
     let f = |i: usize| f32::from_le_bytes(b[at + 4 * i..at + 4 * i + 4].try_into().unwrap());
     [f(0), f(1), f(2)]
 }
 
-/// The packed position of palmline's layouts: three floats plus the
+/// The packed position of CptnMath's layouts: three floats plus the
 /// x/y cell offsets of 32 m (the entity position's encoding).
 fn unpack_pos(b: &[u8], at: usize) -> [f32; 3] {
     let [x, y, z] = f3(b, at);
@@ -1436,10 +1477,12 @@ static CASH_SAMPLE: AtomicBool = AtomicBool::new(false);
 /// percents the menu rows hold, the character's own control values
 /// read before anything was written (the base), what the keeper wrote,
 /// and the anti-fight discipline — a control the game keeps resetting
-/// is yielded to it, or the body twitches (Kerosene's discipline).
+/// is yielded to it, or the body twitches (CptnMath's discipline).
 struct ShapeState {
-    fat: [f32; 2],
-    muscle: [f32; 2],
+    /// Each control's own percent per character, by index in
+    /// `bodyshape::CONTROLS` — the rows' values; the two macros only
+    /// ever read or write them as a group, they are nothing themselves.
+    ctl: [[f32; 36]; 2],
     base: [std::collections::BTreeMap<u32, f32>; 2],
     written: std::collections::BTreeMap<u32, f32>,
     fights: std::collections::BTreeMap<u32, (u32, std::time::Instant)>,
@@ -1452,8 +1495,7 @@ struct ShapeState {
 impl Default for ShapeState {
     fn default() -> Self {
         Self {
-            fat: [0.0; 2],
-            muscle: [0.0; 2],
+            ctl: [[0.0; 36]; 2],
             base: [std::collections::BTreeMap::new(), std::collections::BTreeMap::new()],
             written: std::collections::BTreeMap::new(),
             fights: std::collections::BTreeMap::new(),
@@ -1468,13 +1510,36 @@ impl Default for ShapeState {
 impl ShapeState {
     /// Anything to hold or restore for either character.
     fn active(&self) -> bool {
-        self.fat.iter().chain(self.muscle.iter()).any(|&v| v != 0.0) || !self.written.is_empty()
+        self.ctl.iter().flatten().any(|&v| v != 0.0) || !self.written.is_empty()
+    }
+
+    /// The macro row's shown value: the average of its kind's controls,
+    /// CptnMath's `avgOf`.
+    fn average(&self, who: usize, kind: u8) -> f32 {
+        let mut sum = 0.0;
+        let mut n = 0;
+        for (i, c) in bodyshape::CONTROLS.iter().enumerate() {
+            if c.kind == kind {
+                sum += self.ctl[who][i];
+                n += 1;
+            }
+        }
+        if n == 0 { 0.0 } else { sum / n as f32 }
+    }
+
+    /// The macro row's write: every control of its kind takes the
+    /// value, CptnMath's `setAll`.
+    fn set_all(&mut self, who: usize, kind: u8, v: f32) {
+        for (i, c) in bodyshape::CONTROLS.iter().enumerate() {
+            if c.kind == kind {
+                self.ctl[who][i] = v;
+            }
+        }
     }
 }
 
 static SHAPE: Mutex<ShapeState> = Mutex::new(ShapeState {
-    fat: [0.0; 2],
-    muscle: [0.0; 2],
+    ctl: [[0.0; 36]; 2],
     base: [std::collections::BTreeMap::new(), std::collections::BTreeMap::new()],
     written: std::collections::BTreeMap::new(),
     fights: std::collections::BTreeMap::new(),
@@ -1882,14 +1947,14 @@ const DRIFT_ROWS: [u64; 5] = [
 ];
 
 const NITRO_PART: u64 = 0x587B_20F4;
-/// palmline's outfit task system (their outfit.rs): the outfit request
+/// CptnMath's outfit task system (their outfit.rs): the outfit request
 /// is an async creation task exactly like the spawns — the type hash,
 /// the request native, the apply and the release after it.
 const OUTFIT_TASK: u64 = 0xFB5F_29C7_C0D2_C90F;
 const REQUEST_OUTFIT_FROM_PED: u64 = 0x0D70_5C30_D6E4_6F42;
 const APPLY_INVENTORY_ITEM_TO_PED: u64 = 0x33E8_0177_B03D_A5B6;
 const RELEASE_OUTFIT: u64 = 0x73D9_CF64_D856_1193;
-/// The title's own model-outfits accessor (palmline's MODEL_OUTFITS
+/// The title's own model-outfits accessor (CptnMath's MODEL_OUTFITS
 /// rva): (model key, 0) answers a block whose count is at +4 and whose
 /// outfit ids sit at the start of each 0x20-byte row of the array at +8.
 const MODEL_OUTFITS_RVA: u64 = 0x00FB_4C70;
@@ -1929,10 +1994,10 @@ const SET_AMBIENT_PED_DENSITY_MULTIPLIER: u64 = 0x20E1_0293_D13A_DD21;
 const GET_VEHICLE_PED_IS_IN: u64 = 0xE5D1_5782_9F6B_52FE;
 const FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
 const SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
-/// kerosene's follow teleport: the no-offset variant, the hidden
+/// CptnMath's follow teleport: the no-offset variant, the hidden
 /// original moved 25 m under the player once a second.
 const SET_ENTITY_COORDS_NO_OFFSET: u64 = 0x53E2_5C7A_DC65_CCAE;
-/// palmline visibility read: the game re-shows a hidden body on
+/// CptnMath visibility read: the game re-shows a hidden body on
 /// some events, the follow re-hiding watches it.
 const IS_ENTITY_VISIBLE: u64 = 0x805B_FB35_0036_9134;
 const SET_ENTITY_VELOCITY: u64 = 0x9169_2E90_E366_4484;
@@ -2060,53 +2125,53 @@ const SET_VEHICLE_INFLUENCES_WANTED_LEVEL: u64 = 0x02AF_E25D_3E7B_D0BF;
 /// playing tells).
 const ANIMPOSTFX_GET_STACKHASH: u64 = 0x6E00_3264_7BD3_336B;
 const SET_ANIMPOSTFX_STRENGTH: u64 = 0xA4D4_8DB9_354B_22D2;
-/// SET_EXPLOSIVE_AMMO / SET_FIRE_AMMO (palmline's toggles, worldsmith by
+/// SET_EXPLOSIVE_AMMO / SET_FIRE_AMMO (CptnMath's toggles, worldsmith by
 /// worldsmithh GPL-3.0-or-later): the player index and on or off — the
 /// title's own explosive-ammo cheat crashes on this build, but these
 /// natives are what the cheat was meant to reach.
 const SET_EXPLOSIVE_AMMO: u64 = 0xFC2F_B742_A0E6_A6F3;
 const SET_FIRE_AMMO: u64 = 0x080F_FE81_EDA3_499E;
-/// SET_ENTITY_ALPHA (palmline): the entity's opacity, 255 opaque; the
+/// SET_ENTITY_ALPHA (CptnMath): the entity's opacity, 255 opaque; the
 /// see-through toggle sits at 110.
 const SET_ENTITY_ALPHA: u64 = 0xE261_8458_F208_96D4;
-/// RESET_ENTITY_ALPHA (palmline): the title's own restore — its release
+/// RESET_ENTITY_ALPHA (CptnMath): the title's own restore — its release
 /// path is cleaner than forcing 255 back.
 const RESET_ENTITY_ALPHA: u64 = 0xB886_2654_8BB4_610B;
-/// SET_RAGDOLL_BLOCKING_FLAGS / CLEAR_RAGDOLL_BLOCKING_FLAGS (palmline's
+/// SET_RAGDOLL_BLOCKING_FLAGS / CLEAR_RAGDOLL_BLOCKING_FLAGS (CptnMath's
 /// unflinching): hits, bumps and blasts no longer stagger the ped.
 const SET_RAGDOLL_BLOCKING_FLAGS: u64 = 0x988D_727B_D996_A138;
 const CLEAR_RAGDOLL_BLOCKING_FLAGS: u64 = 0x302F_F5B4_2792_EFE0;
-/// Every ragdoll block the title knows (palmline's ALL_RAGDOLL_BLOCKS).
+/// Every ragdoll block the title knows (CptnMath's ALL_RAGDOLL_BLOCKS).
 const ALL_RAGDOLL_BLOCKS: u64 = 0x2_F7F7;
-/// SET_PED_FALL_DAMAGE_SCALE (palmline's no fall damage): -1.0 cancels
+/// SET_PED_FALL_DAMAGE_SCALE (CptnMath's no fall damage): -1.0 cancels
 /// fall harm; 15.0 is the title's own scale.
 const SET_PED_FALL_DAMAGE_SCALE: u64 = 0x904A_2993_EA9F_3327;
-/// SET_ENTITY_PROOFS (palmline's damage proofs): the ped's damage
+/// SET_ENTITY_PROOFS (CptnMath's damage proofs): the ped's damage
 /// immunities as a bitmask — 1 bullet, 2 fire, 4 explosion — and a zero
-/// slot. 7 is every proof palmline's submenu holds.
+/// slot. 7 is every proof CptnMath's submenu holds.
 const SET_ENTITY_PROOFS: u64 = 0x9076_F447_0511_F663;
 const ALL_PROOFS: u64 = 7;
-/// RESET_ALL_VEHICLE_DIRT (palmline's always clean): every dirt layer —
+/// RESET_ALL_VEHICLE_DIRT (CptnMath's always clean): every dirt layer —
 /// dirt, mud, inside, wet — gone in one call, kept up while the toggle
 /// is on (their CAR_CLEAN slow tick).
 const RESET_ALL_VEHICLE_DIRT: u64 = 0x64F3_F111_0638_A77E;
-/// ENABLE_WEAPON_SELECTION (palmline's weapons anywhere): the ped may
+/// ENABLE_WEAPON_SELECTION (CptnMath's weapons anywhere): the ped may
 /// draw where the title holsters — the second half of theirs
 /// (DISABLE_PLAYER_FIRING off) is the firing lock the title manages.
 const ENABLE_WEAPON_SELECTION: u64 = 0xF3EC_1BE5_8156_9450;
-/// palmline's weapons-anywhere check (worldsmith, GPL-3.0-or-later): the
+/// CptnMath's weapons-anywhere check (worldsmith, GPL-3.0-or-later): the
 /// selection is only re-enabled when the title disabled it.
 const IS_WEAPON_SELECTION_DISABLED: u64 = 0x1DCC_2C16_FEAF_F6BF;
-/// palmline's DISABLE_PLAYER_FIRING(false) — the firing lock's release.
+/// CptnMath's DISABLE_PLAYER_FIRING(false) — the firing lock's release.
 const DISABLE_PLAYER_FIRING: u64 = 0x2A06_0376_D68F_6D60;
-/// palmline's wanted-ceiling global: an i32 at base + this, written
+/// CptnMath's wanted-ceiling global: an i32 at base + this, written
 /// directly when the native answer does not stick.
 const MAX_WANTED_GLOBAL_RVA: usize = 0x0a02_06cc;
-/// SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT (palmline's unflinching, second
+/// SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT (CptnMath's unflinching, second
 /// half): other peds crashing into you no longer knock you over.
 #[allow(dead_code)]
 const SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT: u64 = 0x16F5_45DA_2066_C11A;
-/// Skip cutscenes (palmline, worldsmith by worldsmithh GPL-3.0-or-later):
+/// Skip cutscenes (CptnMath, worldsmith by worldsmithh GPL-3.0-or-later):
 /// the playing check, the faded check (the game may load behind a black
 /// screen — never inject then), the control-value injector and the skip
 /// input's id.
@@ -2114,45 +2179,45 @@ const IS_CUTSCENE_PLAYING: u64 = 0x5729_0336_25ED_A6F2;
 const IS_SCREEN_FADED_OUT: u64 = 0x20D0_07B8_0AB8_D37F;
 const SET_CONTROL_VALUE_NEXT_FRAME: u64 = 0x045C_4FA1_175D_A798;
 const INPUT_SKIP_CUTSCENE: u64 = 0xCDC4_E4E9;
-/// GRAPHICS::PHOTO_MODE_THIS_FRAME (palmline's hide HUD): the HUD is not
+/// GRAPHICS::PHOTO_MODE_THIS_FRAME (CptnMath's hide HUD): the HUD is not
 /// drawn this frame — every frame while the toggle is on. Clean footage
 /// for the recorder.
 const PHOTO_MODE_THIS_FRAME: u64 = 0x21A3_A404_2A77_F3DC;
 /// GET_VEHICLE_PED_IS_USING's reference: the vehicle the player is
-/// driving or climbing into (palmline's speedometer source).
+/// driving or climbing into (CptnMath's speedometer source).
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 /// GET_ENTITY_SPEED's reference: the entity's speed in m/s.
 const GET_ENTITY_SPEED: u64 = 0x5ACC_207E_0494_5AEF;
 /// GET_VEHICLE_ESTIMATED_MAX_SPEED's reference: the model's top speed,
 /// IS_FIRST_PERSON_CAMERA_ACTIVE's reference: the dashboard already
-/// shows the speed there, so the gauge hides (palmline's check).
+/// shows the speed there, so the gauge hides (CptnMath's check).
 const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = 0xE391_F2AC_5DB3_E2CB;
-/// palmline's ESP: the camera matrix's owner block and the render
+/// CptnMath's ESP: the camera matrix's owner block and the render
 /// size's, as image offsets (their build's offsets — this image).
 const ESP_CAMERA_RVA: usize = 0x0A02_CF40;
 const ESP_RENDER_SIZE_RVA: usize = 0x092D_7924;
-/// The classification natives of palmline's ESP.
+/// The classification natives of CptnMath's ESP.
 const IS_PED_DEAD_OR_DYING: u64 = 0x7736_AFC7_CCE8_2124;
 const IS_PED_A_COP: u64 = 0xCC53_2654_BF7A_E433;
 const IS_PED_IN_COMBAT: u64 = 0x9959_D871_B7A6_0E03;
 const GET_RELATIONSHIP_BETWEEN_PEDS: u64 = 0xF150_8EDE_145A_52C5;
 const IS_LAW_ENFORCEMENT_VEHICLE: u64 = 0x1A22_2320_871F_DED3;
 const IS_PED_IN_VEHICLE: u64 = 0xD864_4624_5C11_B5F8;
-/// palmline's super strength: the melee target and the hit's proof.
+/// CptnMath's super strength: the melee target and the hit's proof.
 const GET_MELEE_TARGET_FOR_PED: u64 = 0xED68_02C6_E75C_1611;
 const HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY: u64 = 0xEEBC_5379_8491_8413;
 const GET_ENTITY_HEALTH: u64 = 0x158C_3F08_7DC9_7878;
 const APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS: u64 = 0xACCB_24C8_CE25_8313;
-/// palmline's vehicle unit controls and autopilot.
+/// CptnMath's vehicle unit controls and autopilot.
 const SET_VEHICLE_DOOR_OPEN: u64 = 0x5B98_DBED_AAF3_1C6D;
 const SET_VEHICLE_DOORS_SHUT: u64 = 0xA4EE_0DA5_5B00_329B;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 const TASK_VEHICLE_DRIVE_TO_DESTINATION: u64 = 0xEBCA_BA7C_80DB_E5F2;
 const CLEAR_PED_TASKS: u64 = 0xE950_0D32_1E10_C3ED;
-/// palmline's autopilot: 30 m/s, the careful driving style.
+/// CptnMath's autopilot: 30 m/s, the careful driving style.
 const AUTOPILOT_SPEED: f32 = 30.0;
 const AUTOPILOT_STYLE: u64 = 0x0010_4017;
-/// palmline's body-switching: become the nearest person and back.
+/// CptnMath's body-switching: become the nearest person and back.
 const CHANGE_PLAYER_TO_PED: u64 = 0x0AB7_68C9_0340_657C;
 const GET_PLAYER_INDEX: u64 = 0x26A8_372B_B81C_7A4F;
 const IS_PLAYER_SWITCH_IN_PROGRESS: u64 = 0xAD68_86E2_12DF_34E0;
@@ -2162,33 +2227,33 @@ const GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS: u64 = 0x4F1E_D7B7_E766_0CD7;
 const GET_PERSCHAR_INDEX_FROM_PED_INDEX: u64 = 0xC2AF_EF69_CD5E_1C47;
 const GET_PERSCHAR_INFO_HASH: u64 = 0xE14D_40F7_F7B2_B95D;
 /// PERSCHAR::_CREATE_PERSISTENT_CHARACTER and _GET_PERSCHAR_PED_INDEX
-/// (the same native database): Kerosene's bodyshape fallback — the
+/// (the same native database): CptnMath's bodyshape fallback — the
 /// persistent record knows which ped is its character even when the
 /// hash natives answer nothing for the ped being played.
 const CREATE_PERSISTENT_CHARACTER: u64 = 0x9A7C_26AE_B089_1C98;
 const GET_PERSCHAR_PED_INDEX: u64 = 0x9351_E011_CE38_F58E;
-/// The story characters body shaping is allowed on (Kerosene's
+/// The story characters body shaping is allowed on (CptnMath's
 /// kJasonHash / kLuciaHash): anyone else — a swapped model above all —
 /// is never shaped.
 const PERSCHAR_JASON: u64 = 0x072B_3FF4;
 const PERSCHAR_LUCIA: u64 = 0xD058_819F;
 const HAS_ROUTE_IN_GPS_SLOT: u64 = 0xA622_71C0_366E_CBA9;
-/// palmline's auto-skip: down or arrested, the fail screen's skip
+/// CptnMath's auto-skip: down or arrested, the fail screen's skip
 /// option pressed for you (the game offers it from the third fail).
 const IS_PLAYER_BEING_ARRESTED: u64 = 0x9C3A_7C8B_37E7_C516;
 const INPUT_GAME_MENU_OPTION: u64 = 0xFBD7_B3E6;
-/// palmline's riot.
+/// CptnMath's riot.
 const GIVE_WEAPON_COLLECTION: u64 = 0x338D_A2FB_7665_FB50;
 const TASK_COMBAT_PED: u64 = 0xF845_3B7B_0E99_1B7B;
 const SET_PED_KEEP_TASK: u64 = 0xF043_FD10_68E2_C789;
-/// palmline's people.rs set: blocking non-temporary events off and the
+/// CptnMath's people.rs set: blocking non-temporary events off and the
 const IS_PED_A_PLAYER: u64 = 0x7393_4974_EDAC_B3CB;
 const IS_ENTITY_A_MISSION_ENTITY: u64 = 0xB24B_442E_EC7E_6F09;
-/// palmline's teleport-to-objective and nuke: the mission route's end
+/// CptnMath's teleport-to-objective and nuke: the mission route's end
 /// query and the explosion.
 const GET_ROUTE_END: u64 = 0x249A_764B_1F46_92DB;
 const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
-/// palmline's scriptspawn: peds come into the world through the
+/// CptnMath's scriptspawn: peds come into the world through the
 /// title's own script task system — the task type and its create
 /// command, the pin and unpin that hold a task while it completes.
 const PED_TASK: u64 = 0x50C4_00F3_3D4A_0D55;
@@ -2199,28 +2264,28 @@ const TASK_UNPIN_RVA: u64 = 0x0205_D410;
 const SOLDIER_MODEL: u64 = 0x3fdc_a8bf_d9f8_00ae;
 const DELETE_PED: u64 = 0x066C_9A3A_33F1_0EBF;
 const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
-/// palmline's dismissal sequence (worldsmith by worldsmithh,
+/// CptnMath's dismissal sequence (worldsmith by worldsmithh,
 /// GPL-3.0-or-later): out of the player's group, the guards' tasks
 /// cleared with their scenario hash, the ped's own reset.
 const GROUP_REMOVE: u64 = 0xF304_3095_112D_FF9F;
 const GUARD_TASKS_CLEAR: u64 = 0x8D79_96B6_1B2A_921B;
 const GUARD_RESET: u64 = 0xBF11_3FA5_B6CE_F325;
-/// palmline's six stars: the wanted ceiling is a native away.
+/// CptnMath's six stars: the wanted ceiling is a native away.
 const SET_MAX_WANTED_LEVEL: u64 = 0x11DC_91E6_D75B_42D3;
-/// palmline's continuous car care: auto-repair is the fix native, the
+/// CptnMath's continuous car care: auto-repair is the fix native, the
 /// always-clean is the dirt reset, the decals and the four levels at 0.
 const REMOVE_DECALS_FROM_VEHICLE: u64 = 0x28D1_EA2E_EAD3_4512;
 const SET_VEHICLE_MUD_LEVEL: u64 = 0x9B34_CD75_B2EA_1B68;
 const SET_INTERIOR_DIRT_LEVEL: u64 = 0x5575_CDEB_38C8_B5A0;
 const SET_VEHICLE_WET_LEVEL: u64 = 0x9042_E078_A554_4F60;
-/// palmline's fly/jetpack: gravity off and the camera-rot-directed
+/// CptnMath's fly/jetpack: gravity off and the camera-rot-directed
 /// velocity — different from noclip in that physics and collisions
 /// stay live, the ped really flies.
 const SET_ENTITY_HEADING: u64 = 0xBA3B_9AE4_30D4_63F9;
-/// palmline's story-killable: the persistent-character chain — the
+/// CptnMath's story-killable: the persistent-character chain — the
 /// ped's perschar index, the character's hash, the protection flag.
 const SET_PERSCHAR_CAN_BE_KILLED: u64 = 0x74F8_B4CE_E63F_4C87;
-/// palmline's freecam: a scripted camera of the title, born at the
+/// CptnMath's freecam: a scripted camera of the title, born at the
 /// gameplay camera's place and steered with the fly keys; the player
 /// is frozen while it runs. Perfect recorder companion.
 const CREATE_CAMERA: u64 = 0x15B9_93B9_A832_0786;
@@ -2233,48 +2298,48 @@ const DESTROY_CAM: u64 = 0x2802_AEBA_B198_1F49;
 const SET_FOCUS_POS_AND_VEL: u64 = 0x99BA_BF1D_DA09_1077;
 const CLEAR_FOCUS: u64 = 0x1B6C_1041_7933_5083;
 const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
-/// palmline's ped spawner: the copy-nearest model lookup and the
+/// CptnMath's ped spawner: the copy-nearest model lookup and the
 /// validity checks, the named story characters.
 const IS_MODEL_VALID: u64 = 0xF848_F103_C6D3_7271;
 const IS_MODEL_A_PED: u64 = 0x292E_8225_3C0F_6216;
 const TASK_STAND_STILL: u64 = 0x126C_E6A6_6E64_1EC1;
 const MANDY_MODEL: u64 = 0x9546_0bfd_b390_7738;
 const VICKI_MODEL: u64 = 0x6307_3d1e_e4a0_783a;
-/// palmline's skip checkpoint: the mission script event, submitted
+/// CptnMath's skip checkpoint: the mission script event, submitted
 /// through the event type's record.
 const MISSION_EVENT_TYPE: u64 = 0xB73A_81DD_DB2C_9477;
 const SKIP_STAGE: u64 = 4;
 const SUBMIT_SCRIPT_EVENT: u64 = 0xE220_C232_4E22_7F3C;
 const GET_ID_OF_THIS_THREAD: u64 = 0x9410_969F_AAAD_A3CB;
-/// palmline's personal vehicle: the car put back on its wheels.
+/// CptnMath's personal vehicle: the car put back on its wheels.
 const SET_ON_GROUND_PROPERLY: u64 = 0xFE1F_80AD_8D9C_CCDA;
-/// palmline's TASK_ENTER_VEHICLE (their escort's get-in): ped, vehicle,
+/// CptnMath's TASK_ENTER_VEHICLE (their escort's get-in): ped, vehicle,
 /// timeout ms, seat (-1 driver), speed, flags (1 = warp in).
-/// palmline's punch: away at 18 m/s, up at 7.
+/// CptnMath's punch: away at 18 m/s, up at 7.
 const PUSH: f32 = 18.0;
 const LIFT: f32 = 7.0;
-/// The classification bits of palmline's ESP tags.
+/// The classification bits of CptnMath's ESP tags.
 const ESP_POLICE: u8 = 1;
 const ESP_HOSTILE: u8 = 2;
 const ESP_DEAD: u8 = 4;
-/// palmline's no black bars: the letterbox kill switch is a byte of the
+/// CptnMath's no black bars: the letterbox kill switch is a byte of the
 /// title's data, re-armed every frame. The RVAs are the larp build's —
 /// the code at LETTERBOX_OFF (`mov byte [rip+x], 1; ret` aiming at the
 /// switch) is verified before the first write; another build no-ops.
 const LETTERBOX_OFF: usize = 0x0323_8F10;
 const LETTERBOX_KILL: usize = 0x0801_2A29;
-/// palmline's fast run: the ped component resolver of the larp build
+/// CptnMath's fast run: the ped component resolver of the larp build
 /// (verified by its first eight bytes), the run multiplier's offset in
 /// the component, and the x1.5 they hold it at.
 const PED_COMPONENT_51: usize = 0x04DA_6540;
 const PED_COMPONENT_51_CODE: [u8; 8] = [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D];
-/// palmline's tracker removal (worldsmith by worldsmithh, GPL-3.0-or-later):
+/// CptnMath's tracker removal (worldsmith by worldsmithh, GPL-3.0-or-later):
 /// the vehicle component resolver, the mod-list removal and the look
 /// rebuild of the larp build, each verified by its first bytes — another
-/// build no-ops. The slot lookup palmline calls between them is a
+/// build no-ops. The slot lookup CptnMath calls between them is a
 /// byte-verified identity on this build (`mov [rdx], ecx; ret`), so the
 /// def's own key is the removal slot. The tracker's slot and the advanced
-/// tracker's item hash are palmline's constants.
+/// tracker's item hash are CptnMath's constants.
 const VEH_COMP_OF: usize = 0x04E6_8150;
 const VEH_COMP_OF_CODE: [u8; 8] = [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D];
 const VEH_MOD_REMOVE: usize = 0x0046_91A0;
@@ -2285,9 +2350,9 @@ const TRACKER_SLOT: u32 = 0x8C57_0222;
 const ADVANCED_TRACKER: u32 = 0xBCD8_A25F;
 const RUN_MULTIPLIER: usize = 0x1C0;
 const FAST_RUN_MULT: f32 = 1.5;
-/// The title's own fall damage scale (palmline's FALL_DAMAGE_DEFAULT).
+/// The title's own fall damage scale (CptnMath's FALL_DAMAGE_DEFAULT).
 const FALL_SCALE_DEFAULT: u64 = 15.0f32.to_bits() as u64;
-/// The fall-cancel scale (palmline).
+/// The fall-cancel scale (CptnMath).
 const FALL_SCALE_NONE: u64 = ((-1.0f32).to_bits()) as u64;
 
 /// The vehicle creation request's natives (CptnTrainer's
@@ -2404,7 +2469,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_EVERYONE_IGNORE_PLAYER, &[0]),
         keep: true,
     },
-    // palmline's six stars: the wanted ceiling itself, set once on
+    // CptnMath's six stars: the wanted ceiling itself, set once on
     // toggle (the title keeps it), back to the title's five when off.
     Flag {
         id: "player.stamina",
@@ -2508,7 +2573,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_AMBIENT_PED_DENSITY_MULTIPLIER, &[F1]),
         keep: true,
     },
-    // palmline's bullet mods (worldsmith by worldsmithh, GPL-3.0-or-later):
+    // CptnMath's bullet mods (worldsmith by worldsmithh, GPL-3.0-or-later):
     // the player-index setters the title's own crashing cheat never reaches.
     Flag {
         id: "weapons.explosive_ammo",
@@ -2524,7 +2589,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_FIRE_AMMO, &[0]),
         keep: true,
     },
-    // palmline's see-through me: the ped half transparent; 255 is opaque again.
+    // CptnMath's see-through me: the ped half transparent; 255 is opaque again.
     Flag {
         id: "player.see_through",
         target: NativeTarget::Ped,
@@ -2532,7 +2597,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_ENTITY_ALPHA, &[255, 0]),
         keep: true,
     },
-    // palmline's unflinching: hits, bumps and blasts do not stagger the ped.
+    // CptnMath's unflinching: hits, bumps and blasts do not stagger the ped.
     Flag {
         id: "player.unflinching",
         target: NativeTarget::Ped,
@@ -2540,7 +2605,7 @@ static FLAGS: &[Flag] = &[
         off: (CLEAR_RAGDOLL_BLOCKING_FLAGS, &[ALL_RAGDOLL_BLOCKS]),
         keep: true,
     },
-    // palmline's no fall damage: the scale alone, as their FALL toggle's
+    // CptnMath's no fall damage: the scale alone, as their FALL toggle's
     // ped half (the defense-type modifier is the player half — one native
     // covers what playing meets).
     Flag {
@@ -2550,7 +2615,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_PED_FALL_DAMAGE_SCALE, &[FALL_SCALE_DEFAULT]),
         keep: true,
     },
-    // palmline's damage proofs in one switch: bullets, fire and blasts
+    // CptnMath's damage proofs in one switch: bullets, fire and blasts
     // do not hurt. The granular per-type switches come with the
     // composed-mask work (see FEATURE-PORT.md).
     Flag {
@@ -2560,7 +2625,7 @@ static FLAGS: &[Flag] = &[
         off: (SET_ENTITY_PROOFS, &[0, 0]),
         keep: true,
     },
-    // palmline's continuous vehicle care: the kept-up calls re-run every
+    // CptnMath's continuous vehicle care: the kept-up calls re-run every
     // minute of frames while on — the car you drive repairs itself and
     // stays spotless. Their off calls have no inverse (a repair is a
     // repair); switching off only stops the re-running.
@@ -2578,7 +2643,7 @@ static FLAGS: &[Flag] = &[
         off: (RESET_ALL_VEHICLE_DIRT, &[]),
         keep: true,
     },
-    // palmline's weapons anywhere, the selection half: weapons stay out
+    // CptnMath's weapons anywhere, the selection half: weapons stay out
     // where the title would holster them.
     Flag {
         id: "weapons.anywhere",
@@ -2825,7 +2890,7 @@ struct CallContext {
     args: *mut u64,
     ret: *mut u64,
     count: i32,
-    // palmline's context has the return slots' count here, always 4 —
+    // CptnMath's context has the return slots' count here, always 4 —
     // zeroed before, the natives that respect it answered nothing.
     retc: i32,
     rest: [u32; 22],
@@ -3440,7 +3505,7 @@ impl Game {
                     return Err(missing.into());
                 };
                 // The ceiling follows the slider: six stars needs the
-                // cap raised first (palmline's SET_MAX_WANTED_LEVEL),
+                // cap raised first (CptnMath's SET_MAX_WANTED_LEVEL),
                 // anything lower puts the game's own five back. The cap's
                 // valid range is 0-6 — the old formula passed 10 for the
                 // sixth star, which the title rejected and the star never
@@ -3453,7 +3518,7 @@ impl Game {
                     // SAFETY: forwarded from this function's contract.
                     let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[cap]) };
                 }
-                // The ceiling is also a plain global (palmline reads it
+                // The ceiling is also a plain global (CptnMath reads it
                 // there): written directly, because the native's write
                 // does not always land and the sixth star stayed locked.
                 let _ = mem::write(
@@ -3875,7 +3940,7 @@ impl Game {
                 unsafe { self.perform(&Request::Teleport { to: [x, y, z + by] }, frame) }
             }
             Request::PlayNearest => {
-                // palmline's play-as-nearest: the guards, the closest
+                // CptnMath's play-as-nearest: the guards, the closest
                 // valid ped within 10 m, the switch.
                 // SAFETY: forwarded from this function's contract.
                 unsafe { self.swap_guard()? };
@@ -3919,7 +3984,7 @@ impl Game {
                     // SAFETY: as above.
                     unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
-                // palmline's filter: exists, alive, human, not a story
+                // CptnMath's filter: exists, alive, human, not a story
                 // character — nearest first.
                 let mut picked = None;
                 for (_, entity) in near {
@@ -3995,7 +4060,7 @@ impl Game {
                     return Err(why.into());
                 }
                 // SAFETY: as above.
-                // kerosene's restore order: unhide first, then take
+                // CptnMath's restore order: unhide first, then take
                 // control - the original was invisible, frozen and
                 // collisionless since the swap out.
                 // SAFETY: as above; the reference's two slots first.
@@ -4015,7 +4080,7 @@ impl Game {
                 }
             }
             Request::TeleportObjective => {
-                // palmline's route end: the first mission GPS slot with
+                // CptnMath's route end: the first mission GPS slot with
                 // a route, its end point — then the teleport's own way.
                 let yes = |s: u64| {
                     // SAFETY: forwarded from this function's contract.
@@ -4044,7 +4109,7 @@ impl Game {
                     )
                 }?;
                 let _ = out;
-                // palmline's unpacking: x, y and z as the Vector3 slots
+                // CptnMath's unpacking: x, y and z as the Vector3 slots
                 // hold them, low half first.
                 let v = [
                     f32::from_bits(at[0] as u32),
@@ -4058,7 +4123,7 @@ impl Game {
                 unsafe { self.perform(&Request::Teleport { to: v }, frame) }
             }
             Request::NukeWaypoint => {
-                // palmline's nuke: never closer than 150 m, the centre
+                // CptnMath's nuke: never closer than 150 m, the centre
                 // and eight around at 15 m, type 55 at scale 10.
                 // SAFETY: forwarded from this function's contract.
                 let active =
@@ -4120,7 +4185,7 @@ impl Game {
                         (x + 15.0 * c, y + 15.0 * s)
                     };
                     let at_xy = u64::from(sx.to_bits()) | u64::from(sy.to_bits()) << 32;
-                    // SAFETY: as above; palmline's exact slot list.
+                    // SAFETY: as above; CptnMath's exact slot list.
                     if unsafe {
                         self.native(
                             ADD_EXPLOSION,
@@ -4145,7 +4210,7 @@ impl Game {
                 ))
             }
             Request::NudgeForward | Request::NudgeUp => {
-                // palmline's nudges: the camera's yaw for forward,
+                // CptnMath's nudges: the camera's yaw for forward,
                 // straight up for the other — the teleport path takes
                 // the vehicle along.
                 let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
@@ -4169,7 +4234,7 @@ impl Game {
                 unsafe { self.perform(&Request::Teleport { to }, frame) }
             }
             Request::BringNearestVehicle => {
-                // palmline's bring-nearest: the closest vehicle within
+                // CptnMath's bring-nearest: the closest vehicle within
                 // 60 m put 3 m ahead of the player, on its wheels.
                 let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
                     .filter(|&p| p > 0x10000)
@@ -4222,7 +4287,7 @@ impl Game {
                 let Some((d, h)) = best else {
                     return Err("no vehicle within 60 m".into());
                 };
-                // 3 m ahead, the camera's yaw — palmline's drop.
+                // 3 m ahead, the camera's yaw — CptnMath's drop.
                 // SAFETY: as above.
                 let yaw = unsafe { self.native(GET_GAMEPLAY_CAM_ROT, &[2]) }
                     .ok()
@@ -4241,7 +4306,7 @@ impl Game {
                         &[h[0], h[1], xy, u64::from(to[2].to_bits()), 0, 0, 0, 1, 0],
                     )
                 };
-                // SAFETY: as above; palmline puts it on its wheels.
+                // SAFETY: as above; CptnMath puts it on its wheels.
                 let _ = unsafe { self.native(SET_ON_GROUND_PROPERLY, &[h[0], h[1]]) };
                 Ok(format!(
                     "The nearest vehicle ({d:.0} m away) is in front of you."
@@ -4398,7 +4463,7 @@ impl Game {
                 ))
             }
             Request::SaveSlot(i) => {
-                // palmline's multi-slot save: the player's place and
+                // CptnMath's multi-slot save: the player's place and
                 // facing, written through to the settings file.
                 let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA)
                     .filter(|&p| p > 0x10000)
@@ -4438,7 +4503,7 @@ impl Game {
                 }
             }
             Request::SkipCheckpoint => {
-                // palmline's mission skip: the script event submitted
+                // CptnMath's mission skip: the script event submitted
                 // inside a thread whose program owns the event type —
                 // the payload's first slot is the stage-skip code, the
                 // player bitmask its target.
@@ -4477,7 +4542,7 @@ impl Game {
             }
             Request::SpawnGuards(count) => {
                 // The bodyguards are the nearest real people, converted:
-                // palmline spawns theirs through the script tasks, which
+                // CptnMath spawns theirs through the script tasks, which
                 // only answer on the game's own script threads — the
                 // title's main thread, where the trainer's hook runs,
                 // never sees the tasks complete. Conversion needs no
@@ -4501,7 +4566,7 @@ impl Game {
                     return Err("the ped pool does not read".into());
                 };
                 // Nearest first within 30 m: exists, alive, human, not a
-                // player, not a mission entity — palmline's filter, and
+                // player, not a mission entity — CptnMath's filter, and
                 // not already one of ours.
                 let mut near: Vec<(f32, [u64; 2])> = Vec::new();
                 let ours: Vec<[u64; 2]> = GUARDS_LIST
@@ -4545,7 +4610,7 @@ impl Game {
                 if near.is_empty() {
                     return Err("nobody near enough to recruit (30 m)".into());
                 }
-                // palmline's squad semantics: recruiting replaces — the
+                // CptnMath's squad semantics: recruiting replaces — the
                 // standing guards are dismissed first, so picking a new
                 // count never stacks or blocks.
                 let old_guards =
@@ -4576,7 +4641,7 @@ impl Game {
                 }
                 let mut made = 0;
                 for (_, h) in near.into_iter().take(count) {
-                    // SAFETY: as above; palmline's exact configuration.
+                    // SAFETY: as above; CptnMath's exact configuration.
                     unsafe { self.setup_guard(h) };
                     GUARDS_LIST
                         .lock()
@@ -4589,7 +4654,7 @@ impl Game {
                 ))
             }
             Request::SpawnPeds { model, count, kind } => {
-                // palmline's validity gate: a model that is a ped here.
+                // CptnMath's validity gate: a model that is a ped here.
                 // SAFETY: forwarded from this function's contract.
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
@@ -4621,7 +4686,7 @@ impl Game {
                 let Some(model) = self.nearest_ped_model() else {
                     return Err("nobody near enough to copy".into());
                 };
-                // palmline's validity gate, as the spawner's own.
+                // CptnMath's validity gate, as the spawner's own.
                 // SAFETY: forwarded from this function's contract.
                 let valid = [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| {
                     unsafe { self.native(id, &[model]) }.is_ok_and(|r| r[0] & 0xff != 0)
@@ -4647,7 +4712,7 @@ impl Game {
                 if list.is_empty() {
                     return Err("no bodyguards out".into());
                 }
-                // palmline's dismissal is a script-thread affair: the
+                // CptnMath's dismissal is a script-thread affair: the
                 // ungroup, the task clear and the delete only bite from
                 // the title's own scripts — the main-thread delete the
                 // trainer first had left every guard standing.
@@ -4673,7 +4738,7 @@ impl Game {
                         if !exists {
                             continue;
                         }
-                        // palmline's exact sequence: out of the player's
+                        // CptnMath's exact sequence: out of the player's
                         // group, tasks cleared, reset, mission entity,
                         // delete by guid pointer.
                         ctx.native(GROUP_REMOVE, &[me[0], me[1], ped[0], ped[1], 1, 1]);
@@ -4692,7 +4757,7 @@ impl Game {
                 Ok(format!("{n} bodyguard(s) dismissed."))
             }
             Request::MakeMine => {
-                // palmline's claim: the car the player is in, else the
+                // CptnMath's claim: the car the player is in, else the
                 // closest one — the guid kept for the recall.
                 // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
@@ -4721,13 +4786,13 @@ impl Game {
                 let Some(p) = self.entity_pos(ped_ptr) else {
                     return Err("the local ped has no position".into());
                 };
-                // palmline's spot: five meters ahead, the facing read
+                // CptnMath's spot: five meters ahead, the facing read
                 // from the ped's own memory at +0x50.
                 let rot = mem::read_vec(ped_ptr + 0x50, 8)
                     .map(|b| {
                         let x = f32::from_le_bytes(b[0..4].try_into().unwrap_or([0; 4]));
                         let y = f32::from_le_bytes(b[4..8].try_into().unwrap_or([0; 4]));
-                        // palmline normalizes the facing before scaling —
+                        // CptnMath normalizes the facing before scaling —
                         // the raw vector is not always unit length.
                         let len = x.hypot(y);
                         if len > 0.001 {
@@ -4738,7 +4803,7 @@ impl Game {
                     })
                     .unwrap_or([0.0, 1.0]);
                 let to = [p[0] + rot[0] * 5.0, p[1] + rot[1] * 5.0, p[2] + 0.5];
-                // Already here? palmline refuses the pointless move —
+                // Already here? CptnMath refuses the pointless move —
                 // the car's place straight from the title, one call.
                 // SAFETY: as above; the coordinates native with its flag.
                 if let Ok(q) = unsafe { self.native(GET_ENTITY_COORDS, &[v[0], v[1], 0]) } {
@@ -4759,7 +4824,7 @@ impl Game {
                         &[v[0], v[1], place[0], place[1], 0, 0, 0, 1, 0],
                     )
                 }?;
-                // SAFETY: as above; palmline's settling on the wheels.
+                // SAFETY: as above; CptnMath's settling on the wheels.
                 let _ = unsafe { self.native(SET_ON_GROUND_PROPERLY, &[v[0], v[1], 0, 0, 0]) };
                 Ok("Your car is here.".into())
             }
@@ -4776,7 +4841,7 @@ impl Game {
                 }
             }
             Request::RemoveTracker => {
-                // palmline's tracker removal (worldsmith by worldsmithh,
+                // CptnMath's tracker removal (worldsmith by worldsmithh,
                 // GPL-3.0-or-later): the closest vehicle's component mod
                 // list walked, every tracker def taken out by the title's
                 // own removal, the look rebuilt so the change shows. The
@@ -4811,7 +4876,7 @@ impl Game {
                 let Some(slots) = self.pool_slots(capacity, slots_addr) else {
                     return Err("the vehicle pool does not read".into());
                 };
-                // palmline's nearest-in-4m: the car the player sits in or
+                // CptnMath's nearest-in-4m: the car the player sits in or
                 // stands next to.
                 let mut best: Option<(f32, usize)> = None;
                 for (i, &slot) in slots.iter().enumerate() {
@@ -4867,7 +4932,7 @@ impl Game {
                         continue;
                     }
                     // SAFETY: the byte-verified removal of the title, with
-                    // the def's own key as palmline resolves it.
+                    // the def's own key as CptnMath resolves it.
                     unsafe {
                         let f: unsafe extern "win64" fn(usize, u32) =
                             std::mem::transmute(self.base + VEH_MOD_REMOVE);
@@ -4878,7 +4943,7 @@ impl Game {
                 if removed == 0 {
                     return Err("this car has no tracker".into());
                 }
-                // SAFETY: the byte-verified rebuild, palmline's slots.
+                // SAFETY: the byte-verified rebuild, CptnMath's slots.
                 unsafe {
                     let f: unsafe extern "win64" fn(usize, usize, u32, usize) -> usize =
                         std::mem::transmute(self.base + VEH_MOD_REBUILD);
@@ -4895,7 +4960,7 @@ impl Game {
                 })
             }
             Request::VehicleDoors => {
-                // palmline's doors: one open door shuts them all,
+                // CptnMath's doors: one open door shuts them all,
                 // otherwise every door opens.
                 // SAFETY: forwarded from this function's contract.
                 let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
@@ -4930,12 +4995,12 @@ impl Game {
                     return Err("no player reference".into());
                 }
                 if !on {
-                    // SAFETY: as above; palmline's task clear stops the driving.
+                    // SAFETY: as above; CptnMath's task clear stops the driving.
                     let _ = unsafe { self.native(CLEAR_PED_TASKS, &[me[0], me[1], 1, 0]) };
                     AUTOPILOT.store(false, Ordering::Relaxed);
                     return Ok("Autopilot off.".into());
                 }
-                // palmline's autopilot: the waypoint's place, the car the
+                // CptnMath's autopilot: the waypoint's place, the car the
                 // player is using, the driving task at 30 m/s careful.
                 // SAFETY: as above; both take no arguments.
                 let (active, coords) = unsafe {
@@ -4962,7 +5027,7 @@ impl Game {
                 let xy = u64::from(to[0].to_bits()) | (u64::from(to[1].to_bits()) << 32);
                 let z = u64::from(to[2].to_bits());
                 let f = |x: f32| u64::from(x.to_bits());
-                // SAFETY: as above; palmline's exact argument list.
+                // SAFETY: as above; CptnMath's exact argument list.
                 let _ = unsafe {
                     self.native(
                         TASK_VEHICLE_DRIVE_TO_DESTINATION,
@@ -5014,7 +5079,7 @@ impl Game {
                     .contains(id);
                 let (hash, args) = if on { f.on } else { f.off };
                 // The player-index natives (explosive / fire ammo, regen)
-                // are palmline's: run inside a script thread with
+                // are CptnMath's: run inside a script thread with
                 // GET_PLAYER_INDEX's index — called from the main thread
                 // with another index they took the game down.
                 if matches!(f.target, NativeTarget::Player) {
@@ -5033,14 +5098,14 @@ impl Game {
                         if on { "on" } else { "off" }
                     ));
                 }
-                // palmline's see-through off is the title's own reset,
+                // CptnMath's see-through off is the title's own reset,
                 // not a forced 255.
                 if id == "player.see_through" && !on {
                     // SAFETY: forwarded from this function's contract.
                     return unsafe { self.native_on(f.target, RESET_ENTITY_ALPHA, &[]) }
                         .map(|_| format!("{id} off"));
                 }
-                // palmline's weapons anywhere runs on a script thread
+                // CptnMath's weapons anywhere runs on a script thread
                 // like every native of theirs, and only re-enables the
                 // selection when the title disabled it — the main-thread
                 // call the trainer first made never bit.
@@ -5056,7 +5121,7 @@ impl Game {
                         if disabled {
                             let _ = ctx.native(ENABLE_WEAPON_SELECTION, &[me[0], me[1], 0]);
                         }
-                        // palmline's ARMED half the trainer missed:
+                        // CptnMath's ARMED half the trainer missed:
                         // selection alone leaves the trigger locked in
                         // restricted areas — firing is re-enabled too.
                         if let Some(p) = ctx.native(GET_PLAYER_INDEX, &[]) {
@@ -5199,7 +5264,7 @@ impl Game {
                 // frame through `work`.
                 *REVEAL.lock().unwrap_or_else(|e| e.into_inner()) = Reveal { passes };
                 Ok(format!(
-                    "map reveal{}: the CE grid's {} points on one layer, 200 a frame",
+                    "map reveal{}: the grid's {} points on one layer, 200 a frame",
                     if hid_all { " (hide_fow called)" } else { "" },
                     305 * 305,
                 ))
@@ -5422,7 +5487,7 @@ impl Game {
     }
 
     /// Sets the bank balance to `total` by writing the inventory's own
-    /// cash items (Kerosene's validated walk), then reads the balance
+    /// cash items (CptnMath's validated walk), then reads the balance
     /// back through the title's stat engine. The HUD's update message
     /// is deliberately not posted for the bank: the screens showed
     /// about double the balance when it was — the title redraws it on
@@ -5437,7 +5502,7 @@ impl Game {
         let wallet = Wallet::checked(self.base, self.size as u32)?;
         // SAFETY: forwarded from this function's contract; the walk is
         // fed the player's physical entity, the object family it
-        // understands (Kerosene's guardedPed, exact).
+        // understands (CptnMath's guardedPed, exact).
         let (before, after) = unsafe { wallet.set_bank(total) }?;
         BANK.store(after, Ordering::Relaxed);
         log(&format!(
@@ -6095,10 +6160,10 @@ impl Game {
 
     /// The table's clear area, ported call for call: the local ped's
 
-/// palmline's freecam frame, exact — inside a script thread of the
+/// CptnMath's freecam frame, exact — inside a script thread of the
 /// title, where the camera natives are safe: birth at the gameplay
 /// camera, rotation following it, the fly keys moving it while they
-/// are held, the world streamed around it. palmline by worldsmithh,
+/// are held, the world streamed around it. CptnMath by worldsmithh,
 /// GPL-3.0-or-later.
 fn freecam_job(ctx: &scriptthread::Ctx) {
     FREECAM_QUEUED.store(false, Ordering::Relaxed);
@@ -6116,7 +6181,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     let me = [me[0], me[1]];
     let mut cam = FREECAM_CAM.load(Ordering::Relaxed);
     if cam == 0 {
-        // palmline's birth: at the gameplay camera, the entity frozen,
+        // CptnMath's birth: at the gameplay camera, the entity frozen,
         // scripted rendering on.
         let Some(at) = nat(GET_GAMEPLAY_CAM_COORD, &[])
             .map(|r| [r[0] as u32, (r[0] >> 32) as u32, r[1] as u32].map(f32::from_bits))
@@ -6178,7 +6243,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // Mark the camera for re-birth: when the transition ends the
         // title has torn the scripted camera down, and writing the dead
         // handle next frame is the crash. The re-birth at the gameplay
-        // camera is palmline's own recovery.
+        // camera is CptnMath's own recovery.
         if cam != 0 {
             FREECAM_CAM.store(0, Ordering::Relaxed);
             log("freecam: transition, the camera is reborn after it");
@@ -6243,17 +6308,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
     let xy = u64::from(at.0[0].to_bits()) | (u64::from(at.0[1].to_bits()) << 32);
     nat(SET_CAM_COORD, &[cam, xy, u64::from(at.0[2].to_bits()), 0]);
-    // palmline keeps the world streamed around the camera.
+    // CptnMath keeps the world streamed around the camera.
     nat(SET_FOCUS_POS_AND_VEL, &[xy, u64::from(at.0[2].to_bits()), 0, 0]);
 }
 
-    /// palmline's freecam off: the scripted rendering and the camera
+    /// CptnMath's freecam off: the scripted rendering and the camera
     /// destroyed, the focus cleared, the frozen entity released.
     ///
     /// # Safety
     /// On the title's thread, from the deferred call.
     unsafe fn freecam_off(&self) {
-        // palmline runs every camera native on a script thread — the
+        // CptnMath runs every camera native on a script thread — the
         // main-thread calls the trainer first made took the game down.
         if scriptthread::open() {
             scriptthread::post(Want::Any, |ctx| {
@@ -6279,7 +6344,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// palmline's freecam, exact: a scripted camera born at the
+    /// CptnMath's freecam, exact: a scripted camera born at the
     /// gameplay camera, following its rotation, moved with the fly
     /// keys while the menu is closed; the player (or his vehicle) is
     /// frozen for the flight.
@@ -6300,7 +6365,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             log("freecam: turned off, the script threads are not hooked");
             return;
         }
-        // palmline's architecture: every camera native inside a script
+        // CptnMath's architecture: every camera native inside a script
         // thread. One job in the queue at a time — the moves are
         // absolute, a skipped tick is no loss.
         if !FREECAM_QUEUED.swap(true, Ordering::Relaxed) {
@@ -6311,7 +6376,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
 
-    /// palmline's story characters killable: the peds nearby that are
+    /// CptnMath's story characters killable: the peds nearby that are
     /// persistent characters get their protection flag lifted — the
     /// toggle off puts it back for every character it turned. Their
     /// exact chain: ped -> perschar index -> character hash -> flag.
@@ -6320,7 +6385,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// On the title's thread, from the deferred call.
     unsafe fn killable_tick(&self) {
         if !KILLABLE_ON.load(Ordering::Relaxed) {
-            // palmline's restore: every character turned is protected
+            // CptnMath's restore: every character turned is protected
             // again, once, when the toggle goes off.
             let back =
                 std::mem::take(&mut *KILLABLE_LIST.lock().unwrap_or_else(|e| e.into_inner()));
@@ -6351,7 +6416,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if h[0] == 0 {
                 continue;
             }
-            // palmline's chain: the perschar index behind the ped,
+            // CptnMath's chain: the perschar index behind the ped,
             // then the character hash — zero means not a story ped.
             // SAFETY: as above.
             let story = unsafe { self.native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &[h[0], h[1]]) }
@@ -6360,7 +6425,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .and_then(|r| unsafe { self.native(GET_PERSCHAR_INFO_HASH, &[r[0], r[1]]) }.ok())
                 .map_or(0, |r| r[0] & 0xffff_ffff);
             if story != 0 && !made.contains(&story) {
-                // SAFETY: as above; palmline's flag lift.
+                // SAFETY: as above; CptnMath's flag lift.
                 let _ = unsafe { self.native(SET_PERSCHAR_CAN_BE_KILLED, &[story, 1]) };
                 made.push(story);
             }
@@ -6368,7 +6433,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         *KILLABLE_LIST.lock().unwrap_or_else(|e| e.into_inner()) = made;
     }
 
-    /// palmline's fly/jetpack, exact: gravity and ragdoll off while it
+    /// CptnMath's fly/jetpack, exact: gravity and ragdoll off while it
     /// is on, the camera rotation steers the velocity, W/S forward,
     /// D/A strafe, Space/Ctrl up and down, Shift a x3 boost — physics
     /// and collisions stay live, unlike noclip. In a car or with
@@ -6387,7 +6452,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
         let restore = |pinned: bool| {
             if pinned {
-                // SAFETY: as above; palmline's jet_off.
+                // SAFETY: as above; CptnMath's jet_off.
                 let _ = unsafe { self.native(SET_PED_GRAVITY, &[me[0], me[1], 1]) };
                 // SAFETY: as above.
                 let _ = unsafe { self.native(SET_PED_CAN_RAGDOLL, &[me[0], me[1], 1]) };
@@ -6397,7 +6462,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             restore(FLY_PINNED.swap(false, Ordering::Relaxed));
             return;
         }
-        // palmline's guard: not in a vehicle, not under noclip.
+        // CptnMath's guard: not in a vehicle, not under noclip.
         // SAFETY: as above.
         let in_car = unsafe { self.native(GET_VEHICLE_PED_IS_IN, &[me[0], me[1], 0]) }
             .is_ok_and(|v| v[0] != 0);
@@ -6453,7 +6518,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             speed * (f3[i] * fwd + r3[i] * right + if i == 2 { up } else { 0.0 })
         });
         if fwd != 0.0 {
-            // SAFETY: as above; palmline faces the flight.
+            // SAFETY: as above; CptnMath faces the flight.
             let _ = unsafe {
                 self.native(
                     SET_ENTITY_HEADING,
@@ -6461,7 +6526,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )
             };
         }
-        // palmline's vector packing: x/y in the low slot, z in the high.
+        // CptnMath's vector packing: x/y in the low slot, z in the high.
         let xy = u64::from(v[0].to_bits()) | (u64::from(v[1].to_bits()) << 32);
         // SAFETY: as above; the velocity is a vector.
         let _ = unsafe {
@@ -6473,7 +6538,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
 
-    /// palmline's continuous car care: the fix on a slow cadence, the
+    /// CptnMath's continuous car care: the fix on a slow cadence, the
     /// clean every frame — both on the car the player is using.
     ///
     /// # Safety
@@ -6520,7 +6585,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .unwrap_or_else(|e| e.into_inner())
             .contains("vehicle.god");
         if (CAR_FIX_ON.load(Ordering::Relaxed) || god) && frame.is_multiple_of(60) {
-            // SAFETY: as above; palmline's repair, once a second.
+            // SAFETY: as above; CptnMath's repair, once a second.
             let _ = unsafe { self.native(SET_VEHICLE_FIXED, &[car[0], car[1]]) };
         }
         if god && frame.is_multiple_of(60) {
@@ -6547,7 +6612,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         }
         if CAR_CLEAN_ON.load(Ordering::Relaxed) || god {
-            // SAFETY: as above; palmline's sticky clean.
+            // SAFETY: as above; CptnMath's sticky clean.
             let _ = unsafe { self.native(RESET_ALL_VEHICLE_DIRT, &[car[0], car[1]]) };
             // SAFETY: as above.
             let _ = unsafe { self.native(REMOVE_DECALS_FROM_VEHICLE, &[car[0], car[1]]) };
@@ -6563,7 +6628,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// palmline's scriptspawn machine, once a frame while jobs wait:
+    /// CptnMath's scriptspawn machine, once a frame while jobs wait:
     /// the submits and the polls themselves run inside the title's
     /// script threads (posted with [`scriptthread::post`]) — this only
     /// collects their answers and configures the landed peds.
@@ -6732,7 +6797,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         continue;
                     }
                     if waiting.is_none() {
-                        // palmline's poll, posted to the owning thread:
+                        // CptnMath's poll, posted to the owning thread:
                         // a done task (status 5) gives up its entity
                         // after the pin is released in there.
                         let (tx, rx) = std::sync::mpsc::channel();
@@ -6746,7 +6811,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                 }
                                 let mut h = holder;
                                 // SAFETY: the title's own unpin at its
-                                // fixed place, palmline's exact use.
+                                // fixed place, CptnMath's exact use.
                                 let unpin: unsafe extern "win64" fn(*mut u64) = unsafe {
                                     std::mem::transmute(ctx.base() + TASK_UNPIN_RVA as usize)
                                 };
@@ -6783,7 +6848,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
 
-    /// palmline's dress_default (their outfit.rs): the model's first
+    /// CptnMath's dress_default (their outfit.rs): the model's first
     /// outfit is requested for the ped through the outfit task — the
     /// keyless restore, where no exact piece keys exist. The model's
     /// outfit table is read through the title's own accessor.
@@ -6791,12 +6856,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// # Safety
     /// On the title's thread, from the deferred call.
     unsafe fn dress_default_start(&self, ped: [u64; 2], model: u64, frame: u64) -> Result<String, String> {
-        // palmline's MODEL_OUTFITS call: the title's own accessor, run
+        // CptnMath's MODEL_OUTFITS call: the title's own accessor, run
         // here as their gamethread call does — the table is the game's
         // data, the reads go through the crash-proof memory layer.
         let f: unsafe extern "win64" fn(u64, u64) -> u64 =
             unsafe { std::mem::transmute(self.base + MODEL_OUTFITS_RVA as usize) };
-        // SAFETY: palmline's exact call shape, in production in their
+        // SAFETY: CptnMath's exact call shape, in production in their
         // dress_default; a wrong answer reads as an empty table below,
         // which is an error string rather than a crash.
         let table = unsafe { f(model, 0) } as usize;
@@ -6821,7 +6886,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     script_program(block).ok_or("the script program did not answer".to_string())?;
                 let token = task_token(prog, OUTFIT_TASK)
                     .ok_or("the script program has no outfit task type".to_string())?;
-                // palmline's request cells: the ped, the outfit id, a
+                // CptnMath's request cells: the ped, the outfit id, a
                 // zero, the token.
                 let cells = [ped[0], ped[1], u64::from(outfit), 0, u64::from(token)];
                 let ret = ctx
@@ -6833,7 +6898,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
                 let mut holder = [0u64; 4];
                 // SAFETY: the title's own pin at its fixed place,
-                // palmline's exact use; the holder outlives the call.
+                // CptnMath's exact use; the holder outlives the call.
                 let pin: unsafe extern "win64" fn(*mut u64, u64) =
                     unsafe { std::mem::transmute(ctx.base() + TASK_PIN_RVA as usize) };
                 // SAFETY: as above.
@@ -6862,7 +6927,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
     /// The dress machine's poll, driven next to the spawns': the same
-    /// submit/poll shapes, then palmline's apply-and-release on the
+    /// submit/poll shapes, then CptnMath's apply-and-release on the
     /// owning thread once the outfit object lands.
     ///
     /// # Safety
@@ -6921,7 +6986,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             log("outfit dress: the game refused the outfit request");
                             continue;
                         }
-                        // palmline's apply-and-release, on the thread
+                        // CptnMath's apply-and-release, on the thread
                         // that owns the task — the object is handed to
                         // the ped, then the object itself is let go.
                         scriptthread::post(scriptthread::Want::Thread(thread), move |ctx| {
@@ -6991,7 +7056,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         *jobs = keep;
     }
 
-    /// palmline's ped creation, posted to a script thread whose
+    /// CptnMath's ped creation, posted to a script thread whose
     /// program owns the ped task type: the token walk, the create
     /// command, the pin — nothing of it answers on the main thread,
     /// so nothing of it runs here. The job's channel lands in
@@ -7007,7 +7072,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     script_program(block).ok_or("the script program did not answer".to_string())?;
                 let token = task_token(prog, PED_TASK)
                     .ok_or("no ped task type in this script program".to_string())?;
-                // palmline's golden-angle ring around the player, the
+                // CptnMath's golden-angle ring around the player, the
                 // ground probed at the spot so the ped does not land
                 // under a slope or a not-yet-streamed floor.
                 let a = i as f32 * 2.399_963;
@@ -7032,7 +7097,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 } else {
                     p[2] + 1.0
                 };
-                // palmline's exact cell list.
+                // CptnMath's exact cell list.
                 let cells = [
                     model,
                     xy,
@@ -7057,7 +7122,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
                 let mut holder = [0u64; 4];
                 // SAFETY: the title's own pin at its fixed place,
-                // palmline's exact use; the holder outlives the call.
+                // CptnMath's exact use; the holder outlives the call.
                 let pin: unsafe extern "win64" fn(*mut u64, u64) =
                     unsafe { std::mem::transmute(ctx.base() + TASK_PIN_RVA as usize) };
                 // SAFETY: as above.
@@ -7085,7 +7150,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             });
     }
 
-    /// palmline's copy-nearest: the closest ped's model key, read from
+    /// CptnMath's copy-nearest: the closest ped's model key, read from
     /// its memory (the model is at the entity's +0x20, key at +0x60).
     fn nearest_ped_model(&self) -> Option<u64> {
         let ped_ptr = mem::read_u64(self.base + LOCAL_PED_RVA).filter(|&p| p > 0x10000)? as usize;
@@ -7108,7 +7173,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if d >= 60.0 || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
-            // palmline's exact chain: the model pointer at +0x20, the
+            // CptnMath's exact chain: the model pointer at +0x20, the
             // key at its +0x60.
             let Some(m) = mem::read_u64(entity + 0x20).filter(|&v| v > 0x10000) else {
                 continue;
@@ -7121,7 +7186,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         best.map(|(_, k)| k)
     }
 
-    /// palmline's plain spawn: the ped stands its ground (kept on
+    /// CptnMath's plain spawn: the ped stands its ground (kept on
     /// task), a cop is armed — then let go, the world's own.
     ///
     /// # Safety
@@ -7143,7 +7208,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's enemy: the assault loadout, then combat against the
+    /// CptnMath's enemy: the assault loadout, then combat against the
     /// player — the arena improvised.
     ///
     /// # Safety
@@ -7166,7 +7231,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 ],
             )
         };
-        // palmline's keep-task so the fight survives the spawn.
+        // CptnMath's keep-task so the fight survives the spawn.
         // SAFETY: as above.
         let _ = unsafe {
             self.native(
@@ -7186,7 +7251,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's bodyguard configuration, exact: mission entity, the
+    /// CptnMath's bodyguard configuration, exact: mission entity, the
     /// combat and accuracy strings, the player's own group joined —
     /// the group is what makes them follow, on foot and into cars —
     /// then armed with the assault loadout and let go.
@@ -7204,7 +7269,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
         let h = |s: &str| u64::from(joaat(s));
         let f = |x: f32| u64::from(x.to_bits());
-        // palmline's unfreeze first: no waiting on the collision.
+        // CptnMath's unfreeze first: no waiting on the collision.
         e(0x09FD_360B_8BF3_4B0C, &[1]);
         e(0xF7D1_A791_23E6_3D77, &[1, 1]);
         e(0x3AF3_ADE1_3DC2_D490, &[0]);
@@ -7216,7 +7281,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         e(0x6DD4_FCE4_5896_28AC, &[0, 0]);
         e(0xEE48_4EF5_2885_1B79, &[f(2.0)]);
         e(0x7D62_226D_37F5_8B53, &[h("rel_player_ally")]);
-        // palmline's combat attributes: can use cover, not defensive.
+        // CptnMath's combat attributes: can use cover, not defensive.
         e(0xF86A_1FE6_6088_6B8C, &[7, 1]);
         e(0xF86A_1FE6_6088_6B8C, &[8, 0]);
         e(0x9268_240B_6075_56B2, &[0]);
@@ -7235,7 +7300,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let _ = unsafe { self.native(0x4E6F_915D_5756_A313, &[group[0], group[1], 1]) };
         e(0x4C0D_B9B8_D1D0_BDBF, &[group[0], group[1], 1]);
         e(0xBF11_3FA5_B6CE_F325, &[1]);
-        // palmline's relationships: the player's allies hate the
+        // CptnMath's relationships: the player's allies hate the
         // player's enemies, both ways.
         for enemy in ["rel_player_enemy", "hates_player"] {
             // SAFETY: as above.
@@ -7268,7 +7333,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let _ =
                 unsafe { self.native(0xAB68_83F3_5209_6D4D, &[ped[0], ped[1], w, 1, 0, 0, 0, 4]) };
         }
-        // palmline's let-go: the ped is the world's now, the title
+        // CptnMath's let-go: the ped is the world's now, the title
         // cleans it up when it is far.
         let mut gone = ped;
         // SAFETY: as above; the native takes the guid by pointer.
@@ -7280,7 +7345,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         };
     }
 
-    /// palmline's riot: every couple of seconds the people within 40 m
+    /// CptnMath's riot: every couple of seconds the people within 40 m
     /// — never the player, never a mission entity — are armed and set
     /// on each other, a dozen new rioters a pass; off, the turned ones
     /// are calmed. Chaos without a spawn: the crowd is the city's own.
@@ -7290,7 +7355,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     unsafe fn riot_tick(&self, frame: u64) {
         let on = RIOT_ON.load(Ordering::Relaxed);
         if !on {
-            // The calm-down: palmline clears the combat task of every
+            // The calm-down: CptnMath clears the combat task of every
             // ped it turned, once, when the toggle goes off.
             let calm = std::mem::take(&mut *RIOTERS.lock().unwrap_or_else(|e| e.into_inner()));
             for p in calm {
@@ -7328,7 +7393,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: as above.
             unsafe { self.native(hash, args) }.is_ok_and(|r| r[0] & 0xff != 0)
         };
-        // palmline's filter: exists, alive, human, not a player, within
+        // CptnMath's filter: exists, alive, human, not a player, within
         // 40 m, not a mission entity — the crowd.
         let mut crowd: Vec<[u64; 2]> = Vec::new();
         for (i, &slot) in slots.iter().enumerate() {
@@ -7365,7 +7430,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if crowd.len() < 2 {
             return;
         }
-        // palmline's pairing: each new rioter fights another of the
+        // CptnMath's pairing: each new rioter fights another of the
         // crowd, picked away from itself; a dozen new ones a pass.
         let old: Vec<[u64; 2]> = RIOTERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let turn = frame as usize;
@@ -7378,7 +7443,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         {
             let t = crowd[(i + 1 + turn % (crowd.len() - 1)) % crowd.len()];
             let (lo, loadout) = (u64::from(joaat("lo_criminal")), u64::from(joaat("loadout")));
-            // SAFETY: as above; palmline's exact armament and task.
+            // SAFETY: as above; CptnMath's exact armament and task.
             let _ = unsafe { self.native(GIVE_WEAPON_COLLECTION, &[h[0], h[1], lo, loadout]) };
             // SAFETY: as above.
             let _ = unsafe {
@@ -7394,13 +7459,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if !made.is_empty() {
             let mut all = RIOTERS.lock().unwrap_or_else(|e| e.into_inner());
             all.extend(made);
-            // palmline's cap: 200 tracked, the oldest forgotten.
+            // CptnMath's cap: 200 tracked, the oldest forgotten.
             let extra = all.len().saturating_sub(200);
             all.drain(..extra);
         }
     }
 
-    /// palmline's body-switch guards: no switch while one goes on, in
+    /// CptnMath's body-switch guards: no switch while one goes on, in
     /// a cutscene, on a mission's GPS route or in a car.
     ///
     /// # Safety
@@ -7416,7 +7481,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if yes(IS_CUTSCENE_PLAYING, &[]) || yes(IS_SCREEN_FADED_OUT, &[]) {
             return Err("not during a cutscene".into());
         }
-        // palmline's mission slots: a route in one is a mission going on.
+        // CptnMath's mission slots: a route in one is a mission going on.
         if [1u64, 2, 3]
             .iter()
             .any(|&s| yes(HAS_ROUTE_IN_GPS_SLOT, &[s]))
@@ -7436,13 +7501,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         Ok(())
     }
 
-    /// palmline's become: the target stepped aside of the player, then
+    /// CptnMath's become: the target stepped aside of the player, then
     /// the title's own player-to-ped switch; true when the ped answers
     /// as the player afterwards.
     ///
     /// # Safety
     /// On the title's thread, from the deferred call.
-    /// palmline's swap.rs busy(): every state in which a body change
+    /// CptnMath's swap.rs busy(): every state in which a body change
     /// corrupts the title. In a vehicle is the crash the user hit —
     /// CHANGE_PLAYER_TO_PED while seated tears the possession state.
     unsafe fn swap_busy(&self, me: [u64; 2]) -> Option<&'static str> {
@@ -7470,7 +7535,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if unsafe { self.swap_busy(me) }.is_some() {
             return false;
         }
-        // palmline's side step: 1.5 m off the player's own position,
+        // CptnMath's side step: 1.5 m off the player's own position,
         // packed as the title's Vector3 slots are.
         let side_xy = u64::from(1.5f32.to_bits());
         // SAFETY: forwarded from this function's contract.
@@ -7480,7 +7545,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 &[me[0], me[1], side_xy, 0],
             )
         } {
-            // SAFETY: as above; palmline's exact slot list.
+            // SAFETY: as above; CptnMath's exact slot list.
             let _ = unsafe {
                 self.native(
                     SET_ENTITY_COORDS,
@@ -7510,15 +7575,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // SAFETY: as above; GET_PLAYER_INDEX takes no arguments.
         let player = unsafe { self.native(GET_PLAYER_INDEX, &[]) }.map_or(0, |r| r[0]);
         // SAFETY: as above.
-        // kerosene's tested parameter set (TRUE, FALSE, FALSE - worked
-        // out in game, see their game.cpp): palmline's all-zero left the
+        // CptnMath's tested parameter set (TRUE, FALSE, FALSE - worked
+        // out in game, see their game.cpp): CptnMath's all-zero left the
         // departing body to the story system, which adopted it as the
         // partner character - the blue-blip ally that followed you.
         let _ = unsafe { self.native(CHANGE_PLAYER_TO_PED, &[player, p[0], p[1], 1, 0, 0]) };
         // SAFETY: as above.
         let ok = unsafe { self.native(PLAYER_PED_ID, &[]) }.is_ok_and(|r| [r[0], r[1]] == p);
         if ok {
-            // kerosene's hiding of the story character (worked out in
+            // CptnMath's hiding of the story character (worked out in
             // game): the original body is never deleted and never left
             // wandering - visible, the story system adopts it as the
             // partner character, blue-blipped on the map and following
@@ -7555,7 +7620,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         ok
     }
 
-    /// palmline's super strength: the melee target whose health drops
+    /// CptnMath's super strength: the melee target whose health drops
     /// to the player's damage is ragdolled away at 18 m/s and up at 7.
     ///
     /// # Safety
@@ -7598,7 +7663,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return;
         }
         // The push's direction: from the player to the target in the
-        // plane, palmline's packing (x and y share a slot).
+        // plane, CptnMath's packing (x and y share a slot).
         // SAFETY: as above.
         let coords = |h: [u64; 2]| unsafe { self.native(GET_ENTITY_COORDS, &[h[0], h[1], 0]) }.ok();
         let (Some(a), Some(b)) = (coords([me[0], me[1]]), coords(t)) else {
@@ -7625,7 +7690,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// palmline's ESP scan: the pools' entities in range, projected by
+    /// CptnMath's ESP scan: the pools' entities in range, projected by
     /// the camera matrix straight from the title's memory (their unpack
     /// and projection math), classified by the title's natives — police
     /// blue, hostile red, dead grey, vehicles amber, the rest white;
@@ -7636,7 +7701,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// On the title's thread, from the deferred call.
     unsafe fn esp_scan(&self, mode: usize) -> Vec<EspMark> {
         let mut out: Vec<EspMark> = Vec::new();
-        // The camera matrix and fov (palmline's layout: right, forward,
+        // The camera matrix and fov (CptnMath's layout: right, forward,
         // up, the packed position, the fov at +0x50), the aspect from
         // the render size.
         let Some(cb) = mem::read_vec(self.base + ESP_CAMERA_RVA, 0x54) else {
@@ -7736,7 +7801,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if !vehicle {
                     (lo[0], hi[0], lo[1], hi[1]) = (-0.3, 0.3, -0.25, 0.25);
                 }
-                // palmline's screen box: the eight corners through the
+                // CptnMath's screen box: the eight corners through the
                 // entity's rotation, projected; one behind the camera
                 // drops the entity.
                 let (mut l, mut tt, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -7763,7 +7828,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     continue;
                 }
                 // The classification: the entity's guid for the natives,
-                // palmline's tags — a vehicle's police and mine, a ped's
+                // CptnMath's tags — a vehicle's police and mine, a ped's
                 // dead first, then hostile (in combat with the player or
                 // hate-level relationship) and cop.
                 let h = unsafe { self.entity_guid(entity) };
@@ -7803,7 +7868,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if mine {
                     continue;
                 }
-                // palmline's colours: dead grey, police blue, hostile
+                // CptnMath's colours: dead grey, police blue, hostile
                 // red, vehicles amber, the rest white.
                 let colour = if tag & ESP_DEAD != 0 {
                     [0x8a, 0x8a, 0x8a]
@@ -7827,7 +7892,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
                 // The vehicle's name under the distance when the model
-                // hash is the catalog's (palmline's second line).
+                // hash is the catalog's (CptnMath's second line).
                 let mut sub = String::new();
                 if vehicle {
                     static NAMES: OnceLock<std::collections::HashMap<u64, &'static str>> =
@@ -7940,7 +8005,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     continue;
                 }
                 let entity = storage + i * stride as usize;
-                // palmline's ambient filter: +0xE8 bits 18-21 in
+                // CptnMath's ambient filter: +0xE8 bits 18-21 in
                 // 1..=5 — script-owned or mission entities stay.
                 let Some(flags) = mem::read_u32(entity + 0xE8) else {
                     continue;
@@ -8001,7 +8066,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         done += 1;
                     }
                 } else {
-                    // palmline's smart sweep: our own bodyguards are
+                    // CptnMath's smart sweep: our own bodyguards are
                     // spared — the conversion made them mission-free,
                     // so the table's own filters would not save them.
                     {
@@ -8470,7 +8535,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 full.extend_from_slice(&[me[0], me[1]]);
             }
             NativeTarget::Player => {
-                // SAFETY: as above; GET_PLAYER_INDEX — palmline's exact
+                // SAFETY: as above; GET_PLAYER_INDEX — CptnMath's exact
                 // native for these slots, the one every player-indexed
                 // call there reads. (The PLAYER_ID hash once used here
                 // is in none of the references; an index it misread
@@ -9809,7 +9874,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// The body shape keeper: the fat and muscle controls of the played
     /// character's parameter store, written on top of the character's own
     /// values and re-written whenever the title puts its own back. The
-    /// discipline is Kerosene's: the character's own values are read once
+    /// discipline is CptnMath's: the character's own values are read once
     /// before anything is written (and kept in the settings file, so a
     /// reload does not mistake the shaped body for the natural one), a
     /// control the game itself keeps resetting is yielded to it after 45
@@ -9818,7 +9883,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// the control is the game's again.
     ///
     /// Whose story body is played: 0 Jason, 1 Lucia, -1 anyone else.
-    /// Kerosene's `whoOf`, exact: the character hash natives answer
+    /// CptnMath's `whoOf`, exact: the character hash natives answer
     /// nothing for the ped being played in most of the game, so the
     /// persistent records themselves are asked which ped is theirs.
     /// The answer is kept for the same ped two seconds — the natives
@@ -9845,7 +9910,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 -1
             }
         };
-        // Kerosene's first ask: the character hash of the ped itself
+        // CptnMath's first ask: the character hash of the ped itself
         // (their VI_GET_PERSCHAR_CHARACTER_HASH — the same native the
         // trainer knows as GET_PERSCHAR_INFO_HASH).
         // SAFETY: forwarded from this function's contract.
@@ -9854,7 +9919,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .unwrap_or(0);
         let mut who = hash_of(direct);
         if who < 0 {
-            // palmline's chain: the perschar index behind the ped, then
+            // CptnMath's chain: the perschar index behind the ped, then
             // the character hash — zero means not a story ped.
             // SAFETY: as above.
             let chained = unsafe { self.native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &[me[0], me[1]]) }
@@ -10035,12 +10100,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // negative one — one-input controls take the signed value.
         let mut want: std::collections::BTreeMap<u32, f32> = std::collections::BTreeMap::new();
         let present = |id: u32| dofs.iter().any(|d| d.id == id);
-        for c in bodyshape::CONTROLS.iter() {
-            let percent = match c.kind {
-                1 => st.fat[who],
-                2 => st.muscle[who],
-                _ => 0.0,
-            };
+        for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+            let percent = st.ctl[who][index];
             if percent == 0.0 || !present(c.more) {
                 continue;
             }
@@ -10117,7 +10178,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return Err("Not yet: there is no player in the world.".into());
         }
         let ped_ref = [me[0], me[1]];
-        // Kerosene's Jason evidence (metaped.cpp, issue #13): the
+        // CptnMath's Jason evidence (metaped.cpp, issue #13): the
         // protagonists' live component list shows neither basetops nor
         // basebottoms, so a body check trusted alone strips only their
         // accessories — nothing visible comes off. The strip only ever
@@ -10180,7 +10241,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     }
 
     /// Verifies a strip while the game rebuilds the ped. Categories that come
-    /// back are removed once more, as in Kerosene's tested implementation.
+    /// back are removed once more, as in CptnMath's tested implementation.
     ///
     /// # Safety
     /// On the title's thread.
@@ -10224,7 +10285,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .collect::<Vec<_>>();
         if !back.is_empty() {
             // The game re-dresses the body you control from its wardrobe —
-            // Kerosene's issue #13 is exactly that. The strip is a kept
+            // CptnMath's issue #13 is exactly that. The strip is a kept
             // state here, as their Stay Undressed is: whatever the game
             // puts back comes off again, for as long as the toggle is on.
             log(&format!(
@@ -10263,8 +10324,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             .ok_or_else(|| "nothing to restore: use Remove outfit first".to_owned())?;
         if saved.pieces.is_empty() {
             // No exact piece keys were captured at the strip — a story
-            // model's own pieces have none (Kerosene's keyless records).
-            // palmline's restore instead of hoping the game re-dresses
+            // model's own pieces have none (CptnMath's keyless records).
+            // CptnMath's restore instead of hoping the game re-dresses
             // on its own (it does not): the model's first outfit is
             // requested back through the outfit task, their dress_default.
             let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
@@ -10693,7 +10754,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
         if FAST_RUN.load(Ordering::Relaxed) || RUN_HELD.try_lock().is_ok_and(|h| h.is_some()) {
             if frame.is_multiple_of(60) {
-                // palmline's fast run: the component's multiplier slot
+                // CptnMath's fast run: the component's multiplier slot
                 // held at x1.5 once a second, the title's own value put
                 // back when the toggle goes off. Another build no-ops.
                 static RUN_OK: OnceLock<bool> = OnceLock::new();
@@ -10753,7 +10814,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if (RIOT_ON.load(Ordering::Relaxed) || RIOTERS.try_lock().is_ok_and(|r| !r.is_empty()))
             && frame.is_multiple_of(120)
         {
-            // SAFETY: as above; palmline's chaos pass, every two seconds.
+            // SAFETY: as above; CptnMath's chaos pass, every two seconds.
             unsafe { self.riot_tick(frame) };
         }
         if (CAR_FIX_ON.load(Ordering::Relaxed)
@@ -10764,7 +10825,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .contains("vehicle.god"))
             && frame.is_multiple_of(4)
         {
-            // SAFETY: as above; palmline's continuous car care.
+            // SAFETY: as above; CptnMath's continuous car care.
             unsafe { self.car_care_tick(frame) };
         }
         // The saved body at start: once, ~10 s after the work loop is up
@@ -10788,7 +10849,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     unsafe { self.native(id, &[]) }.is_ok_and(|r| r[0] & 0xff != 0)
                 };
                 // In a car or mid-switch the possession change tears
-                // the title down (the crash palmline's busy() exists
+                // the title down (the crash CptnMath's busy() exists
                 // for) — that is a postponement, never a retry.
                 let in_car_or_switching = unsafe { self.native(PLAYER_PED_ID, &[]) }
                     .ok()
@@ -10824,14 +10885,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if (FLY_ON.load(Ordering::Relaxed) || FLY_PINNED.load(Ordering::Relaxed))
             && frame.is_multiple_of(2)
         {
-            // SAFETY: as above; palmline's fly.
+            // SAFETY: as above; CptnMath's fly.
             unsafe { self.fly_tick(frame) };
         }
         if FREECAM_ON.load(Ordering::Relaxed) || FREECAM_CAM.load(Ordering::Relaxed) != 0 {
-            // SAFETY: as above; palmline's freecam.
+            // SAFETY: as above; CptnMath's freecam.
             unsafe { self.freecam_tick() };
         }
-        // palmline's weapons anywhere is not a sticky of theirs: ARMED
+        // CptnMath's weapons anywhere is not a sticky of theirs: ARMED
         // runs on every tick of their loop — once a second the title has
         // long re-holstered. Re-asserted here every update, one job in
         // the queue at a time.
@@ -10859,11 +10920,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             || KILLABLE_LIST.try_lock().is_ok_and(|k| !k.is_empty()))
             && frame.is_multiple_of(120)
         {
-            // SAFETY: as above; palmline's story-killable pass.
+            // SAFETY: as above; CptnMath's story-killable pass.
             unsafe { self.killable_tick() };
         }
         if FAIL_SKIP.load(Ordering::Relaxed) {
-            // palmline's auto-skip: the player down or arrested arms
+            // CptnMath's auto-skip: the player down or arrested arms
             // the window; once the fail fade is black, the menu-option
             // input is pulsed — the game's own skip (offered from the
             // third fail) takes it.
@@ -10892,7 +10953,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
                 if f & FAIL_FADED != 0 {
-                    // palmline's pulse, at the frame rate: the option
+                    // CptnMath's pulse, at the frame rate: the option
                     // held 12 frames in 30, the slot alternating.
                     let t = frame.wrapping_sub(f & !FAIL_FADED) % 60;
                     if t % 30 < 12 {
@@ -10909,11 +10970,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             FAIL_ARMED.store(f, Ordering::Relaxed);
         }
         if SUPER_STRENGTH.load(Ordering::Relaxed) {
-            // SAFETY: as above; palmline's melee hit watch, every update.
+            // SAFETY: as above; CptnMath's melee hit watch, every update.
             unsafe { self.strength_tick() };
         }
         if ESP_MODE.load(Ordering::Relaxed) != 0 && frame.is_multiple_of(6) {
-            // palmline's ESP: the scan's snapshot for the hud thread,
+            // CptnMath's ESP: the scan's snapshot for the hud thread,
             // ten times a second.
             // SAFETY: as above.
             let marks = unsafe { self.esp_scan(ESP_MODE.load(Ordering::Relaxed)) };
@@ -10921,7 +10982,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
         let speedo_mode = SPEEDO_MODE.load(Ordering::Relaxed);
         if speedo_mode != 0 {
-            // palmline's speedometer: the entity-speed native on the
+            // CptnMath's speedometer: the entity-speed native on the
             // vehicle the player is using, every update; the dial's top
             // and the first-person check once a second. Complex also
             // reads the powertrain angular velocity the dashboard uses.
@@ -10966,7 +11027,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
 
         if NO_BARS.load(Ordering::Relaxed) {
-            // palmline's verification, once: the kill switch's write in
+            // CptnMath's verification, once: the kill switch's write in
             // the title's own letterbox-off routine proves both RVAs.
             static NO_BARS_OK: OnceLock<bool> = OnceLock::new();
             let ok = *NO_BARS_OK.get_or_init(|| {
@@ -10988,7 +11049,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let _ = unsafe { self.native(PHOTO_MODE_THIS_FRAME, &[]) };
         }
         if SKIP_CUTSCENES.load(Ordering::Relaxed) {
-            // palmline's skip: hold the skip input while a cutscene plays,
+            // CptnMath's skip: hold the skip input while a cutscene plays,
             // 120 frames on and 30 off, never behind a black screen, and
             // give up on one that will not go after 600 frames.
             let playing =
@@ -11036,7 +11097,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
         }
-        // The wanted ceiling, kept up palmline-fashion: never wanted
+        // The wanted ceiling, kept up CptnMath-fashion: never wanted
         // pins it at 0, the slider's sixth star at 6, and the title's
         // own re-asserts are overwritten — the cap does not survive a
         // wanted-state change otherwise. Handed back once when the
@@ -11052,7 +11113,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let was = CAP_WAS.load(Ordering::Relaxed);
             if want >= 0 {
                 // SAFETY: forwarded from this function's contract; one
-                // global write twice a second, as palmline's tick does.
+                // global write twice a second, as CptnMath's tick does.
                 let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[want as u64]) };
                 let _ = mem::write(
                     self.base + MAX_WANTED_GLOBAL_RVA,
@@ -11061,7 +11122,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 CAP_WAS.store(want, Ordering::Relaxed);
             } else if want < 0 && was == 0 {
                 // Never wanted is off: hand the ceiling back at once
-                // (palmline's own restore), or the level can never rise.
+                // (CptnMath's own restore), or the level can never rise.
                 // SAFETY: as above.
                 let _ = unsafe { self.native(SET_MAX_WANTED_LEVEL, &[6]) };
                 CAP_WAS.store(-1, Ordering::Relaxed);
@@ -11163,7 +11224,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 *WORLD.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
             }
         }
-        // kerosene's follow: the hidden original body is teleported to
+        // CptnMath's follow: the hidden original body is teleported to
         // the player once a second, so the story system never parks it
         // away and Back to yourself stays instant.
         if frame >= SWAP_FOLLOW_AT.load(Ordering::Relaxed) + GOD_EVERY {
@@ -11171,7 +11232,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 let own = (*SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner())).unwrap();
                 // SAFETY: forwarded from this function's contract.
                 if let Some(at) = unsafe { self.world_position() } {
-                    // kerosene's exact follow: 25 m under the player,
+                    // CptnMath's exact follow: 25 m under the player,
                     // near enough that the story system never parks the
                     // body away, deep enough that a glitch never shows.
                     let xy = u64::from(at[0].to_bits()) | u64::from(at[1].to_bits()) << 32;
@@ -11789,7 +11850,7 @@ fn work_waits(frame: u64) -> bool {
         || (FLAGS_ANY.load(Ordering::Relaxed) && frame >= FLAGS_AT.load(Ordering::Relaxed) + GOD_EVERY)
         || (frame >= SWAP_FOLLOW_AT.load(Ordering::Relaxed) + GOD_EVERY
             && SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()).is_some())
-        // Weapons anywhere re-asserts every update while on (palmline's
+        // Weapons anywhere re-asserts every update while on (CptnMath's
         // ARMED is not sticky) — the wake cannot wait for the flags' minute.
         || FLAGS_ON
             .try_lock()
@@ -12032,7 +12093,8 @@ fn available(id: &str) -> Option<Result<(), String>> {
         "player.cash" | "player.bank" => Ok(()),
         // The body shape rows never gate on the feature check either:
         // the keeper's lock message answers the first actual use.
-        "player.bodyfat" | "player.bodymuscle" => Ok(()),
+        "player.bodyfat" | "player.bodymuscle" | "player.bodyreset" => Ok(()),
+        id if id.starts_with("player.bodyctl.") => Ok(()),
         // The Give Item money rows are technique probes: each reports
         // its own misses when pressed, so nothing greys out up front.
         id if id.starts_with("give.") => Ok(()),
@@ -12212,7 +12274,7 @@ fn available(id: &str) -> Option<Result<(), String>> {
                 "Not in this executable: the title's natives for it were not found.".to_owned()
             })
         }),
-        // The palmline ports' memory-driven toggles: the work loop's
+        // The CptnMath ports' memory-driven toggles: the work loop's
         // own verification no-ops them on another build, so the cheat
         // thread alone decides.
         "player.fast_run" | "misc.no_black_bars" => game.ready(&[], true),
@@ -12667,16 +12729,29 @@ fn value(id: &str) -> Option<Value> {
             }
         }
         "player.bodyfat" | "player.bodymuscle" => {
-            // The played character's percent; zero while another model
-            // is played (the rows only ever shape Jason and Lucia).
+            // The played character's macro: the average of its kind's
+            // controls, CptnMath's avgOf; zero while another model is
+            // played (the rows only ever shape Jason and Lucia).
             let who = SHAPE_WHO.load(Ordering::Relaxed);
             let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
             let v = if (0..2).contains(&who) {
-                if id == "player.bodyfat" {
-                    st.fat[who as usize]
-                } else {
-                    st.muscle[who as usize]
-                }
+                st.average(who as usize, if id == "player.bodyfat" { 1 } else { 2 })
+            } else {
+                0.0
+            };
+            Value::Number(f64::from(v))
+        }
+        id if id.starts_with("player.bodyctl.") => {
+            // The played character's own percent for this control; zero
+            // while another model is played.
+            let who = SHAPE_WHO.load(Ordering::Relaxed);
+            let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+            let key = &id["player.bodyctl.".len()..];
+            let v = if (0..2).contains(&who) {
+                bodyshape::CONTROLS
+                    .iter()
+                    .position(|c| c.key == key)
+                    .map_or(0.0, |index| st.ctl[who as usize][index])
             } else {
                 0.0
             };
@@ -12886,7 +12961,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         }
         ("player.bank", Value::Number(amount)) => {
             let amount = amount.round().clamp(0.0, 999_999_999.0) as i64;
-            // Set through the inventory's own cash items (Kerosene's
+            // Set through the inventory's own cash items (CptnMath's
             // walk): the write is direct, validated and read back.
             money::wake();
             asked(
@@ -12904,26 +12979,55 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             let fat = id == "player.bodyfat";
             let (lo, hi) = if fat { (-100.0, 120.0) } else { (-40.0, 120.0) };
             let v = v.clamp(lo, hi) as f32;
+            let kind = if fat { 1 } else { 2 };
             let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-            if fat {
-                st.fat[who as usize] = v;
-            } else {
-                st.muscle[who as usize] = v;
-            }
+            st.set_all(who as usize, kind, v);
             // A slider moved: the controls the game took back are tried
             // again — the yield list was for the old position.
             st.letgo.clear();
             st.fights.clear();
             drop(st);
-            let tag = if who == 0 { "j" } else { "l" };
-            let key = if fat {
-                format!("bodyfat_{tag}")
-            } else {
-                format!("bodymuscle_{tag}")
-            };
-            write_key(&key, format!("{v}"));
+            // The macro is nothing itself: every control of its kind is
+            // what gets saved.
+            persist_shape_values(who);
             let name = if fat { "body fat" } else { "body muscle" };
             Ok(Some(format!("{name} {v:+.0}% — kept on the body every frame")))
+        }
+        (id, Value::Number(v)) if id.starts_with("player.bodyctl.") => {
+            let who = SHAPE_WHO.load(Ordering::Relaxed);
+            if !(0..2).contains(&who) {
+                return Some(Err(
+                    "Only while playing Jason or Lucia — a swapped model is never shaped.".into(),
+                ));
+            }
+            let key = &id["player.bodyctl.".len()..];
+            let Some(index) = bodyshape::CONTROLS.iter().position(|c| c.key == key) else {
+                return Some(Err("no such body control".into()));
+            };
+            let v = v.clamp(-100.0, 150.0) as f32;
+            let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+            st.ctl[who as usize][index] = v;
+            st.letgo.clear();
+            st.fights.clear();
+            drop(st);
+            persist_shape_values(who);
+            Ok(Some(format!(
+                "{} {v:+.0}% — kept on the body every frame",
+                bodyshape::CONTROLS[index].label
+            )))
+        }
+        ("player.bodyreset", _) => {
+            // Everything, both characters: the written controls go back
+            // to their base once, then the title drives them again.
+            {
+                let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+                st.ctl = [[0.0; 36]; 2];
+                st.letgo.clear();
+                st.fights.clear();
+            }
+            persist_shape_values(0);
+            persist_shape_values(1);
+            Ok(Some("every body slider of both characters back to zero".into()))
         }
         ("player.god", Value::Bool(on)) => {
             // Shown at once; kept up on the title's thread while on.
@@ -13198,7 +13302,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ("people.story_killable", Value::Bool(on)) => {
             KILLABLE_ON.store(on, Ordering::Relaxed);
             Ok(Some(if on {
-                "Story characters can now be killed — their protection is lifted around you (palmline's).".into()
+                "Story characters can now be killed — their protection is lifted around you.".into()
             } else {
                 "Story characters protected again.".into()
             }))
@@ -13206,7 +13310,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ("player.fly", Value::Bool(on)) => {
             FLY_ON.store(on, Ordering::Relaxed);
             Ok(Some(if on {
-                "Fly on: W/S forward, A/D strafe, Space/Ctrl up and down, Shift x3 — collisions stay live (palmline's jetpack).".into()
+                "Fly on: W/S forward, A/D strafe, Space/Ctrl up and down, Shift x3 — collisions stay live.".into()
             } else {
                 "Fly off.".into()
             }))
@@ -13223,7 +13327,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             CAR_FIX_ON.store(on, Ordering::Relaxed);
             crate::settings::save_current();
             Ok(Some(if on {
-                "Auto-repair on: the car is fixed every second (palmline's).".into()
+                "Auto-repair on: the car is fixed every second.".into()
             } else {
                 "Auto-repair off.".into()
             }))
@@ -13232,7 +13336,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             CAR_CLEAN_ON.store(on, Ordering::Relaxed);
             crate::settings::save_current();
             Ok(Some(if on {
-                "Always clean on: dirt, mud, wet and decals are held at zero (palmline's).".into()
+                "Always clean on: dirt, mud, wet and decals are held at zero.".into()
             } else {
                 "Always clean off.".into()
             }))
@@ -13377,7 +13481,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             "Asked the title to take you to the mission objective.".into(),
         ),
         ("preset.drive" | "preset.chaos" | "preset.calm", _) => {
-            // palmline's presets, exact bundles: Drive keeps the car
+            // CptnMath's presets, exact bundles: Drive keeps the car
             // whole and the police off, Chaos arms the riot, Calm
             // settles everything back. Each member is applied through
             // the menu's own path — no duplicated logic.
@@ -13439,7 +13543,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         ("camera.freecam", Value::Bool(on)) => {
             FREECAM_ON.store(on, Ordering::Relaxed);
             Ok(Some(if on {
-                "Freecam on: the player freezes, WASD + Space/Ctrl fly the camera, Shift x3 — the look follows your mouse (palmline's).".into()
+                "Freecam on: the player freezes, WASD + Space/Ctrl fly the camera, Shift x3 — the look follows your mouse.".into()
             } else {
                 "Freecam off.".into()
             }))
@@ -13819,7 +13923,7 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
     // SAFETY: the natives' scan reads the image's code and its unwind
     // table; none of it is written.
     let natives = unsafe { natives::find(base, info) };
-    // palmline's script thread hook: the creation natives and the
+    // CptnMath's script thread hook: the creation natives and the
     // script events find their caller's script through the thread's
     // TLS — they answer nothing on the main thread this loop runs on,
     // so the spawns and the checkpoint skip post their work there.

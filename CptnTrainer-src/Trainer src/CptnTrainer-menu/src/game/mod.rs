@@ -33,7 +33,7 @@
 //! ============================================================================
 
 mod actions;
-mod bodyshape;
+pub(crate) mod bodyshape;
 mod mem;
 mod metaped;
 pub(super) mod money;
