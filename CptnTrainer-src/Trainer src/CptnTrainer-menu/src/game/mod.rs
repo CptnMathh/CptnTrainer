@@ -33,6 +33,7 @@
 //! ============================================================================
 
 mod actions;
+mod bodyshape;
 mod mem;
 mod metaped;
 pub(super) mod money;
@@ -41,6 +42,7 @@ mod pattern;
 mod pe;
 mod scriptthread;
 mod sites;
+mod wallet;
 
 pub(crate) use actions::{
     SPEEDO_GEAR_DRIVE, esp_marks, esp_state, extra_saves, kept_toggles, noclip_on, renamable,
