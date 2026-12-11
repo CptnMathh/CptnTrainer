@@ -728,6 +728,41 @@ static MY_CAR: Mutex<Option<[u64; 2]>> = Mutex::new(None);
 /// The ten position slots (CptnMath's multi-slot saves): x, y, z and
 /// the heading, written through to the settings file on every save.
 static POS_SLOTS: [Mutex<Option<[f32; 4]>>; 10] = [const { Mutex::new(None) }; 10];
+
+/// The pre-warming machinery: model keys the menu's cursor passed over,
+/// streamed in gently so the confirmation's cost is already paid when
+/// it lands. The queue holds at most a few — scrolling fast through a
+/// page means only the resting rows matter.
+static WARM_QUEUE: Mutex<VecDeque<(u64, bool)>> = Mutex::new(VecDeque::new());
+/// The warm in flight: its key, whether it stays referenced once loaded,
+/// and the frame it started — a never-loading model is let go, not
+/// polled forever.
+static WARM_NOW: Mutex<Option<(u64, bool, u64)>> = Mutex::new(None);
+/// The keys kept referenced so the streaming does not evict them before
+/// the press they were warmed for: the two most recent, the older let
+/// go as a newer lands.
+static WARM_HOLD: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// The work-loop's mirror: something is queued or in flight. False while
+/// idle — an ended warm costs nothing at all, as it should.
+static WARM_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The streaming pipeline's own first-run cost is paid once a session,
+/// when the player is first seen in the world: one model requested,
+/// loaded and let go — the buffers, threads and caches the first real
+/// spawn would otherwise build inside its own frame.
+static PIPELINE_WARMED: AtomicBool = AtomicBool::new(false);
+
+/// The play-as inventory scan, wanted because the cursor sits on a
+/// play-as row: the departing body's weapons are catalogued gently in
+/// the background, so the swap's own frame does not ask a hundred
+/// natives at once.
+static INV_WANTED: AtomicBool = AtomicBool::new(false);
+/// The scan in flight: the ped it reads, the catalogue position, what
+/// it found so far.
+static INV_SCAN: Mutex<Option<([u64; 2], usize, Vec<u32>)>> = Mutex::new(None);
+/// A finished scan's answer, keyed by the ped it describes — used only
+/// when the swap's departing body is that very ped, dropped on any
+/// trainer-side weapon change.
+static INV_READY: Mutex<Option<([u64; 2], Vec<u32>)>> = Mutex::new(None);
 /// The slot the save action writes (the menu's picker, 0-9).
 static SLOT_INDEX: AtomicUsize = AtomicUsize::new(0);
 /// Ten named character models. Slots store one model key, never nearby
@@ -7614,12 +7649,31 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
         // menyoo's carry-over: the inventory leaves with the player.
         // Every catalogued weapon the departing body holds is queued
-        // for the new one; the tick hands them over one by one.
-        let owned: Vec<u32> = WEAPONS
-            .iter()
-            .filter(|&&(h, _, _)| unsafe { self.owns_weapon(me, h) })
-            .map(|&(h, _, _)| h)
-            .collect();
+        // for the new one; the tick hands them over one by one. The
+        // catalogue was read ahead when the cursor passed the play row
+        // — the scan is this frame's only heavy step, already paid.
+        // Unscanned (a command-line swap, a press too quick for the
+        // background) the read happens here as it always did.
+        let owned: Vec<u32> = {
+            let ready = INV_READY
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            match ready {
+                Some((ped, found)) if ped == me => {
+                    log(&format!(
+                        "carry-over: {} weapon(s) from the scan ahead — no catalogue read in the swap",
+                        found.len()
+                    ));
+                    found
+                }
+                _ => WEAPONS
+                    .iter()
+                    .filter(|&&(h, _, _)| unsafe { self.owns_weapon(me, h) })
+                    .map(|&(h, _, _)| h)
+                    .collect(),
+            }
+        };
         *WEAPON_CARRY.lock().unwrap_or_else(|e| e.into_inner()) = owned;
         // SAFETY: as above; GET_PLAYER_INDEX takes no arguments.
         let player = unsafe { self.native(GET_PLAYER_INDEX, &[]) }.map_or(0, |r| r[0]);
@@ -8432,6 +8486,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // class at a time through the title's own transaction (see the
         // tick) — a carried weapon is never thrown away over a
         // miscounted scan.
+        inv_invalidate();
         *WEAPON_ACQ.lock().unwrap_or_else(|e| e.into_inner()) = Some(WeaponAcq {
             ped,
             weapon,
@@ -10566,6 +10621,36 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 "native {hash:#018x}: at most {NATIVE_SLOTS} arguments"
             ));
         }
+        // PLAYER_PED_ID answers the same thing everywhere inside one
+        // frame, and the keepers ask it over and over — a dozen times a
+        // busy frame, each the full handler's work. One answer a frame
+        // is enough: cached here, dropped the moment the frame's number
+        // moves, and dropped mid-frame if possession itself moves — the
+        // swap is the one caller that must read fresh after its own
+        // CHANGE_PLAYER_TO_PED, and the flush below is what keeps the
+        // swap's verification honest. Thread-local because nothing here
+        // may lock; only the title's thread ever runs this in practice.
+        thread_local! {
+            static PED_ANSWER: std::cell::Cell<(u64, [u64; 4], bool)> =
+                const { std::cell::Cell::new((0, [0; 4], false)) };
+        }
+        if hash == CHANGE_PLAYER_TO_PED {
+            PED_ANSWER.with(|c| c.set((0, [0; 4], false)));
+        }
+        if hash == PLAYER_PED_ID {
+            let frame = FRAMES.load(Ordering::Relaxed);
+            if let Some(hit) = PED_ANSWER.with(|c| {
+                let v = c.get();
+                (v.2 && v.0 == frame).then_some(v.1)
+            }) {
+                return Ok(hit);
+            }
+            // SAFETY: a handler the scan found in the image; the rest
+            // is the caller's contract.
+            let out = unsafe { call_native(self.base + rva as usize, args) };
+            PED_ANSWER.with(|c| c.set((frame, out, true)));
+            return Ok(out);
+        }
         // SAFETY: a handler the scan found in the image; the rest is the caller's contract.
         Ok(unsafe { call_native(self.base + rva as usize, args) })
     }
@@ -10678,6 +10763,131 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     ///
     /// # Safety
     /// On the title's thread, from the deferred call.
+    /// The pre-warming machinery's slice of the update: one step every
+    /// six frames, never more than one native a step. The pipeline's
+    /// own first run is posted once a session when the player is first
+    /// in the world; everything else answers the menu cursor's passes.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn warm_tick(&self, frame: u64) {
+        if !PIPELINE_WARMED.load(Ordering::Relaxed) {
+            // SAFETY: forwarded from this method's contract.
+            let me = unsafe { self.native(PLAYER_PED_ID, &[]) };
+            if me.is_ok_and(|r| r[0] != 0) {
+                PIPELINE_WARMED.store(true, Ordering::Relaxed);
+                // The catalogue's first car — certain to be a real
+                // model here — requested, loaded and let go: the
+                // streaming system's buffers, threads and caches are
+                // built now, not inside the first spawn's frame.
+                if let Some(v) = crate::vehicles::VEHICLES.first() {
+                    warm_post(model_key(v.model), false);
+                }
+            }
+        }
+        if !frame.is_multiple_of(6) {
+            return;
+        }
+        let mut now = WARM_NOW.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((key, hold, since)) = *now {
+            // SAFETY: as above; both take the key alone.
+            let loaded = unsafe { self.native(MODEL_LOADED, &[key]) }
+                .is_ok_and(|r| r[0] != 0);
+            let gave_up = !loaded && frame >= since + 900;
+            if loaded || gave_up {
+                if loaded && hold {
+                    // Referenced so the streaming does not evict it
+                    // before the press it was warmed for — the two most
+                    // recent stay, the older is let go.
+                    let mut holds = WARM_HOLD.lock().unwrap_or_else(|e| e.into_inner());
+                    holds.retain(|&k| k != key);
+                    holds.push(key);
+                    while holds.len() > 2 {
+                        let old = holds.remove(0);
+                        // SAFETY: as above.
+                        let _ = unsafe { self.native(MODEL_RELEASE, &[old]) };
+                    }
+                } else {
+                    // The pipeline warm, a never-loading model: nothing
+                    // to keep — the reference the request took goes back.
+                    // SAFETY: as above.
+                    let _ = unsafe { self.native(MODEL_RELEASE, &[key]) };
+                }
+                *now = None;
+            }
+            return;
+        }
+        drop(now);
+        let next = WARM_QUEUE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        if let Some((key, hold)) = next {
+            // SAFETY: as above; MODEL_REQUEST takes the key alone.
+            let asked = unsafe { self.native(MODEL_REQUEST, &[key]) }.is_ok();
+            if asked {
+                *WARM_NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, hold, frame));
+            }
+        } else {
+            // Nothing queued, nothing in flight: the warm is over, the
+            // loop owes it no more frames — the cost falls back to nil.
+            WARM_ACTIVE.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// The inventory scan's slice: started when the cursor reached a
+    /// play row, six catalogue entries a frame — the departing body's
+    /// weapons are known before the swap's own frame asks. Falls out
+    /// at the end into INV_READY, keyed by the ped it describes.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn scan_tick(&self, _frame: u64) {
+        if INV_WANTED.load(Ordering::Relaxed)
+            && INV_SCAN
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+        {
+            // SAFETY: forwarded from this method's contract.
+            if let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) } {
+                if me[0] != 0 {
+                    *INV_SCAN.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(([me[0], me[1]], 0, Vec::new()));
+                }
+            }
+        }
+        let step = {
+            let mut scan = INV_SCAN.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((ped, index, found)) = scan.as_mut() else {
+                return;
+            };
+            let ped = *ped;
+            let end = (*index + 6).min(WEAPONS.len());
+            for &(hash, _, _) in &WEAPONS[*index..end] {
+                // SAFETY: as above; HAS_PED_GOT_WEAPON takes the ped's
+                // slots and the weapon key.
+                if unsafe { self.owns_weapon(ped, hash) } {
+                    found.push(hash);
+                }
+            }
+            *index = end;
+            if *index < WEAPONS.len() {
+                return;
+            }
+            let done = scan.take().expect("the scan is here");
+            Some(done)
+        };
+        if let Some((ped, _, found)) = step {
+            log(&format!(
+                "carry-over scan: {} weapon(s) catalogued ahead of the swap",
+                found.len()
+            ));
+            *INV_READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((ped, found));
+            INV_WANTED.store(false, Ordering::Relaxed);
+        }
+    }
+
     unsafe fn work(&self) {
         let frame = FRAMES.load(Ordering::Relaxed);
         // The shutdown's drain, ahead of everything else — even of the
@@ -10888,6 +11098,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: as above; the spawn tasks' completion poll.
             unsafe { self.spawn_poll(frame) };
         }
+        // The warming and the inventory scan: gentle background slices,
+        // a few natives at a time — the work the spawns and the swaps
+        // would otherwise pay inside their own frame.
+        // SAFETY: as above.
+        unsafe { self.warm_tick(frame) };
+        // SAFETY: as above.
+        unsafe { self.scan_tick(frame) };
         if DRESS_JOBS.try_lock().is_ok_and(|j| !j.is_empty()) {
             // SAFETY: as above; the outfit dress tasks' completion poll.
             unsafe { self.dress_poll(frame) };
@@ -12059,6 +12276,14 @@ fn work_waits(frame: u64) -> bool {
         || RIOT_ON.load(Ordering::Relaxed)
         || RIOTERS.try_lock().is_ok_and(|r| !r.is_empty())
         || SPAWN_JOBS.try_lock().is_ok_and(|j| !j.is_empty())
+        // The warming while it lasts — ended, it asks for nothing — and
+        // the inventory scan the play rows' cursor asked for. The
+        // pipeline warm's first in-game sighting is checked twice a
+        // second until it has run.
+        || WARM_ACTIVE.load(Ordering::Relaxed)
+        || INV_WANTED.load(Ordering::Relaxed)
+        || INV_SCAN.try_lock().is_ok_and(|scan| scan.is_some())
+        || (frame.is_multiple_of(120) && !PIPELINE_WARMED.load(Ordering::Relaxed))
         || NITRO.load(Ordering::Relaxed)
         || CLOCK_FREEZE.try_lock().is_ok_and(|c| c.is_some())
         // The vehicle rows' keeps, each mirrored on its keeper's own
@@ -12939,9 +13164,67 @@ fn available(id: &str) -> Option<Result<(), String>> {
 
 /// Left/Right on a money item: the wallet's scan runs here so the
 /// arrows have a real value to move from — Enter still writes it.
+/// A model key warmed in the background, posted by the menu thread as
+/// its cursor passes over a spawn or play row: the work loop streams it
+/// a few frames at a time, so a later confirmation finds the asset
+/// resident. `hold` keeps the two most recent referenced — the pipeline
+/// warm lets go, a browsed model stays.
+fn warm_post(key: u64, hold: bool) {
+    if key == 0 {
+        return;
+    }
+    {
+        let now = WARM_NOW.lock().unwrap_or_else(|e| e.into_inner());
+        if now.is_some_and(|(k, _, _)| k == key) {
+            return;
+        }
+        let holds = WARM_HOLD.lock().unwrap_or_else(|e| e.into_inner());
+        if holds.contains(&key) {
+            return;
+        }
+        let mut queue = WARM_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.iter().any(|&(k, _)| k == key) {
+            return;
+        }
+        // Browsing fast means only the last rows matter: the queue
+        // stays short, the oldest unstarted ask drops out.
+        while queue.len() >= 3 {
+            queue.pop_front();
+        }
+        queue.push_back((key, hold));
+    }
+    WARM_ACTIVE.store(true, Ordering::Relaxed);
+}
+
+/// The inventory scan wanted — the cursor reached a row whose press
+/// swaps the body. The scan itself runs on the title's thread.
+fn scan_wanted() {
+    INV_WANTED.store(true, Ordering::Relaxed);
+}
+
+/// The ahead-scan answer dropped: a weapon came or went through the
+/// trainer since, the catalogue it describes is no longer the body's.
+fn inv_invalidate() {
+    *INV_READY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn wake(id: &str) {
     if matches!(id, "player.cash" | "player.bank") {
         money::wake();
+    }
+    // The cursor passing a row is the cheapest prediction there is:
+    // whatever it points at is what the finger is about to pick. The
+    // vehicle's or person's model streams in now; a play row also asks
+    // the inventory scan, the swap's one heavy step.
+    if let Some(name) = id.strip_prefix("spawn.model.") {
+        warm_post(model_key(name), true);
+    } else if let Some(key) = catalog_spawn_key(id) {
+        warm_post(key, true);
+    } else if let Some(key) = catalog_model_key(id) {
+        warm_post(key, true);
+        scan_wanted();
+    } else if matches!(id, "people.play_nearest") {
+        scan_wanted();
     }
 }
 
