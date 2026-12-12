@@ -86,7 +86,16 @@ pub fn run() {
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: instance,
-            hIcon: LoadIconW(null_mut(), IDI_APPLICATION),
+            // Icon 1, embedded by build.rs: Explorer and the window share it.
+            // The stock application icon stands in if the resource is missing.
+            hIcon: {
+                let icon = LoadIconW(instance, 1usize as *const u16);
+                if icon.is_null() {
+                    LoadIconW(null_mut(), IDI_APPLICATION)
+                } else {
+                    icon
+                }
+            },
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hbrBackground: null_mut(),
             lpszMenuName: null_mut(),
