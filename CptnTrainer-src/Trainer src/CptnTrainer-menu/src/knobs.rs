@@ -232,6 +232,10 @@ pub enum Cap {
 /// readout, while on.
 pub static DETAILS_HUD: Owned<bool> = Owned::new();
 
+/// The Trainer Perf panel's switch (`display.trainer_perf`): the
+/// trainer's own cost broken down per feature, on the right, while on.
+pub static TRAINER_HUD: Owned<bool> = Owned::new();
+
 /// The frame recorder (diagnostics builds with `CPTNTRAINER_CAPTURE`): every
 /// presented frame saved while on.
 pub static RECORD: Owned<bool> = Owned::new();

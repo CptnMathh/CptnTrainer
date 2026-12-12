@@ -596,6 +596,10 @@ pub fn save_current() {
         "menu.details_panel",
         boolean(crate::knobs::DETAILS_HUD.get().unwrap_or(false)),
     );
+    s.set(
+        "menu.trainer_perf",
+        boolean(crate::knobs::TRAINER_HUD.get().unwrap_or(false)),
+    );
     s.set("input.logs", boolean(logs_on()));
     s.set("menu.discord", boolean(crate::discord::on()));
     #[cfg(windows)]
