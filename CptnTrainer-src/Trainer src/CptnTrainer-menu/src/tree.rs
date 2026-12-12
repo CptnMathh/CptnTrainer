@@ -599,14 +599,7 @@ fn moto_class(v: &crate::vehicles::Vehicle) -> &'static str {
 fn boat_class(v: &crate::vehicles::Vehicle) -> &'static str {
     let m = v.model.to_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
-    if has(&[
-        "fortune",
-        "marquis",
-        "airgator",
-        "coastguard",
-        "seashark",
-        "hydroblast",
-    ]) {
+    if has(&["fortune", "marquis", "airgator", "coastguard"]) {
         "Big"
     } else if has(&[
         "kayak",
@@ -618,6 +611,9 @@ fn boat_class(v: &crate::vehicles::Vehicle) -> &'static str {
         "speeder",
         "squalo",
         "dingus",
+        "seashark",
+        "azure",
+        "sedna",
     ]) {
         "Small"
     } else {
@@ -637,12 +633,16 @@ fn air_class(v: &crate::vehicles::Vehicle) -> &'static str {
         "cargobob",
         "annihilator",
         "frogger",
+        "swift",
+        "volatus",
+        "seasparrow",
+        "supervolito",
     ];
     if HELI.iter().any(|k| m.contains(k)) {
         "Helicopters"
     } else if m.starts_with("jet") {
         "Big planes"
-    } else if m == "duster" || has_any(&m, &["dodo", "seasparrow", "streamer", "supervolito"]) {
+    } else if m.starts_with("duster") || has_any(&m, &["dodo", "streamer"]) {
         "Small planes"
     } else {
         "Mid planes"

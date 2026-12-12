@@ -1773,6 +1773,25 @@ const NPC_SHAPE_STABLE_MS: u64 = 5 * 60 * 1000;
 /// slider streams edits, only the end of the gesture writes.
 const NPC_SHAPE_SETTLE_MS: u64 = 300;
 
+/// The shape tick's engagement gate. The tick's deeper half — the
+/// title's own resolve/lookup routines called directly — is the same
+/// crash class the vehicle spawn died to: those routines assume the
+/// entity system finished forming, and during the world's first
+/// seconds it has not. Nothing about that is knowable ahead of time —
+/// but the persistent-character chain answering the same character
+/// without a break is the system's own proof that the story entities
+/// stand. So the deep half waits for the identity to hold still a
+/// moment (wall-clock, a proof of stability — never a guess at how
+/// long loading takes), and the gate re-arms whenever the played ped
+/// itself changes.
+static SHAPE_ID_SINCE: Mutex<Option<((u64, u64, i64), std::time::Instant, bool)>> =
+    Mutex::new(None);
+/// Whether the store chain has answered since the last engagement —
+/// the crash marker.
+static SHAPE_CONTACTED: AtomicBool = AtomicBool::new(false);
+/// The stable identity the deep half asks, wall-clock ms.
+const SHAPE_ENGAGE_MS: u128 = 2000;
+
 fn shape_now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1834,6 +1853,98 @@ static SPAWN_CLEAN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 /// the drop has visibly landed.
 static SPAWN_SETTLE: Mutex<Vec<(u64, u8, u64, u64, u64, Option<SpawnSnap>)>> =
     Mutex::new(Vec::new());
+/// The safe settle of a spawned aircraft or boat. Where the cars'
+/// settle finds the fresh vehicle by asking the title's closest-vehicle
+/// search — an enumeration the title itself cannot survive while the
+/// fresh spawn is still being stood up, the crash big models die to —
+/// this one never enumerates anything: the cheat system's own completion
+/// global names the vehicle, the title's own handle validation proves
+/// it stood up, and every proof is a plain memory read. No native
+/// touches the fresh vehicle before memory itself says construction
+/// finished — no frame count is ever guessed at, so any machine, fast
+/// or slow, waits exactly as long as the build actually takes.
+struct SafeSettle {
+    /// The model's key: the completion global can only be trusted when
+    /// the entity it names is of the model this spawn asked for.
+    model: u64,
+    /// The completion global's value before the spawn call: a change
+    /// away from it is the fresh spawn's completion firing.
+    cheat_before: u32,
+    /// When the spawn was asked, wall-clock: the timeout is a safety
+    /// net against a spawn that never completes, never a guess at how
+    /// long construction should take — the proof decides, not the clock.
+    started: std::time::Instant,
+    /// Set once the memory proof first passes: the proof is deterministic,
+    /// its lines are logged once even when the landing is retried.
+    proven_logged: bool,
+    /// The diagnostics of the analysis logging: how many frames the
+    /// memory walk was polled on, what the reads cost in total (the
+    /// proof is meant to be close to free — the numbers say whether
+    /// that holds), and how long construction itself took.
+    polls: u32,
+    poll_cost: Duration,
+    /// The wall-clock moment the completion global first moved, as an
+    /// elapsed since `started` — the true construction time of the
+    /// spawn on this machine, the number the frame-counting design
+    /// used to guess at.
+    completion_ms: Option<u128>,
+    /// The step the id walk last stopped at, and the entity check's
+    /// own last stop — logged when they move, so a stuck spawn says
+    /// exactly where it is stuck.
+    last_step: &'static str,
+    last_check: &'static str,
+    /// The heartbeat's pace: a waiting spawn breathes into the log
+    /// every couple of seconds rather than holding its silence.
+    last_beat: std::time::Instant,
+    /// The pool's slots as they stood before the spawn call: the scan
+    /// diffs them each frame — the slot that turns occupied with the
+    /// asked model's key is the fresh vehicle, found by memory reads
+    /// alone. None when the pool itself could not be resolved.
+    snap: Option<SpawnSnap>,
+    /// The entity the scan last proved of the asked model, if any —
+    /// the find's full diagnostic dump is logged once per entity.
+    found_entity: Option<usize>,
+    /// The verification signature last read off the entity — the type
+    /// byte, the archetype pointer, the entity id — and when it last
+    /// changed. Construction is a memory write storm; the writes
+    /// settling is itself evidence, machine-independent by nature.
+    signature: Option<(u8, u64, u32)>,
+    sig_changed_at: std::time::Instant,
+    /// How many slots turned occupied since the spawn was asked, and
+    /// whether the first one's shape was logged — a spawn that never
+    /// appears in the pool at all is a different mystery from one that
+    /// appears unrecognizable.
+    new_slots_seen: u32,
+    first_slot_logged: bool,
+}
+
+impl SafeSettle {
+    /// A fresh safe settle as the spawn arms it: the clock starts now,
+    /// the diagnostics at zero.
+    fn armed(model: u64, cheat_before: u32, snap: Option<SpawnSnap>) -> Self {
+        SafeSettle {
+            model,
+            cheat_before,
+            started: std::time::Instant::now(),
+            proven_logged: false,
+            polls: 0,
+            poll_cost: Duration::ZERO,
+            completion_ms: None,
+            last_step: "waiting for completion",
+            last_check: "not started",
+            last_beat: std::time::Instant::now(),
+            snap,
+            found_entity: None,
+            signature: None,
+            sig_changed_at: std::time::Instant::now(),
+            new_slots_seen: 0,
+            first_slot_logged: false,
+        }
+    }
+}
+/// The safe settles in flight: aircraft and boats only — the cars'
+/// closest-search settle serves small models well and stays untouched.
+static SAFE_SPAWN_SETTLE: Mutex<Vec<SafeSettle>> = Mutex::new(Vec::new());
 /// The physics wakes of freshly settled vehicles: (the frame each is
 /// due on, the vehicle's reference). A settled vehicle is teleported
 /// frozen and only unfrozen ~15 frames later — the burst of physics
@@ -1842,8 +1953,12 @@ static SPAWN_SETTLE: Mutex<Vec<(u64, u8, u64, u64, u64, Option<SpawnSnap>)>> =
 /// spawns in town.
 static SPAWN_WAKE: Mutex<Vec<(u64, [u64; 2])>> = Mutex::new(Vec::new());
 /// The vehicle creation request in flight (CptnTrainer's
-/// `vehicle_spawn.cpp`): the title makes the vehicle itself, at the
-/// asked spot — no sky drop, no settle. `work` advances it each frame.
+/// `vehicle_spawn.cpp`): submitted to the title's creation worker —
+/// the same worker the title's own spawn function uses, as its
+/// disassembly shows — but observed on this build to answer vehicles
+/// held up without live physics, which is why the cheat spawn plus
+/// the trainer's own teleport-and-wake stays the primary path.
+/// `work` advances it each frame.
 static VEHICLE_SPAWN: Mutex<Option<SpawnJob>> = Mutex::new(None);
 
 /// The vehicle creation request, as the title's worker reads it
@@ -1913,6 +2028,7 @@ struct SpawnJob {
 /// asked: the settle's pool diff finds the vehicle the call made even
 /// when the closest-vehicle search cannot — an identical model parked
 /// nearer, or a drop farther than the search's radius.
+#[derive(Clone)]
 struct SpawnSnap {
     /// The pool's storage base and entry stride.
     storage: usize,
@@ -2619,6 +2735,15 @@ const ENTITY_GUID_RVA: usize = 0x002A_6520;
 /// pointer out. Used read-only for the speedometer's gearbox value.
 const ENTITY_FROM_GUID_RVA: usize = 0x00D3_5050;
 const ENTITY_FROM_GUID_CODE: [u8; 8] = [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22];
+/// The cheat spawn system's own answer: the spawn completion callback
+/// writes the fresh cheat vehicle's entity id into this global, and the
+/// spawn function reads it to retire the previous cheat vehicle. The
+/// spawn call itself is asynchronous — it submits a creation request
+/// and returns before the vehicle exists — so this global's change is
+/// the construction-completion signal the title itself publishes. All
+/// of it is plain data: watched by memory read alone, no native ever
+/// polls anything.
+const CHEAT_SPAWNED_ID_RVA: usize = 0x06A9_3230;
 /// The vehicle powertrain component resolver. Its component layout is
 /// proven by the gearbox update itself and corroborated by Manual-6's
 /// runtime instrumentation of the same build.
@@ -3631,6 +3756,29 @@ pub(super) fn log_pub(line: &str) {
     log(line);
 }
 
+/// A keep-up's outcome, told once per reason rather than every time:
+/// a toggle that stays on while the player is on foot would otherwise
+/// write the same "not in or near a vehicle" line twice a second for
+/// as long as it lasts. The record clears when the keep-up applies
+/// again, so a failure after a success is told anew.
+pub(super) fn log_keep(frame: u64, id: &str, outcome: &Result<String, String>) {
+    static LAST: std::sync::LazyLock<Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match outcome {
+        Ok(_) => {
+            last.remove(id);
+        }
+        Err(why) => {
+            if last.get(id).is_some_and(|prev| prev == why) {
+                return;
+            }
+            last.insert(id.to_string(), why.clone());
+            log(&format!("update {frame}: {id} kept up: {why}"));
+        }
+    }
+}
+
 fn thread_id() -> u64 {
     unsafe extern "system" {
         fn GetCurrentThreadId() -> u32;
@@ -4048,6 +4196,14 @@ impl Game {
                         return Err(why);
                     }
                 };
+                // Aircraft and boats settle the safe way — memory
+                // proofs only, no enumeration of the world's vehicles
+                // anywhere in the spawn: even the remember-the-closest
+                // search below is skipped for them, since a previous
+                // big spawn can still be standing up when the next is
+                // asked, and the search is exactly what cannot survive
+                // touching it.
+                let safe = self.spawn_needs_safe_settle(key);
                 // The vehicle already closest of the spawned model is
                 // remembered first: the settle must never pick it (the
                 // player's own car, a parked one) instead of the fresh
@@ -4055,6 +4211,9 @@ impl Game {
                 // SAFETY: forwarded from this function's contract; the
                 // player's place, then the closest vehicle of the model.
                 let ignore = (|| -> Option<u64> {
+                    if safe {
+                        return None;
+                    }
                     let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok()?;
                     if me[0] == 0 {
                         return None;
@@ -4084,20 +4243,22 @@ impl Game {
                 // The pool's slots as they stand before the call: the
                 // settle's diff names the vehicle the spawn made even
                 // when the closest search cannot (a same-model car
-                // nearer, or a drop past its radius).
-                let snap =
-                    self.vehicle_pool()
-                        .and_then(|(storage, stride, slots_addr, capacity)| {
-                            self.pool_slots(capacity, slots_addr)
-                                .map(|before| SpawnSnap {
-                                    storage,
-                                    stride,
-                                    slots_addr,
-                                    capacity,
-                                    before,
-                                    born: frame,
-                                })
-                        });
+                // nearer, or a drop past its radius) — and the safe
+                // settle's own scan proves its vehicle in the same
+                // slots, by memory reads alone.
+                let snap = self
+                    .vehicle_pool()
+                    .and_then(|(storage, stride, slots_addr, capacity)| {
+                        self.pool_slots(capacity, slots_addr)
+                            .map(|before| SpawnSnap {
+                                storage,
+                                stride,
+                                slots_addr,
+                                capacity,
+                                before,
+                                born: frame,
+                            })
+                    });
                 // SAFETY: what the title's vehicle cheats do on this thread: the spawn with a model's key.
                 let answer = unsafe { call(key) };
                 // A few seconds on, the vehicle it made has its live locks
@@ -4122,7 +4283,21 @@ impl Game {
                 {
                     let mut pending = SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
                     pending.clear();
-                    pending.push((frame + 8, 40, ignore.unwrap_or(0), answer, key, snap));
+                    let mut safe_pending = SAFE_SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
+                    safe_pending.clear();
+                    if !safe {
+                        pending.push((frame + 8, 40, ignore.unwrap_or(0), answer, key, snap));
+                    } else {
+                        // The cheat system's completion global as it
+                        // stood before the call — the safe settle
+                        // watches it change.
+                        let cheat_before =
+                            mem::read_u32(self.base + CHEAT_SPAWNED_ID_RVA).unwrap_or(0);
+                        log(&format!(
+                            "safe settle: armed for {key:#018x} — the completion global stands at {cheat_before:#x}"
+                        ));
+                        safe_pending.push(SafeSettle::armed(key, cheat_before, snap));
+                    }
                 }
                 Ok(format!(
                     "vehicle {key:#018x} asked of the title's spawn (+{:#x}), answered {answer:#x}",
@@ -9395,6 +9570,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
+    /// Whether the model's spawn is settled the safe way — aircraft and
+    /// boats: the big, slow-streaming classes whose half-built entities
+    /// the closest-vehicle enumeration of the cars' settle cannot
+    /// survive touching. Cars and the smaller classes keep the settle
+    /// that serves them well.
+    fn spawn_needs_safe_settle(&self, key: u64) -> bool {
+        let kind = crate::vehicles::VEHICLES
+            .iter()
+            .find(|v| model_key(v.model) == key)
+            .map(|v| v.kind);
+        matches!(kind, Some("Aircraft" | "Boats"))
+    }
+
     /// The creation request's state machine, one frame of it
     /// (CptnTrainer's `vehicle_spawn::tick`): waits for the model, submits
     /// the request once, then watches the pool for the vehicle it made —
@@ -9806,6 +9994,190 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // SAFETY: the title's own function on a live pool entity.
         unsafe { guid(entity, out.0.as_mut_ptr(), 2) };
         out.0
+    }
+
+
+    /// The walk's stopping step, logged when it moves — a stuck spawn
+    /// says exactly which table it is stuck in rather than holding its
+    /// silence.
+    fn safe_step_moved(&self, job: &mut SafeSettle, frame: u64, step: &'static str) {
+        if job.last_step != step {
+            job.last_step = step;
+            log(&format!("update {frame}: safe settle: the id walk now stops at: {step}"));
+        }
+    }
+
+    /// The entity check's stopping step, same accounting as the walk's.
+    fn safe_check_moved(&self, job: &mut SafeSettle, frame: u64, check: &'static str) {
+        if job.last_check != check {
+            job.last_check = check;
+            log(&format!(
+                "update {frame}: safe settle: the entity checks now stop at: {check}"
+            ));
+        }
+    }
+
+    /// One frame of a safe settle's memory proof: the completion
+    /// global's watch, the id's table walk, the entity's verification —
+    /// every step a plain memory read, every transition into the log.
+    /// Answers the proven entity and its id, only when memory itself
+    /// vouches for all of it. The poll's cost is accounted on the job:
+    /// the proof is meant to be close to free and the numbers say
+    /// whether that holds.
+    fn safe_settle_probe(&self, job: &mut SafeSettle, frame: u64) -> Option<(usize, u32)> {
+        let t0 = std::time::Instant::now();
+        job.polls += 1;
+        let out = self.safe_settle_probe_inner(job, frame);
+        job.poll_cost += t0.elapsed();
+        // The heartbeat: a waiting spawn breathes into the log every
+        // couple of seconds with where it stands and what it cost.
+        if out.is_none() && job.last_beat.elapsed() > Duration::from_millis(2000) {
+            job.last_beat = std::time::Instant::now();
+            log(&format!(
+                "update {frame}: safe settle: {} ms in — walk at [{}], checks at [{}], {} new slots occupied now, {} polls costing {:?} so far",
+                job.started.elapsed().as_millis(),
+                job.last_step,
+                job.last_check,
+                job.new_slots_seen,
+                job.polls,
+                job.poll_cost
+            ));
+        }
+        out
+    }
+
+    /// The probe itself, without the accounting (see
+    /// [`Self::safe_settle_probe`]). The scan is the pool diff's memory
+    /// half: slots empty when the spawn was asked, occupied now — the
+    /// one whose archetype answers the asked model's key is the fresh
+    /// vehicle. The completion global is the title's own timing signal
+    /// on top, and the proof is the writes settling: construction is a
+    /// write storm, so a signature that stops moving is a finished
+    /// entity — machine-independent by nature, no frames counted.
+    fn safe_settle_probe_inner(&self, job: &mut SafeSettle, frame: u64) -> Option<(usize, u32)> {
+        // The completion global watch: noisy (the cheat system rewrites
+        // it around deletions and retries) but the first movement is
+        // still the construction's own duration on this machine.
+        if let Some(global) = mem::read_u32(self.base + CHEAT_SPAWNED_ID_RVA) {
+            if global != 0 && global != job.cheat_before && job.completion_ms.is_none() {
+                let ms = job.started.elapsed().as_millis();
+                job.completion_ms = Some(ms);
+                log(&format!(
+                    "update {frame}: safe settle: completion fired after {ms} ms — id {global:#x} (construction time)"
+                ));
+            }
+        }
+        // The pool scan runs every third frame, not every one: the
+        // full slot array is the proof's one expensive read, the proof
+        // itself never needs a granularity finer than a few dozen
+        // milliseconds — the cost divides by three for the same answer.
+        if !frame.is_multiple_of(3) {
+            return None;
+        }
+        // The pool scan: the slots empty at the call, occupied now.
+        let Some(snap) = job.snap.as_ref() else {
+            self.safe_step_moved(job, frame, "no pool snapshot");
+            return None;
+        };
+        let Some((storage, stride, slots_addr, capacity)) = self.vehicle_pool() else {
+            self.safe_step_moved(job, frame, "pool unresolved");
+            return None;
+        };
+        if storage != snap.storage || slots_addr != snap.slots_addr || capacity != snap.capacity {
+            self.safe_step_moved(job, frame, "pool moved under us");
+            return None;
+        }
+        let Some(after) = self.pool_slots(capacity, slots_addr) else {
+            self.safe_step_moved(job, frame, "slots unreadable");
+            return None;
+        };
+        let mut hit: Option<(usize, u32, u8, u64, usize)> = None;
+        let mut hits = 0usize;
+        job.new_slots_seen = 0;
+        for (i, &slot) in after.iter().enumerate() {
+            if i >= snap.before.len() {
+                break;
+            }
+            const MASK: u32 = 0x1FFFF;
+            if slot == snap.before[i] || (slot & MASK) != MASK {
+                continue;
+            }
+            job.new_slots_seen += 1;
+            let entity = storage + i * stride as usize;
+            let archetype = mem::read_u64(entity + 0x20).unwrap_or(0);
+            let key = if archetype != 0 {
+                mem::read_u64(archetype as usize + 0x60).unwrap_or(0)
+            } else {
+                0
+            };
+            let mut kind = [0u8; 1];
+            mem::read(entity + 0x30, &mut kind);
+            // Whatever the first new slot is — ours or passing traffic —
+            // its shape is the scan's baseline truth, told once.
+            if !job.first_slot_logged {
+                job.first_slot_logged = true;
+                log(&format!(
+                    "update {frame}: safe settle: first new slot {i} — value {slot:#x}, type byte {}, archetype {archetype:#x}, key {key:#018x}",
+                    kind[0]
+                ));
+            }
+            if key == job.model {
+                hits += 1;
+                if hit.is_none() {
+                    hit = Some((entity, slot, kind[0], archetype, i));
+                }
+            }
+        }
+        let Some((entity, slotval, typebyte, archetype, slotidx)) = hit else {
+            self.safe_step_moved(job, frame, "scan: no new slot of our model");
+            return None;
+        };
+        if hits > 1 {
+            log(&format!(
+                "update {frame}: safe settle: {hits} new slots answer the model — the first is kept"
+            ));
+        }
+        self.safe_step_moved(job, frame, "scan: model slot found");
+        let entity_id = mem::read_u32(entity + 0x9C).unwrap_or(0);
+        let sig = (typebyte, archetype, entity_id);
+        // The first sighting of the entity, dumped whole: the type byte
+        // the pool really holds for this class, the id at +0x9C, the
+        // completion global as it stands.
+        if job.found_entity != Some(entity) {
+            job.found_entity = Some(entity);
+            job.signature = None;
+            let global_now = mem::read_u32(self.base + CHEAT_SPAWNED_ID_RVA).unwrap_or(0);
+            log(&format!(
+                "update {frame}: safe settle: scan hit — entity {entity:#x} in slot {slotidx} (slot value {slotval:#x}), type byte {typebyte}, archetype {archetype:#x}, id {entity_id:#x}; completion global {global_now:#x}"
+            ));
+        }
+        // The write storm's settling: the type byte, the archetype and
+        // the id read identical for a stretch of real time.
+        if job.signature != Some(sig) {
+            let had = job.signature.is_some();
+            job.signature = Some(sig);
+            job.sig_changed_at = std::time::Instant::now();
+            if had {
+                log(&format!(
+                    "update {frame}: safe settle: the writes moved — type byte {typebyte}, archetype {archetype:#x}, id {entity_id:#x}"
+                ));
+            }
+        }
+        let stable_ms = job.sig_changed_at.elapsed().as_millis();
+        if entity_id == 0 {
+            self.safe_check_moved(job, frame, "no entity id yet");
+            return None;
+        }
+        if stable_ms < 100 {
+            self.safe_check_moved(job, frame, "writes still settling");
+            return None;
+        }
+        if job.completion_ms.is_none() {
+            self.safe_check_moved(job, frame, "completion never fired");
+            return None;
+        }
+        self.safe_check_moved(job, frame, "proven");
+        Some((entity, entity_id))
     }
 
     /// The entity's world position the table's way (`veh_get_pos`):
@@ -10375,6 +10747,34 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if !active {
             return;
         }
+        // The deep half's engagement gate: the identity — this ped as
+        // this character — must hold still a moment before the title's
+        // own resolve/lookup routines are called on it. While the
+        // world is still forming the detection flaps, the clock keeps
+        // resetting and the dangerous half never runs; once everything
+        // stands, the gate opens in a couple of seconds and stays open.
+        {
+            let key = (me[0], me[1], i64::from(who));
+            let mut since = SHAPE_ID_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+            match *since {
+                Some((k, at, opened)) if k == key => {
+                    if at.elapsed().as_millis() < SHAPE_ENGAGE_MS {
+                        return;
+                    }
+                    if !opened {
+                        log(&format!(
+                            "update {frame}: bodyshape: identity stable — the deep half engages"
+                        ));
+                        *since = Some((key, at, true));
+                    }
+                }
+                _ => {
+                    *since = Some((key, std::time::Instant::now(), false));
+                    SHAPE_CONTACTED.store(false, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
         let mp = match MetaPed::checked(self.base, self.size as u32) {
             Ok(mp) => mp,
             Err(_) => return,
@@ -10427,6 +10827,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let dofs = BodyShape::dofs_of(store);
         if dofs.is_empty() {
             return;
+        }
+        // The forensic marker — the direct title calls and the chain
+        // answered: a crash past this line is in the writes, a crash
+        // before it never saw this line.
+        if !SHAPE_CONTACTED.swap(true, Ordering::Relaxed) {
+            log(&format!(
+                "update {frame}: bodyshape: the store chain answers ({} control entries)",
+                dofs.len()
+            ));
         }
         // The character's own control values, read once before anything
         // of ours is on them — never re-read afterwards: after a reload
@@ -11961,9 +12370,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         timed!(REGION_KEEPERS, {
         if GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY {
             // SAFETY: forwarded from this function's contract.
-            if let Err(why) = unsafe { self.perform(&Request::God(true), frame) } {
-                log(&format!("update {frame}: god mode kept up: {why}"));
-            }
+            let outcome = unsafe { self.perform(&Request::God(true), frame) };
+            log_keep(frame, "god mode", &outcome);
         }
         // The menu's flags that ask to be kept up: given to the title
         // again, so a ped or vehicle made anew gets them.
@@ -11979,9 +12387,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .collect();
             for id in on {
                 // SAFETY: forwarded from this function's contract.
-                if let Err(why) = unsafe { self.perform(&Request::Flag { id }, frame) } {
-                    log(&format!("update {frame}: {id} kept up: {why}"));
-                }
+                let outcome = unsafe { self.perform(&Request::Flag { id }, frame) };
+                log_keep(frame, id, &outcome);
             }
             // Stored after the calls, as the world's own place is: until
             // then the condition above stays true and the calls would run
@@ -12099,22 +12506,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     f32::from_bits((here[0] >> 32) as u32),
                     f32::from_bits(here[1] as u32),
                 );
-                let fwd = unsafe { self.native(GET_ENTITY_FORWARD_VECTOR, &[me[0], me[1]]) }?;
-                let (fx, fy) = (
-                    f32::from_bits(fwd[0] as u32),
-                    f32::from_bits((fwd[0] >> 32) as u32),
-                );
-                // A free spot ahead — the same fan the creation request
-                // uses, so a settled spawn never lands on the one before
-                // it — at the player's height + 0.1 m.
-                // Straight ahead at the kind's reach — no spot search:
-                // the vehicle lands where the player faces and the
-                // wake drops it onto the ground.
+                // No spot any more: the title's own spawn already puts
+                // the vehicle on the ground a few metres off — the
+                // settle's whole work is finding it, retiring earlier
+                // spawns and waking its physics where it lies.
                 let reach = self.spawn_reach(model);
-                let [tx, ty, tz] = [px + fx * reach, py + fy * reach, pz + 1.0];
-                log(&format!(
-                    "update {frame}: spawn settle: spot {tx:.1} {ty:.1} {tz:.1}"
-                ));
                 // The fresh vehicle: the spawn's answer when it names a
                 // live entity near the player, else the closest within
                 // 150 m that is not the one remembered before the spawn.
@@ -12212,9 +12608,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     "update {frame}: spawn settle: vehicle {v0:#x} {v1:#x} ({which}) found"
                 ));
                 // The search proved the entity a moment ago, but the
-                // title can retire it in between: a coord read or a
-                // teleport on a dead reference is what takes the game
-                // down — check it is still there first.
+                // title can retire it in between: touching a dead
+                // reference is what takes the game down — check it is
+                // still there first.
                 let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[v0, v1]) }
                     .map(|out| out[0] != 0)
                     .unwrap_or(false);
@@ -12227,51 +12623,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     f32::from_bits((at[0] >> 32) as u32),
                     f32::from_bits(at[1] as u32),
                 );
+                // No teleport: the vehicle stays where the title placed
+                // it — earlier spawns near it are retired and its
+                // physics wake is queued, nothing else.
                 log(&format!(
-                    "update {frame}: spawn settle: vehicle at {vx:.1} {vy:.1} {vz:.1}"
+                    "update {frame}: spawn settle: vehicle at {vx:.1} {vy:.1} {vz:.1} — left where the title placed it"
                 ));
-                let (dx, dy, dz) = (vx - tx, vy - ty, vz - tz);
-                if dx * dx + dy * dy + dz * dz < 4.0 {
-                    log(&format!(
-                        "update {frame}: spawn settle: already in place — retiring old spawns"
-                    ));
-                    self.note_spawned([v0, v1], [tx, ty, tz], reach);
-                    // SAFETY: as above; every native it calls was
-                    // answered before on this image.
-                    unsafe { self.retire_spawned([v0, v1], [tx, ty, tz], reach) };
-                    unsafe { self.defer_wake([v0, v1], frame) };
-                    return Ok(Some(format!(
-                        "vehicle {v0:#x} {v1:#x} ({which}) already in place"
-                    )));
-                }
-                let [txb, tyb, tzb] = [tx, ty, tz].map(f32::to_bits);
-                let place = [u64::from(txb) | u64::from(tyb) << 32, u64::from(tzb)];
-                log(&format!(
-                    "update {frame}: spawn settle: teleporting {v0:#x} {v1:#x} to {tx:.1} {ty:.1} {tz:.1}"
-                ));
-                // Retire the earlier spawns BEFORE the drop: the new
-                // vehicle lands on the same spot — teleporting onto a
-                // car still parked there is a physics explosion, the
-                // crash this ordering prevents.
-                // SAFETY: as above; every native it calls was answered
+                // SAFETY: as above; every native they call was answered
                 // before on this image.
-                unsafe { self.retire_spawned([v0, v1], [tx, ty, tz], reach) };
-                log(&format!("update {frame}: spawn settle: old spawns retired"));
-                // SAFETY: as above; SET_ENTITY_COORDS' nine slots on the
-                // vehicle's reference.
-                unsafe {
-                    self.native(
-                        SET_ENTITY_COORDS,
-                        &[v0, v1, place[0], place[1], 0, 0, 0, 1, 0],
-                    )
-                }?;
-                log(&format!(
-                    "update {frame}: spawn settle: teleported to {tx:.1} {ty:.1} {tz:.1}"
-                ));
-                self.note_spawned([v0, v1], [tx, ty, tz], reach);
+                unsafe { self.retire_spawned([v0, v1], [vx, vy, vz], reach) };
+                self.note_spawned([v0, v1], [vx, vy, vz], reach);
                 unsafe { self.defer_wake([v0, v1], frame) };
                 Ok(Some(format!(
-                    "vehicle {v0:#x} {v1:#x} ({which}) set 4 m ahead at z {tz:.1}"
+                    "vehicle {v0:#x} {v1:#x} ({which}) physics queued"
                 )))
             })();
             match snapped {
@@ -12290,6 +12654,123 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
             }
+        }
+        // The safe settles of aircraft and boats: the cheat system's
+        // completion global is polled — memory reads only — until the
+        // title itself publishes the fresh vehicle's entity id there.
+        // The id is validated and resolved through the title's own
+        // tables, the entity's type, archetype and model key verified —
+        // still memory only — and only then do the natives touch it.
+        // Nothing enumerates the world's vehicles (the crash the big
+        // models died to), nothing is timed by frames: the proof decides.
+        {
+            let jobs: Vec<SafeSettle> = {
+                let mut pending = SAFE_SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
+                pending.drain(..).collect()
+            };
+            let mut kept = Vec::with_capacity(jobs.len());
+            for mut job in jobs {
+                // The clock is a safety net against a spawn that never
+                // completes, never a guess at construction time.
+                if job.started.elapsed() > Duration::from_secs(10) {
+                    log(&format!(
+                        "update {frame}: safe settle: never proven in 10 s — walk stuck at [{}], checks at [{}], completion fired at {:?}, {} polls cost {:?} — the spawn is left as the title placed it",
+                        job.last_step,
+                        job.last_check,
+                        job.completion_ms,
+                        job.polls,
+                        job.poll_cost
+                    ));
+                    continue;
+                }
+                let finished = (|| -> Result<bool, String> {
+                    // The memory proof: the pool scan, the completion
+                    // watch, the write storm's settling — all of it
+                    // inside the probe, every transition already in
+                    // the log.
+                    let Some((entity, id)) = self.safe_settle_probe(&mut job, frame) else {
+                        return Ok(false);
+                    };
+                    if !job.proven_logged {
+                        job.proven_logged = true;
+                        log(&format!(
+                            "update {frame}: safe settle: entity {entity:#x} proven by memory (id {id:#x})"
+                        ));
+                    }
+                    // SAFETY: as above; the entity passed the memory
+                    // proof — right model, stable writes, the title's
+                    // own completion fired — on this thread.
+                    let guid = unsafe { self.entity_guid(entity) };
+                    if guid == [0, 0] {
+                        return Ok(false);
+                    }
+                    let (v0, v1) = (guid[0], guid[1]);
+                    log(&format!(
+                        "update {frame}: safe settle: vehicle {v0:#x} {v1:#x} (the title's completion) found"
+                    ));
+                    // The proof is fresh, but the title can retire the
+                    // entity in between: checked before the first touch.
+                    // SAFETY: as above; DOES_ENTITY_EXIST takes the slots.
+                    let alive = unsafe { self.native(DOES_ENTITY_EXIST, &[v0, v1]) }
+                        .map(|out| out[0] != 0)
+                        .unwrap_or(false);
+                    if !alive {
+                        return Err("the proven vehicle was already gone".into());
+                    }
+                    // No teleport: the title's own spawn already places
+                    // the vehicle on the ground a few metres off — the
+                    // settle's whole remaining work is the retirement
+                    // of earlier spawns and the physics. The position
+                    // they work around is the vehicle's own.
+                    // SAFETY: as above; GET_ENTITY_COORDS' two slots.
+                    let at = unsafe { self.native(GET_ENTITY_COORDS, &[v0, v1, 1]) }?;
+                    let (vx, vy, vz) = (
+                        f32::from_bits(at[0] as u32),
+                        f32::from_bits((at[0] >> 32) as u32),
+                        f32::from_bits(at[1] as u32),
+                    );
+                    log(&format!(
+                        "update {frame}: safe settle: vehicle at {vx:.1} {vy:.1} {vz:.1} — left where the title placed it"
+                    ));
+                    let reach = self.spawn_reach(job.model);
+                    // SAFETY: as above; every native they call was
+                    // answered before on this image.
+                    unsafe { self.retire_spawned([v0, v1], [vx, vy, vz], reach) };
+                    self.note_spawned([v0, v1], [vx, vy, vz], reach);
+                    unsafe { self.defer_wake([v0, v1], frame) };
+                    log(&format!(
+                        "update {frame}: safe settle: vehicle {v0:#x} {v1:#x} physics queued"
+                    ));
+                    Ok(true)
+                })();
+                match finished {
+                    Ok(true) => {
+                        // The full picture of one safe settle: how long
+                        // the spawn took end to end, how long the title
+                        // itself took to build the vehicle, and what
+                        // the watching cost — the proof that memory
+                        // reads are close to free next to the natives
+                        // the old settle spent per retry.
+                        log(&format!(
+                            "update {frame}: safe settle: done — {} ms end to end (construction {} ms), {} polls cost {:?} of memory reads",
+                            job.started.elapsed().as_millis(),
+                            job.completion_ms
+                                .map(|ms| ms.to_string())
+                                .unwrap_or_else(|| "?".into()),
+                            job.polls,
+                            job.poll_cost
+                        ));
+                    }
+                    Ok(false) => kept.push(job),
+                    Err(why) => {
+                        log(&format!("update {frame}: safe settle: {why}"));
+                        kept.push(job);
+                    }
+                }
+            }
+            // Drained at the top of this same-threaded pass: nothing
+            // pushed in between, the survivors go back as they are.
+            *SAFE_SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner()) = kept;
         }
         // The deferred physics wakes: a vehicle settled frozen some 15
         // frames ago is unfrozen now the area has streamed it in — a
