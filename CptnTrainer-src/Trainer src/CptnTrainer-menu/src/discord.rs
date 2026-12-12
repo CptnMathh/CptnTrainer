@@ -37,7 +37,6 @@ const LARGE_IMAGE: &str = "cover";
 const SMALL_IMAGE: &str = "trainer";
 /// The one button under the presence (only others see buttons, never
 /// the owner — Discord's own rule).
-const BUTTON_LABEL: &str = "Download CptnTrainer";
 const BUTTON_URL: &str = "https://github.com/CptnMathh/CptnTrainer";
 
 /// Whether the player wants the presence on.
@@ -184,6 +183,27 @@ fn json_escape(text: &str) -> String {
     out
 }
 
+/// One presence fragment in the menu's language. The presence follows
+/// the trainer's tongue — a player reading their menu in French reads
+/// their status in French. Discord draws its own text, so these lines
+/// carry the real accents the menu's own font cannot show.
+fn trd_in(
+    lang: crate::lang::Lang,
+    en: &'static str,
+    fr: &'static str,
+    es: &'static str,
+    zh: &'static str,
+    tw: &'static str,
+) -> &'static str {
+    match lang {
+        crate::lang::Lang::Fr => fr,
+        crate::lang::Lang::Es => es,
+        crate::lang::Lang::Zh => zh,
+        crate::lang::Lang::ZhHant => tw,
+        crate::lang::Lang::En => en,
+    }
+}
+
 /// The speed the speedometer would show, in the player's own units —
 /// the same m/s to km/h (or mph) the dial does.
 fn speed_text(mps: f32) -> String {
@@ -195,17 +215,40 @@ fn speed_text(mps: f32) -> String {
     }
 }
 
-/// The activity JSON for the current snapshot. `details` is the first
-/// line under the application's name, `state` the second.
+/// The activity JSON for the current snapshot, in the menu's language.
+/// `details` is the first line under the application's name, `state` the
+/// second. The language reads once a build: a half-translated line from
+/// a mid-build switch would be the worse outcome.
 fn activity_json(snap: &Snapshot) -> String {
+    activity_json_in(snap, crate::lang::current())
+}
+
+/// The same, the language given — the pure form the tests exercise.
+fn activity_json_in(snap: &Snapshot, lang: crate::lang::Lang) -> String {
     // The first line is the played character — the real name when the
-    // roster has one, the cleaned kit name when it reads as one. The
-    // loading and joining lines live here too.
+    // roster has one, the cleaned kit name when it reads as one — said
+    // as what it is ("Play as: Lucia Caminos"): a bare name read as a
+    // place otherwise. The loading and joining lines live here too.
     let details = match &snap.who {
-        Some(who) => who.clone(),
-        None if snap.in_game => "In Leonida".to_string(),
-        None if snap.been_in_game => "Loading\u{2026}".to_string(),
-        None => "Joining the game".to_string(),
+        Some(who) => format!(
+            "{}{who}",
+            trd_in(lang, "Play as: ", "Tu incarnes : ", "Juegas como: ", "扮演：", "扮演：")
+        ),
+        None if snap.in_game => {
+            trd_in(lang, "In Leonida", "À Leonida", "En Leonida", "在 Leonida", "在 Leonida").to_string()
+        }
+        None if snap.been_in_game => {
+            trd_in(lang, "Loading\u{2026}", "Chargement\u{2026}", "Cargando\u{2026}", "加载中\u{2026}", "載入中\u{2026}")
+                .to_string()
+        }
+        None => trd_in(lang,
+            "Joining the game",
+            "Connexion au jeu",
+            "Conectando al juego",
+            "正在加入游戏",
+            "正在加入遊戲",
+        )
+        .to_string(),
     };
     // The second line, by priority — the first that applies wins:
     // a cutscene or the free camera (the player's hands are off), then
@@ -215,34 +258,69 @@ fn activity_json(snap: &Snapshot) -> String {
     let mut state: Vec<String> = Vec::new();
     if snap.in_game {
         if snap.cutscene {
-            state.push("In a cutscene".to_string());
+            state.push(
+                trd_in(lang, "In a cutscene", "En cinématique", "En una cinemática", "在过场动画中", "在過場動畫中")
+                    .to_string(),
+            );
         } else if snap.freecam {
-            state.push("In freecam".to_string());
+            state.push(
+                trd_in(lang, "In freecam", "En caméra libre", "En cámara libre", "自由镜头中", "自由鏡頭中")
+                    .to_string(),
+            );
         } else if snap.wanted >= 3 {
             let movement = if snap.vehicle.is_some() {
-                "Driving"
+                trd_in(lang, "Driving", "En voiture", "Conduciendo", "驾车", "駕車")
             } else if snap.flying {
-                "Flying"
+                trd_in(lang, "Flying", "En vol", "Volando", "飞行", "飛行")
             } else {
-                "Running"
+                trd_in(lang, "Running", "À pied", "Corriendo", "步行", "步行")
             };
-            state.push(format!("Wanted \u{d7}{} - {movement}", snap.wanted));
+            state.push(format!(
+                "{} \u{d7}{} - {movement}",
+                trd_in(lang, "Wanted", "Recherché", "Buscado", "通缉", "通緝"),
+                snap.wanted
+            ));
         } else {
             match &snap.vehicle {
                 Some(_) => {
-                    let mut line = match &snap.vehicle {
-                        Some(name) if !name.is_empty() => format!("Driving a {name}"),
-                        _ => "Driving".to_string(),
-                    };
+                    // The verb first, the vehicle's name as its own
+                    // fragment — "d'un" and its like belong with the
+                    // name in the tongues that inflect it — the speed
+                    // last, in the player's own units.
+                    let mut line = trd_in(lang, "Driving", "Au volant", "Conduciendo", "驾驶", "駕駛")
+                        .to_string();
+                    if let Some(name) = &snap.vehicle {
+                        if !name.is_empty() {
+                            line.push_str(&format!(
+                                "{}{name}",
+                                trd_in(lang, " a ", " d'un ", " un ", " ", " ")
+                            ));
+                        }
+                    }
                     if let Some(mps) = snap.speed_mps {
                         if mps > 1.0 {
-                            line.push_str(&format!(" at {}", speed_text(mps)));
+                            line.push_str(&format!(
+                                "{}{}",
+                                trd_in(lang, " at ", " à ", " a ", "，时速 ", "，時速 "),
+                                speed_text(mps)
+                            ));
                         }
                     }
                     state.push(line);
                 }
-                None if snap.flying => state.push("Flying".to_string()),
-                None => state.push("On foot".to_string()),
+                None if snap.flying => state.push(
+                    trd_in(lang, "Flying", "En vol", "Volando", "飞行中", "飛行中").to_string(),
+                ),
+                None => state.push(
+                    trd_in(lang,
+                        "Exploring Leonida",
+                        "Exploration de Leonida",
+                        "Explorando Leonida",
+                        "探索 Leonida",
+                        "探索 Leonida",
+                    )
+                    .to_string(),
+                ),
             }
         }
     }
@@ -264,9 +342,16 @@ fn activity_json(snap: &Snapshot) -> String {
     format!(
         "{{\"details\":\"{}\",{state}\
          \"timestamps\":{{\"start\":{}}},\"assets\":{assets},\
-         \"buttons\":[{{\"label\":\"{BUTTON_LABEL}\",\"url\":\"{BUTTON_URL}\"}}]}}",
+         \"buttons\":[{{\"label\":\"{}\",\"url\":\"{BUTTON_URL}\"}}]}}",
         json_escape(&details),
         session_start(),
+        json_escape(trd_in(lang,
+            "Download CptnTrainer",
+            "Télécharger CptnTrainer",
+            "Descargar CptnTrainer",
+            "下载 CptnTrainer",
+            "下載 CptnTrainer",
+        )),
     )
 }
 
@@ -588,7 +673,7 @@ mod tests {
         };
         let json = super::activity_json(&snap);
         assert!(json.contains("\"details\":\"Lucia Caminos\""), "{json}");
-        assert!(json.contains("On foot"), "{json}");
+        assert!(json.contains("Exploring Leonida"), "{json}");
         assert!(!json.contains("Wanted"), "{json}");
         assert!(json.contains("\"start\":"), "{json}");
         // No in-game clock anywhere: Discord times the session itself.
@@ -602,7 +687,7 @@ mod tests {
         };
         let json = super::activity_json(&chased);
         assert!(json.contains("Wanted \u{d7}3 - Running"), "{json}");
-        assert!(!json.contains("On foot"), "{json}");
+        assert!(!json.contains("Exploring Leonida"), "{json}");
         let maxed = super::Snapshot {
             wanted: 6,
             vehicle: Some("Vapid".into()),
@@ -665,14 +750,14 @@ mod tests {
         };
         let json = super::activity_json(&fly);
         assert!(json.contains("Flying"), "{json}");
-        assert!(!json.contains("On foot"), "{json}");
+        assert!(!json.contains("Exploring Leonida"), "{json}");
 
         // No ped yet, never had one: joining. After the world has been
         // seen, pedless is a loading screen instead.
         let joining = super::Snapshot::default();
         let json = super::activity_json(&joining);
         assert!(json.contains("Joining the game"), "{json}");
-        assert!(!json.contains("On foot"), "{json}");
+        assert!(!json.contains("Exploring Leonida"), "{json}");
         let loading = super::Snapshot {
             been_in_game: true,
             ..Default::default()

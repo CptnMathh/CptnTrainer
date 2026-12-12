@@ -2467,6 +2467,11 @@ pub fn pages() -> Vec<Page> {
                 "The diagnostic readout: components, console, build, picture settings and GPU counters.",
             ),
             toggle(
+                "display.trainer_perf",
+                "Trainer Perf",
+                "The trainer's own cost on the game's threads, broken down per feature — a second readout on the right of the picture.",
+            ),
+            toggle(
                 "display.no_vignette",
                 "No vignette",
                 "Zeroes the title's postfx stacks' strength — an experiment.",
@@ -2739,6 +2744,7 @@ impl Backend for CptnTrainer {
                 Value::Number((v.clamp(0.0, 1.0) * 100.0).round() / 100.0)
             }
             "display.details" => Value::Bool(knobs::DETAILS_HUD.get().unwrap_or(false)),
+            "display.trainer_perf" => Value::Bool(knobs::TRAINER_HUD.get().unwrap_or(false)),
             "settings.logs" => Value::Bool(crate::settings::logs_on()),
             "settings.discord" => Value::Bool(crate::discord::on()),
             "settings.trainer" => Value::Bool(crate::trainer_enabled()),
@@ -2778,6 +2784,10 @@ impl Backend for CptnTrainer {
             }
             ("display.details", Value::Bool(on)) => {
                 knobs::DETAILS_HUD.set(on)?;
+                crate::settings::save_current();
+            }
+            ("display.trainer_perf", Value::Bool(on)) => {
+                knobs::TRAINER_HUD.set(on)?;
                 crate::settings::save_current();
             }
             ("settings.logs", Value::Bool(on)) => {
@@ -2947,9 +2957,10 @@ impl Backend for CptnTrainer {
             "misc.fps_cap" if !knobs::FPS_CAP.there() => Err(NO_CAP.into()),
             "misc.screenshot" if !knobs::screenshots_there() => Err(NO_SHOT.into()),
             "display.details" if !knobs::DETAILS_HUD.there() => Err(NO_PANEL.into()),
+            "display.trainer_perf" if !knobs::TRAINER_HUD.there() => Err(NO_PANEL.into()),
             "misc.record" | "misc.rec_fps" if !knobs::RECORD.there() => Err(NO_RECORD.into()),
             "display.sharpen" | "misc.fps_cap" | "misc.screenshot" | "display.details"
-            | "misc.record" | "misc.rec_fps" => Ok(()),
+            | "display.trainer_perf" | "misc.record" | "misc.rec_fps" => Ok(()),
             "world.speed" if !knobs::clock::HOOKED.load(Ordering::Relaxed) => Err(NO_CLOCK.into()),
             "world.speed" => Ok(()),
             id => self.game.available(id),

@@ -11028,7 +11028,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // The body-switch carry-over's pump: no grant in flight, a
         // queue waiting — start the next weapon on the current body.
         // One acquisition at a time, the machinery's own pacing.
-        if WEAPON_ACQ
+        timed!(REGION_MACHINES, if WEAPON_ACQ
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_none()
@@ -11075,7 +11075,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         .insert(0, weapon);
                 }
             }
-        }
+        });
         // SAFETY: as above; the weapon damage multiplier's kept-up
         // state (the CE table's), ahead of the creation machine.
         timed!(REGION_MACHINES, unsafe { self.weapon_dmg_tick(frame) });
@@ -11387,7 +11387,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // loop's wake for it is mirrored in work_waits. A status line
         // has no use for a faster cadence, and the title's functions
         // are asked all the more rarely.
-        if crate::discord::on() && frame.is_multiple_of(300) {
+        timed!(REGION_PRESENCE, if crate::discord::on() && frame.is_multiple_of(300) {
             let mut snap = crate::discord::Snapshot::default();
             // The reads the menu's rows already pay for, reused: nothing
             // here is collected for the presence alone.
@@ -11474,7 +11474,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 PRESENCE_PED.store(0, Ordering::Relaxed);
             }
             crate::discord::publish(snap);
-        }
+        });
         let speedo_mode = SPEEDO_MODE.load(Ordering::Relaxed);
         timed!(REGION_SPEEDO, if speedo_mode != 0 {
             // CptnMath's speedometer: the entity-speed native on the
@@ -11576,9 +11576,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         });
         // SAFETY: as above; the creation request's state machine.
-        unsafe { self.vehicle_spawn_tick(frame) };
+        timed!(REGION_MACHINES, unsafe { self.vehicle_spawn_tick(frame) });
         let never = NEVER_WANTED.load(Ordering::Relaxed);
-        if (SAMPLE.swap(false, Ordering::Relaxed) || never)
+        timed!(REGION_SAMPLES, if (SAMPLE.swap(false, Ordering::Relaxed) || never)
             && self.sites.has(WANTED_SITES)
             && let Some(ped) = self.ped()
         {
@@ -11591,13 +11591,13 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     log(&format!("update {frame}: never wanted: {why}"));
                 }
             }
-        }
+        });
         // The wanted ceiling, kept up CptnMath-fashion: never wanted
         // pins it at 0, the slider's sixth star at 6, and the title's
         // own re-asserts are overwritten — the cap does not survive a
         // wanted-state change otherwise. Handed back once when the
         // enforcement ends.
-        if frame.is_multiple_of(30)
+        timed!(REGION_KEEPERS, if frame.is_multiple_of(30)
             && self.natives.find(SET_MAX_WANTED_LEVEL).is_some()
         {
             let want = if never {
@@ -11632,7 +11632,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             } else if want < 0 && was != -1 {
                 CAP_WAS.store(-1, Ordering::Relaxed);
             }
-        }
+        });
+        timed!(REGION_SAMPLES, {
         if MONEY_SAMPLE.swap(false, Ordering::Relaxed)
             && let Ok(me) = unsafe { self.native(PLAYER_PED_ID, &[]) }
             && me[0] != 0
@@ -11655,8 +11656,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         {
             CASH_BAL.store(cash, Ordering::Relaxed);
         }
+        });
         // Infinite fuel and nitro: the tank's fraction, its floor and the
         // nitro level are set back to full, so neither runs out.
+        timed!(REGION_KEEPERS, {
         if FUEL_KEEP.load(Ordering::Relaxed) && frame.is_multiple_of(30) {
             for (hash, args) in [
                 (SET_MIN_FUEL_LEVEL, &[F1][..]),
@@ -11732,9 +11735,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
         }
+        });
 
         // The player's place in the world is kept fresh only while the
         // menu is open: nothing runs for it before the trainer is used.
+        timed!(REGION_WORLD, {
         if WORLD_ON.load(Ordering::Relaxed)
             && crate::is_open()
             && frame >= WORLD_AT.load(Ordering::Relaxed) + WORLD_EVERY
@@ -11782,6 +11787,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
             SWAP_FOLLOW_AT.store(frame, Ordering::Relaxed);
         }
+        });
+        timed!(REGION_KEEPERS, {
         if GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY {
             // SAFETY: forwarded from this function's contract.
             if let Err(why) = unsafe { self.perform(&Request::God(true), frame) } {
@@ -11849,8 +11856,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: the title's own setter of the time of day.
             unsafe { set(hour, minute, second) };
         }
+        });
         // Spawns' live-state clean-up, a few seconds on each: the vehicle
         // the spawn made (the closest one) has its locks and wanted state cleared.
+        timed!(REGION_WORLD, {
         let due: Vec<u64> = {
             let mut pending = SPAWN_CLEAN.lock().unwrap_or_else(|e| e.into_inner());
             let (ready, keep): (Vec<_>, Vec<_>) = pending.drain(..).partition(|at| frame >= *at);
@@ -12205,7 +12214,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             }
         }
-        if CLOCK_SYNC.load(Ordering::Relaxed) && self.sites.has(CLOCK_SITES) {
+        });
+        timed!(REGION_KEEPERS, if CLOCK_SYNC.load(Ordering::Relaxed) && self.sites.has(CLOCK_SITES) {
             let (hour, minute, second) = local_time();
             if self
                 .clock()
@@ -12223,10 +12233,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     )
                 };
             }
-        }
+        });
         // A teleport whose spot gave no height (z = 0): set the ped back
         // on the ground once the area has had time to stream in; the
         // ground takes a few tries when the spot is far off.
+        timed!(REGION_MOVEMENT, {
         let snap = SNAP_AT.load(Ordering::Relaxed);
         if snap != 0 && frame >= snap {
             SNAP_AT.store(0, Ordering::Relaxed);
@@ -12335,6 +12346,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 *warp = Some((to, left - 1));
             }
         }
+        });
     }
 }
 
@@ -12485,13 +12497,16 @@ pub(super) fn cost_add(nanos: u64) {
 /// their row order. `Requests` is the queue's drain — the spawns,
 /// teleports and applies, the headline acts (the pins' writes land
 /// there too, going through the same ask). `Jobs` is the script
-/// threads' queue, measured on their own thread. What is not inside
-/// any region — the loop's own gates and atomics — is the small
-/// remainder the rows do not add up to.
-pub(crate) const REGION_NAMES: [&str; 9] = [
+/// threads' queue, measured on their own thread. `Samples` is the
+/// menu's probes — the money, bank and wanted reads shown on its
+/// rows. `Presence` is the Discord rich-presence publish. What is
+/// not inside any region — the loop's own gates and atomics — is
+/// shown by the panel as the computed `Other` remainder row.
+pub(crate) const REGION_NAMES: [&str; 11] = [
     "Requests", "Machines", "Keepers", "Pins", "Movement", "Speedo", "ESP", "World", "Jobs",
+    "Samples", "Presence",
 ];
-pub(crate) const REGION_COUNT: usize = 9;
+pub(crate) const REGION_COUNT: usize = 11;
 const REGION_REQUESTS: usize = 0;
 const REGION_MACHINES: usize = 1;
 const REGION_KEEPERS: usize = 2;
@@ -12501,6 +12516,8 @@ const REGION_SPEEDO: usize = 5;
 const REGION_ESP: usize = 6;
 const REGION_WORLD: usize = 7;
 pub(super) const REGION_JOBS: usize = 8;
+const REGION_SAMPLES: usize = 9;
+const REGION_PRESENCE: usize = 10;
 static REGION_ACCUM: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];
 static REGION_PEAK: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];
 static REGION_AVG_OUT: [AtomicU64; REGION_COUNT] = [const { AtomicU64::new(0) }; REGION_COUNT];

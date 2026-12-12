@@ -108,6 +108,7 @@ fn opens_at_start(value: Option<&std::ffi::OsStr>) -> bool {
 static HEIGHT: AtomicU32 = AtomicU32::new(1080);
 /// The details panel's switch (`display.details`).
 static DETAILS_HUD_ON: AtomicBool = AtomicBool::new(false);
+static TRAINER_HUD_ON: AtomicBool = AtomicBool::new(false);
 /// The presented picture's size in pixels (w << 32 | h), told by the
 /// presenter each tick — the details panel's output resolution.
 static OUTPUT: AtomicU64 = AtomicU64::new(0);
@@ -220,6 +221,13 @@ pub fn start() {
                 Ok(())
             },
         );
+        knobs::TRAINER_HUD.provide(
+            || TRAINER_HUD_ON.load(Ordering::Relaxed),
+            |on| {
+                TRAINER_HUD_ON.store(on, Ordering::Relaxed);
+                Ok(())
+            },
+        );
         // The saved settings (`CptnTrainer-Setting.toml`): the panels and
         // the log toggle back on as they were left; the menu's position
         // loads on its first read.
@@ -231,6 +239,7 @@ pub fn start() {
                 .unwrap_or(default)
         };
         let _ = knobs::DETAILS_HUD.set(saved.boolean("menu.details_panel"));
+        let _ = knobs::TRAINER_HUD.set(saved.boolean("menu.trainer_perf"));
         crate::discord::set_on(saved.boolean("menu.discord"));
         if let Some(scale) = saved.number("menu.scale") {
             knobs::MENU_SCALE.set((scale as f32).clamp(0.6, 1.6));
@@ -422,6 +431,7 @@ fn hud() {
     let mut last = Instant::now();
     let mut was_on = false;
     let mut was_details = false;
+    let mut was_perf = false;
     let mut smooth_speed: Option<f32> = None;
     let mut smooth_rpm: Option<f32> = None;
     let mut needle_fill = 0.0_f32;
@@ -432,6 +442,8 @@ fn hud() {
     let mut speedo_alpha = 0.0_f32;
     let mut details_cmds: Vec<Cmd> = Vec::new();
     let mut details_built: Option<Instant> = None;
+    let mut perf_cmds: Vec<Cmd> = Vec::new();
+    let mut perf_built: Option<Instant> = None;
     let mut process_cost = Duration::ZERO;
     let animation_start = Instant::now();
     loop {
@@ -511,9 +523,14 @@ fn hud() {
             (speedo, *current, rpm)
         });
         let details_on = DETAILS_HUD_ON.load(Ordering::Relaxed);
+        let perf_on = TRAINER_HUD_ON.load(Ordering::Relaxed);
         if details_on != was_details {
             diag(&format!("hud: details_panel={details_on}"));
             was_details = details_on;
+        }
+        if perf_on != was_perf {
+            diag(&format!("hud: trainer_perf={perf_on}"));
+            was_perf = perf_on;
         }
         // The wire only while the details panel is on: the producer refreshes
         // its slow fields for `wanted`, nothing otherwise.
@@ -527,6 +544,7 @@ fn hud() {
         let noclip = crate::game::noclip_on();
         let note = knobs::notice();
         if !details_on
+            && !perf_on
             && !boot
             && !noclip
             && note.is_none()
@@ -644,6 +662,30 @@ fn hud() {
         } else if !details_cmds.is_empty() || details_built.is_some() {
             details_cmds.clear();
             details_built = None;
+        }
+        if perf_on {
+            // Trainer Perf rides the details panel's own slow cadence:
+            // its numbers come from the same window the regions publish.
+            if perf_built.is_none_or(|built| {
+                now.duration_since(built) >= Duration::from_millis(500)
+            }) {
+                perf_cmds.clear();
+                let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    trainer_panel(&mut perf_cmds);
+                }));
+                if built.is_err() {
+                    static PANICKED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !PANICKED.swap(true, Ordering::Relaxed) {
+                        diag("hud: the trainer perf panel panicked — skipped, the rest goes on");
+                    }
+                }
+                perf_built = Some(now);
+            }
+            cmds.extend(perf_cmds.iter().cloned());
+        } else if !perf_cmds.is_empty() || perf_built.is_some() {
+            perf_cmds.clear();
+            perf_built = None;
         }
         for m in &esp {
             // CptnMath's ESP frame: a 2 px box in the entity's colour,
@@ -1690,7 +1732,6 @@ fn text_w(text: &str, size: f32) -> f32 {
 /// HUD thread's twice-a-second tick and nothing more.
 #[cfg(windows)]
 fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe::Wire>) {
-    use crate::overlay::Cmd;
     let p0 = Instant::now();
     let comp = crate::sysinfo::components();
     let env = |key: &str| {
@@ -1778,31 +1819,6 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
             "-".into()
         },
     ));
-    // The trainer's own cost on the title's threads, as it is measured:
-    // the average a frame pays over the last second and the worst
-    // single region in it. An idle trainer reads zeroes — honestly.
-    let (cost_avg_ns, cost_peak_ns) = crate::game::trainer_cost();
-    s.push((
-        "Trainer".into(),
-        format!(
-            "{:.3} ms (peak {:.3})",
-            cost_avg_ns as f64 / 1e6,
-            cost_peak_ns as f64 / 1e6
-        ),
-    ));
-    // The per-region breakdown underneath: which feature pays what of
-    // it. Idle regions hide — their cost is the measuring itself at
-    // that point — so only what a player could actually feel shows.
-    let regions = crate::game::trainer_cost_regions();
-    for (i, (avg, peak)) in regions.iter().enumerate() {
-        if *avg < 1_000 && *peak < 5_000 {
-            continue;
-        }
-        s.push((
-            format!("  {}", crate::game::REGION_NAMES[i]),
-            format!("{:.3} ms (peak {:.3})", *avg as f64 / 1e6, *peak as f64 / 1e6),
-        ));
-    }
     sections.push(s);
 
     // Section 3 — console and build: once ever. The console comes from
@@ -1835,14 +1851,6 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
             .map(|(a, b)| format!("{a}x{b}"))
             .unwrap_or_else(|| "-".into()),
     ));
-    s.push((
-        "Logs from Trainer".into(),
-        if crate::settings::logs_on() {
-            "ON".into()
-        } else {
-            "OFF".into()
-        },
-    ));
     sections.push(s);
 
     // Section 6 — the panel's own cost, timed as it was built.
@@ -1851,22 +1859,105 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
         format!("{:.1} ms", p0.elapsed().as_secs_f32() * 1e3),
     )]);
 
-    // The panel hugs its content: the widest label and value measured on
-    // the real glyph atlas, the height the rows and separators exactly.
-    let x = 24.0;
+    panel_frame(cmds, "CptnTrainer Details", &sections, false);
+}
+
+/// The trainer's own readout — `display.trainer_perf`, on the right of
+/// the picture: what the trainer costs the title's threads, broken
+/// down per feature. Every region shows, idle or not — the point of
+/// the panel is to see where the time goes even when it goes nowhere.
+fn trainer_panel(cmds: &mut Vec<crate::overlay::Cmd>) {
+    let p0 = Instant::now();
+    let mut sections: Vec<Vec<(String, String)>> = Vec::new();
+
+    // The trainer's own cost on the title's threads, as it is measured:
+    // the average a frame pays over the last second and the worst
+    // single region in it. An idle trainer reads zeroes — honestly.
+    let (cost_avg_ns, cost_peak_ns) = crate::game::trainer_cost();
+    let mut s = vec![(
+        "Trainer".into(),
+        format!(
+            "{:.3} ms (peak {:.3})",
+            cost_avg_ns as f64 / 1e6,
+            cost_peak_ns as f64 / 1e6
+        ),
+    )];
+    // The per-region breakdown underneath: which feature pays what of
+    // it — every region listed even while it costs nothing, so an
+    // idle trainer still reads as the full map of what could run.
+    let regions = crate::game::trainer_cost_regions();
+    let mut seen_avg = 0u64;
+    let mut seen_peak = 0u64;
+    for (i, (avg, peak)) in regions.iter().enumerate() {
+        seen_avg += avg;
+        seen_peak += peak;
+        s.push((
+            format!("  {}", crate::game::REGION_NAMES[i]),
+            format!("{:.3} ms (peak {:.3})", *avg as f64 / 1e6, *peak as f64 / 1e6),
+        ));
+    }
+    // What the named regions do not account for — the loop's own gates
+    // and atomics — as the difference the sums used to hide.
+    s.push((
+        "  Other".into(),
+        format!(
+            "{:.3} ms (peak {:.3})",
+            cost_avg_ns.saturating_sub(seen_avg) as f64 / 1e6,
+            cost_peak_ns.saturating_sub(seen_peak) as f64 / 1e6
+        ),
+    ));
+    sections.push(s);
+
+    // The trainer's own logs, then this panel's own build cost.
+    let mut s = Vec::new();
+    s.push((
+        "Logs from Trainer".into(),
+        if crate::settings::logs_on() {
+            "ON".into()
+        } else {
+            "OFF".into()
+        },
+    ));
+    s.push((
+        "Panel".into(),
+        format!("{:.1} ms", p0.elapsed().as_secs_f32() * 1e3),
+    ));
+    sections.push(s);
+
+    panel_frame(cmds, "Trainer Perf", &sections, true);
+}
+
+/// The two diagnostic panels' shared frame: a violet header band, the
+/// label/value rows and the section separators, sized to the widest
+/// text on the real glyph atlas. `right` anchors it to the picture's
+/// right edge instead of the left margin.
+fn panel_frame(
+    cmds: &mut Vec<crate::overlay::Cmd>,
+    title: &str,
+    sections: &[Vec<(String, String)>],
+    right: bool,
+) {
+    use crate::overlay::Cmd;
     let pad = 14.0;
     let gap = 22.0;
     let line = 21.0;
     let mut label_w = 0.0f32;
     let mut value_w = 0.0f32;
-    for section in &sections {
+    for section in sections {
         for (label, value) in section {
             label_w = label_w.max(text_w(label, 14.0));
             value_w = value_w.max(text_w(value, 14.0));
         }
     }
-    let title_w = text_w("CptnTrainer Details", 15.0) * 1.15;
+    let title_w = text_w(title, 15.0) * 1.15;
     let w = (pad + label_w + gap + value_w + pad).max(20.0 + title_w);
+    let x = if right {
+        let (ow, oh) = output_size().unwrap_or((1920, 1080));
+        let wide = 1080.0 * (ow as f32 / oh.max(1) as f32);
+        (wide - w - 24.0).max(24.0)
+    } else {
+        24.0
+    };
     let value_x = x + pad + label_w + gap;
     let inner_w = w - 2.0 * pad;
     let rows: usize = sections.iter().map(Vec::len).sum();
@@ -1892,7 +1983,7 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     cmds.push(Cmd::Text {
         x: x + 12.0,
         y: y + 7.0,
-        text: "CptnTrainer Details".into(),
+        text: title.into(),
         size: 15.0,
         colour: [255, 220, 190, 255],
     });
