@@ -198,7 +198,7 @@ fn body_pages() -> &'static [Vec<Item>] {
             pages[c.group as usize].push(Item::new(
                 id,
                 c.label,
-                "Right is more, left is less; 0 is the character's own. Jason and Lucia only, kept on the body every frame and saved per character.",
+                "Right is more, left is less; 0 is the character's own. Kept on the body every frame — saved for Jason, Lucia and the saved body swap.",
                 Kind::Number {
                     min: -100.0,
                     max: 150.0,
@@ -1939,7 +1939,7 @@ pub fn pages() -> Vec<Page> {
             page(
                 "go.bodyshape",
                 "Body shape",
-                "Fat and muscle on every part at once or part by part, kept on the body every frame and saved per character. Jason and Lucia only.",
+                "Fat and muscle on every part at once or part by part, kept on the body every frame — works on any body you play; saved for Jason, Lucia and the saved body swap.",
                 BODY_SHAPE,
             ),
             page(

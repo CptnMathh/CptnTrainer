@@ -27,7 +27,9 @@
 //!   character had;
 //! - the game drives some controls itself every frame: a control it
 //!   keeps resetting is yielded to it, or the body twitches;
-//! - only Jason and Lucia are shaped, never another model;
+//! - Jason and Lucia keep their shape per character; any other played
+//!   body is shaped through a shared third slot, saved only while it
+//!   is the saved body swap;
 //! - the fat and muscle rows are macros over the per-part controls,
 //!   exactly CptnMath's Body Fat / Body Muscle rows: every fat control
 //!   moves together, every muscle control moves together, clamped.

@@ -835,11 +835,22 @@ fn write_pos_slot(i: usize, at: [f32; 4]) {
 /// slider back at zero takes its key out. `who` is the SHAPE_WHO
 /// reading (0 Jason, 1 Lucia).
 fn persist_shape_values(who: i64) {
-    if !(0..2).contains(&who) {
+    if !(0..3).contains(&who) {
         return;
     }
     let who = who as usize;
-    let name = if who == 0 { "jason" } else { "lucia" };
+    // The swapped body's shape is only saved while the body worn is
+    // the saved swap itself — and only once that swap has been stable
+    // a while: testing bodies back to back never reaches the file.
+    // The edit is marked, the menu loop's flush writes it.
+    let name = match who {
+        0 => "jason".to_owned(),
+        1 => "lucia".to_owned(),
+        _ => {
+            NPC_SHAPE_DIRTY.store(shape_now_ms(), Ordering::Relaxed);
+            return;
+        }
+    };
     let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = toml::Table::new();
     for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
@@ -851,6 +862,95 @@ fn persist_shape_values(who: i64) {
     drop(st);
     crate::settings::write_through(|doc| {
         doc.replace_table(&format!("bodyshape.{name}.controls"), entries);
+    });
+}
+
+/// One slot's controls and base read back from its settings tables —
+/// the boot's restore for the leads, the swap taking for the third
+/// slot. Existing base entries win: a live read is the body's truth.
+fn load_shape_tables(saved: &crate::settings::Settings, st: &mut ShapeState, who: usize, name: &str) {
+    if let Some(controls) = saved.table(&format!("bodyshape.{name}.controls")) {
+        for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+            if let Some(v) = controls
+                .get(c.key)
+                .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+            {
+                st.ctl[who][index] = (v as f32).clamp(-100.0, 150.0);
+            }
+        }
+    }
+    if let Some(base) = saved.table(&format!("bodyshape.{name}.base")) {
+        for (hex, value) in base {
+            let (Ok(id), Some(v)) = (
+                u32::from_str_radix(hex, 16),
+                value.as_float().or_else(|| value.as_integer().map(|i| i as f64)),
+            ) else {
+                continue;
+            };
+            let v = v as f32;
+            if v.is_finite() && !st.base[who].contains_key(&id) && st.base[who].len() < 4096 {
+                st.base[who].insert(id, v.clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX));
+            }
+        }
+    }
+}
+
+/// The swap body's shape save, written once the same saved swap has
+/// been worn long enough: nothing owed, a body let go early, or swaps
+/// not saved at all — no write. The menu loop's beat, the pins' own
+/// flush beside it.
+pub(crate) fn flush_npc_shape() {
+    flush_npc_shape_inner(false)
+}
+
+/// The shutdown's write: the settle does not apply — the loop is
+/// leaving, there is no later settle — the stability rule does.
+pub(crate) fn flush_npc_shape_final() {
+    flush_npc_shape_inner(true)
+}
+
+fn flush_npc_shape_inner(final_write: bool) {
+    let dirty = NPC_SHAPE_DIRTY.load(Ordering::Relaxed);
+    if dirty == 0 || (!final_write && shape_now_ms().saturating_sub(dirty) < NPC_SHAPE_SETTLE_MS) {
+        return;
+    }
+    let worn = *CURRENT_BODY_KEY.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    let taken = SWAP_TAKEN_MS.load(Ordering::Relaxed);
+    let stable = taken != 0 && shape_now_ms().saturating_sub(taken) >= NPC_SHAPE_STABLE_MS;
+    let eligible = matches!((worn, saved), (Some(k), Some(sv)) if k == sv)
+        && SAVE_BODY_SWAP.load(Ordering::Relaxed)
+        && stable;
+    if !eligible {
+        return;
+    }
+    let k = worn.unwrap_or(0);
+    let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut values = toml::Table::new();
+    for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
+        let v = st.ctl[2][index];
+        if v != 0.0 {
+            values.insert(c.key.to_owned(), crate::settings::float(v as f64));
+        }
+    }
+    let mut base = toml::Table::new();
+    for (&id, &v) in st.base[2].iter() {
+        base.insert(format!("{id:08X}"), crate::settings::float(v as f64));
+    }
+    drop(st);
+    crate::settings::write_through(|doc| {
+        doc.replace_table(&format!("bodyshape.npc_{k:x}.controls"), values);
+        doc.replace_table(&format!("bodyshape.npc_{k:x}.base"), base);
+    });
+    NPC_SHAPE_DIRTY.store(0, Ordering::Relaxed);
+}
+
+/// The npc shape tables of a body swap being dropped leave the file
+/// with it: nothing of a body the player let go comes back later.
+fn forget_swap_shape(key: u64) {
+    crate::settings::write_through(|doc| {
+        doc.remove(&format!("bodyshape.npc_{key:x}.controls"));
+        doc.remove(&format!("bodyshape.npc_{key:x}.base"));
     });
 }
 fn persist_shape_bases(st: &ShapeState) {
@@ -1149,30 +1249,12 @@ pub(crate) fn restore_extras(saved: &crate::settings::Settings) {
     // never push a control past what the game itself would write.
     {
         let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+        // The leads' shapes restore at boot; the swap body's waits for
+        // the swap itself — taken late or never (a player busy in a
+        // vehicle keeps the restore pending), its shape is nothing
+        // without the body.
         for (who, name) in [(0usize, "jason"), (1usize, "lucia")] {
-            if let Some(controls) = saved.table(&format!("bodyshape.{name}.controls")) {
-                for (index, c) in bodyshape::CONTROLS.iter().enumerate() {
-                    if let Some(v) = controls.get(c.key).and_then(|v| {
-                        v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
-                    }) {
-                        st.ctl[who][index] = (v as f32).clamp(-100.0, 150.0);
-                    }
-                }
-            }
-            if let Some(base) = saved.table(&format!("bodyshape.{name}.base")) {
-                for (hex, value) in base {
-                    let (Ok(id), Some(v)) = (
-                        u32::from_str_radix(hex, 16),
-                        value.as_float().or_else(|| value.as_integer().map(|i| i as f64)),
-                    ) else {
-                        continue;
-                    };
-                    let v = v as f32;
-                    if v.is_finite() && st.base[who].len() < 4096 {
-                        st.base[who].insert(id, v.clamp(bodyshape::CTL_MIN, bodyshape::CTL_MAX));
-                    }
-                }
-            }
+            load_shape_tables(saved, &mut st, who, name);
         }
     }
 }
@@ -1190,7 +1272,36 @@ fn save_body(model: Option<u64>) {
     // Jason and Lucia are the title's own leads: being them is not a
     // swap, so nothing about it ever reaches the save.
     let model = model.filter(|&k| !is_protagonist_model(k));
+    // The swap being dropped takes its body shape save with it.
+    if model.is_none() {
+        let before = BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(old) = before {
+            forget_swap_shape(old);
+        }
+    }
     *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = model;
+    SWAP_TAKEN_MS.store(
+        if model.is_some() { shape_now_ms() } else { 0 },
+        Ordering::Relaxed,
+    );
+    // The previous body's unwritten edits die with it — never stable
+    // long enough was the rule.
+    NPC_SHAPE_DIRTY.store(0, Ordering::Relaxed);
+    // The body taken brings its shape: the third slot becomes this
+    // model's — values saved for it before, zeros for a body never
+    // shaped. Only now is the shape anything: loaded when the swap
+    // applies, never for a swap stuck pending.
+    if let Some(k) = model {
+        let name = format!("npc_{k:x}");
+        let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+        st.ctl[2] = [0.0; 36];
+        // Another body's natural values are not this one's: the base
+        // starts over too — the model's own saved entries, then the
+        // live read fills the rest.
+        st.base[2].clear();
+        let saved = crate::settings::Settings::load();
+        load_shape_tables(&saved, &mut st, 2, &name);
+    }
     RESTORE_AT.store(u64::MAX, Ordering::Relaxed);
     if SAVE_BODY_SWAP.load(Ordering::Relaxed) || model.is_none() {
         crate::settings::write_through(|doc| {
@@ -1550,36 +1661,47 @@ static CASH_BAL: AtomicI64 = AtomicI64::new(-1);
 /// next update (set when `player.cash`'s value is asked for).
 static CASH_SAMPLE: AtomicBool = AtomicBool::new(false);
 
-/// The played body shaped per story character: the fat and muscle
-/// percents the menu rows hold, the character's own control values
-/// read before anything was written (the base), what the keeper wrote,
-/// and the anti-fight discipline — a control the game keeps resetting
-/// is yielded to it, or the body twitches (CptnMath's discipline).
+/// The played body shaped per character: the fat and muscle percents
+/// the menu rows hold, the character's own control values read before
+/// anything was written (the base), what the keeper wrote, and the
+/// anti-fight discipline — a control the game keeps resetting is
+/// yielded to it, or the body twitches (CptnMath's discipline).
+/// Slots 0 and 1 are Jason and Lucia; slot 2 is whatever other body is
+/// played — shaped live like the leads, saved only while it is the
+/// saved body swap.
 struct ShapeState {
     /// Each control's own percent per character, by index in
     /// `bodyshape::CONTROLS` — the rows' values; the two macros only
     /// ever read or write them as a group, they are nothing themselves.
-    ctl: [[f32; 36]; 2],
-    base: [std::collections::BTreeMap<u32, f32>; 2],
+    ctl: [[f32; 36]; 3],
+    base: [std::collections::BTreeMap<u32, f32>; 3],
     written: std::collections::BTreeMap<u32, f32>,
     fights: std::collections::BTreeMap<u32, (u32, std::time::Instant)>,
     letgo: std::collections::BTreeSet<u32>,
     ped: usize,
     ped_who: i32,
     base_read: bool,
+    /// The update the current body was first seen on — the swap that
+    /// brings a body is heavy already, its shape waits for it to settle.
+    took_at: u64,
 }
 
 impl Default for ShapeState {
     fn default() -> Self {
         Self {
-            ctl: [[0.0; 36]; 2],
-            base: [std::collections::BTreeMap::new(), std::collections::BTreeMap::new()],
+            ctl: [[0.0; 36]; 3],
+            base: [
+                std::collections::BTreeMap::new(),
+                std::collections::BTreeMap::new(),
+                std::collections::BTreeMap::new(),
+            ],
             written: std::collections::BTreeMap::new(),
             fights: std::collections::BTreeMap::new(),
             letgo: std::collections::BTreeSet::new(),
             ped: 0,
             ped_who: -1,
             base_read: false,
+            took_at: 0,
         }
     }
 }
@@ -1616,18 +1738,46 @@ impl ShapeState {
 }
 
 static SHAPE: Mutex<ShapeState> = Mutex::new(ShapeState {
-    ctl: [[0.0; 36]; 2],
-    base: [std::collections::BTreeMap::new(), std::collections::BTreeMap::new()],
+    ctl: [[0.0; 36]; 3],
+    base: [
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    ],
     written: std::collections::BTreeMap::new(),
     fights: std::collections::BTreeMap::new(),
     letgo: std::collections::BTreeSet::new(),
     ped: 0,
     ped_who: -1,
     base_read: false,
+    took_at: 0,
 });
-/// The character the played body is (0 Jason, 1 Lucia, -1 anything
+/// The character the played body is (0 Jason, 1 Lucia, 2 anything
 /// else), refreshed by the keeper — the menu rows read it.
 static SHAPE_WHO: AtomicI64 = AtomicI64::new(-1);
+/// The updates a freshly taken swapped body is left alone before its
+/// shape is written: the swap itself — the model streaming, the body
+/// switch, the settling — is the heavy moment; the shape's writes do
+/// not pile on it. (~1.5 s at the title's pace.)
+const SWAP_SHAPE_DELAY: u64 = 90;
+/// The swap taken, unix-ms — the stability clock the shape save
+/// answers to.
+static SWAP_TAKEN_MS: AtomicU64 = AtomicU64::new(0);
+/// The swap body's shape edited but not yet written, unix-ms of the
+/// first waiting edit (0: nothing owed) — the pins' debounce pattern.
+static NPC_SHAPE_DIRTY: AtomicU64 = AtomicU64::new(0);
+/// How long the same saved swap must be worn before its shape save is
+/// written: testing bodies back to back never reaches the file.
+const NPC_SHAPE_STABLE_MS: u64 = 5 * 60 * 1000;
+/// The editing settle before the write, the pins' own debounce: a held
+/// slider streams edits, only the end of the gesture writes.
+const NPC_SHAPE_SETTLE_MS: u64 = 300;
+
+fn shape_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
 /// The body-shaping feature check: 0 unchecked yet, 1 usable, -1 the
 /// title's routines are not there (locked for the session).
 static SHAPE_OK: AtomicI64 = AtomicI64::new(0);
@@ -10203,12 +10353,26 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             SHAPE_WHO.store(-1, Ordering::Relaxed);
             return;
         }
-        // The persistent character record decides: Jason's and Lucia's
-        // own bodies only — a swapped model is never shaped, whoever
-        // the character is.
+        // The persistent character record names the leads; anything
+        // else — a swapped model, whoever the character is — shares
+        // the third slot: shaped live like the leads, saved only while
+        // it is the saved body swap.
         let who = unsafe { self.bodyshape_who([me[0], me[1]]) };
+        let who = if who < 0 { 2 } else { who };
+        // An animal's body has no shape store the controls know: never
+        // shaped, and the rows stay locked on it.
+        if who == 2 {
+            // SAFETY: forwarded from this function's contract; the
+            // played ped's own two slots.
+            let human = unsafe { self.native(IS_PED_HUMAN, &[me[0], me[1]]) }
+                .is_ok_and(|r| r[0] & 0xff != 0);
+            if !human {
+                SHAPE_WHO.store(-1, Ordering::Relaxed);
+                return;
+            }
+        }
         SHAPE_WHO.store(i64::from(who), Ordering::Relaxed);
-        if !active || who < 0 {
+        if !active {
             return;
         }
         let mp = match MetaPed::checked(self.base, self.size as u32) {
@@ -10248,6 +10412,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             st.ped = ped;
             st.ped_who = who;
             st.base_read = false;
+            st.took_at = frame;
+        }
+        // A swapped body is left to settle first: nothing is read or
+        // written while the swap's own cost is still being paid.
+        if who == 2 && frame < st.took_at + SWAP_SHAPE_DELAY {
+            return;
         }
         // SAFETY: as above.
         let Some(store) = (unsafe { bs.store_of(ped) }) else {
@@ -13413,11 +13583,10 @@ fn value(id: &str) -> Option<Value> {
         }
         "player.bodyfat" | "player.bodymuscle" => {
             // The played character's macro: the average of its kind's
-            // controls, CptnMath's avgOf; zero while another model is
-            // played (the rows only ever shape Jason and Lucia).
+            // controls, CptnMath's avgOf; zero while no body is played.
             let who = SHAPE_WHO.load(Ordering::Relaxed);
             let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-            let v = if (0..2).contains(&who) {
+            let v = if (0..3).contains(&who) {
                 st.average(who as usize, if id == "player.bodyfat" { 1 } else { 2 })
             } else {
                 0.0
@@ -13426,11 +13595,11 @@ fn value(id: &str) -> Option<Value> {
         }
         id if id.starts_with("player.bodyctl.") => {
             // The played character's own percent for this control; zero
-            // while another model is played.
+            // while no body is played.
             let who = SHAPE_WHO.load(Ordering::Relaxed);
             let st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
             let key = &id["player.bodyctl.".len()..];
-            let v = if (0..2).contains(&who) {
+            let v = if (0..3).contains(&who) {
                 bodyshape::CONTROLS
                     .iter()
                     .position(|c| c.key == key)
@@ -13655,9 +13824,9 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         }
         ("player.bodyfat", Value::Number(v)) | ("player.bodymuscle", Value::Number(v)) => {
             let who = SHAPE_WHO.load(Ordering::Relaxed);
-            if !(0..2).contains(&who) {
+            if !(0..3).contains(&who) {
                 return Some(Err(
-                    "Only while playing Jason or Lucia — a swapped model is never shaped.".into(),
+                    "Only while playing a human body — animals are not shaped.".into(),
                 ));
             }
             let fat = id == "player.bodyfat";
@@ -13679,9 +13848,9 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
         }
         (id, Value::Number(v)) if id.starts_with("player.bodyctl.") => {
             let who = SHAPE_WHO.load(Ordering::Relaxed);
-            if !(0..2).contains(&who) {
+            if !(0..3).contains(&who) {
                 return Some(Err(
-                    "Only while playing Jason or Lucia — a swapped model is never shaped.".into(),
+                    "Only while playing a human body — animals are not shaped.".into(),
                 ));
             }
             let key = &id["player.bodyctl.".len()..];
@@ -13705,13 +13874,23 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             // to their base once, then the title drives them again.
             {
                 let mut st = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-                st.ctl = [[0.0; 36]; 2];
+                st.ctl = [[0.0; 36]; 3];
                 st.letgo.clear();
                 st.fights.clear();
             }
             persist_shape_values(0);
             persist_shape_values(1);
-            Ok(Some("every body slider of both characters back to zero".into()))
+            persist_shape_values(2);
+            // The swap's saved shape resets even while the body is not
+            // being worn: a deliberate action, written at once — and
+            // nothing is owed afterwards.
+            NPC_SHAPE_DIRTY.store(0, Ordering::Relaxed);
+            if let Some(k) = *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) {
+                crate::settings::write_through(|doc| {
+                    doc.replace_table(&format!("bodyshape.npc_{k:x}.controls"), toml::Table::new());
+                });
+            }
+            Ok(Some("every body slider back to zero".into()))
         }
         ("player.god", Value::Bool(on)) => {
             // Shown at once; kept up on the title's thread while on.
@@ -14429,9 +14608,13 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             SAVE_BODY_SWAP.store(on, Ordering::Relaxed);
             if !on {
                 // No stale body may come back next session: the key
-                // leaves the file the moment the saving stops.
+                // leaves the file the moment the saving stops — and
+                // the swap's body shape save goes with it.
+                let before = BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(old) = before {
+                    forget_swap_shape(old);
+                }
                 crate::settings::write_through(|doc| doc.remove("body.saved"));
-                *BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             Ok(Some(
                 if on {
