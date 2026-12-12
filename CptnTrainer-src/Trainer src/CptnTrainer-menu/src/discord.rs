@@ -232,7 +232,7 @@ fn activity_json_in(snap: &Snapshot, lang: crate::lang::Lang) -> String {
     let details = match &snap.who {
         Some(who) => format!(
             "{}{who}",
-            trd_in(lang, "Play as: ", "Tu incarnes : ", "Juegas como: ", "扮演：", "扮演：")
+            trd_in(lang, "Play as: ", "Joue : ", "Juegas como: ", "扮演：", "扮演：")
         ),
         None if snap.in_game => {
             trd_in(lang, "In Leonida", "À Leonida", "En Leonida", "在 Leonida", "在 Leonida").to_string()
@@ -671,8 +671,8 @@ mod tests {
             wanted: 2,
             ..Default::default()
         };
-        let json = super::activity_json(&snap);
-        assert!(json.contains("\"details\":\"Lucia Caminos\""), "{json}");
+        let json = super::activity_json_in(&snap, crate::lang::Lang::En);
+        assert!(json.contains("\"details\":\"Play as: Lucia Caminos\""), "{json}");
         assert!(json.contains("Exploring Leonida"), "{json}");
         assert!(!json.contains("Wanted"), "{json}");
         assert!(json.contains("\"start\":"), "{json}");
@@ -685,7 +685,7 @@ mod tests {
             wanted: 3,
             ..snap.clone()
         };
-        let json = super::activity_json(&chased);
+        let json = super::activity_json_in(&chased, crate::lang::Lang::En);
         assert!(json.contains("Wanted \u{d7}3 - Running"), "{json}");
         assert!(!json.contains("Exploring Leonida"), "{json}");
         let maxed = super::Snapshot {
@@ -694,7 +694,7 @@ mod tests {
             speed_mps: Some(36.7),
             ..snap.clone()
         };
-        let json = super::activity_json(&maxed);
+        let json = super::activity_json_in(&maxed, crate::lang::Lang::En);
         assert!(json.contains("Wanted \u{d7}6 - Driving"), "{json}");
         assert!(!json.contains("Vapid"), "{json}");
         assert!(!json.contains("km/h"), "{json}");
@@ -704,7 +704,7 @@ mod tests {
             cutscene: true,
             ..snap.clone()
         };
-        let json = super::activity_json(&cut_chase);
+        let json = super::activity_json_in(&cut_chase, crate::lang::Lang::En);
         assert!(json.contains("In a cutscene"), "{json}");
         assert!(!json.contains("Wanted"), "{json}");
 
@@ -715,7 +715,7 @@ mod tests {
             wanted: 0,
             ..snap.clone()
         };
-        let json = super::activity_json(&riding);
+        let json = super::activity_json_in(&riding, crate::lang::Lang::En);
         assert!(json.contains("Driving a Vapid at 132 km/h"), "{json}");
         assert!(!json.contains("Wanted"), "{json}");
 
@@ -724,7 +724,7 @@ mod tests {
             speed_mps: Some(0.4),
             ..riding.clone()
         };
-        let json = super::activity_json(&parked);
+        let json = super::activity_json_in(&parked, crate::lang::Lang::En);
         assert!(json.contains("Driving a Vapid"), "{json}");
         assert!(!json.contains(" km/h"), "{json}");
         assert!(!json.contains(" mph"), "{json}");
@@ -736,36 +736,91 @@ mod tests {
             wanted: 0,
             ..snap.clone()
         };
-        assert!(super::activity_json(&cut).contains("In a cutscene"));
+        assert!(super::activity_json_in(&cut, crate::lang::Lang::En).contains("In a cutscene"));
         let cam = super::Snapshot {
             freecam: true,
             wanted: 0,
             ..snap.clone()
         };
-        assert!(super::activity_json(&cam).contains("In freecam"));
+        assert!(super::activity_json_in(&cam, crate::lang::Lang::En).contains("In freecam"));
         let fly = super::Snapshot {
             flying: true,
             wanted: 0,
             ..snap.clone()
         };
-        let json = super::activity_json(&fly);
+        let json = super::activity_json_in(&fly, crate::lang::Lang::En);
         assert!(json.contains("Flying"), "{json}");
         assert!(!json.contains("Exploring Leonida"), "{json}");
 
         // No ped yet, never had one: joining. After the world has been
         // seen, pedless is a loading screen instead.
         let joining = super::Snapshot::default();
-        let json = super::activity_json(&joining);
+        let json = super::activity_json_in(&joining, crate::lang::Lang::En);
         assert!(json.contains("Joining the game"), "{json}");
         assert!(!json.contains("Exploring Leonida"), "{json}");
         let loading = super::Snapshot {
             been_in_game: true,
             ..Default::default()
         };
-        let json = super::activity_json(&loading);
+        let json = super::activity_json_in(&loading, crate::lang::Lang::En);
         assert!(json.contains("Loading"), "{json}");
         assert!(!json.contains("Joining"), "{json}");
     }
+
+    #[test]
+    fn the_lines_follow_the_menus_language() {
+        let snap = super::Snapshot {
+            in_game: true,
+            who: Some("Lucia Caminos".into()),
+            vehicle: Some("Vapid".into()),
+            speed_mps: Some(36.7),
+            wanted: 0,
+            ..Default::default()
+        };
+        use crate::lang::Lang::*;
+        let json = super::activity_json_in(&snap, En);
+        assert!(json.contains("Play as: Lucia Caminos"), "{json}");
+        assert!(json.contains("Driving a Vapid at 132 km/h"), "{json}");
+        assert!(json.contains("Download CptnTrainer"), "{json}");
+        let json = super::activity_json_in(&snap, Fr);
+        assert!(json.contains("Joue : Lucia Caminos"), "{json}");
+        assert!(json.contains("Au volant d'un Vapid à 132 km/h"), "{json}");
+        assert!(json.contains("Télécharger CptnTrainer"), "{json}");
+        let json = super::activity_json_in(&snap, Es);
+        assert!(json.contains("Juegas como: Lucia Caminos"), "{json}");
+        assert!(json.contains("Conduciendo un Vapid a 132 km/h"), "{json}");
+        assert!(json.contains("Descargar CptnTrainer"), "{json}");
+        let json = super::activity_json_in(&snap, Zh);
+        assert!(json.contains("扮演：Lucia Caminos"), "{json}");
+        assert!(json.contains("驾驶 Vapid，时速 132 km/h"), "{json}");
+        let json = super::activity_json_in(&snap, ZhHant);
+        assert!(json.contains("扮演：Lucia Caminos"), "{json}");
+        assert!(json.contains("駕駛 Vapid，時速 132 km/h"), "{json}");
+
+        // The chase and the quiet states translate too.
+        let chased = super::Snapshot {
+            wanted: 4,
+            in_game: true,
+            ..Default::default()
+        };
+        let json = super::activity_json_in(&chased, En);
+        assert!(json.contains("Wanted ×4 - Running"), "{json}");
+        let json = super::activity_json_in(&chased, Fr);
+        assert!(json.contains("Recherché ×4 - À pied"), "{json}");
+        let json = super::activity_json_in(&chased, Zh);
+        assert!(json.contains("通缉 ×4 - 步行"), "{json}");
+
+        // Joining and loading.
+        let json = super::activity_json_in(&super::Snapshot::default(), Fr);
+        assert!(json.contains("Connexion au jeu"), "{json}");
+        let loading = super::Snapshot {
+            been_in_game: true,
+            ..Default::default()
+        };
+        let json = super::activity_json_in(&loading, Fr);
+        assert!(json.contains("Chargement"), "{json}");
+    }
+
 
     #[test]
     fn frames_are_opcode_length_payload() {
