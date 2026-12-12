@@ -2587,6 +2587,7 @@ fn run() {
             // A pinned value changed in the debounce's last breath still
             // owes the file its write — the loop is leaving, do it now.
             crate::pins::flush_final();
+            crate::game::flush_npc_shape_final();
             return;
         }
         let now = Instant::now();
@@ -2742,6 +2743,7 @@ fn run() {
         }
         // A pinned value that moved settles, then writes through once.
         crate::pins::flush();
+        crate::game::flush_npc_shape();
         // The New PC menu follows the mouse: a faster beat while it is up.
         let beat = match (open, knobs::pc_layout()) {
             (true, true) => 4,
