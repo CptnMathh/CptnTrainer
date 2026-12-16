@@ -261,6 +261,8 @@ enum Request {
     /// CptnMath's bring-nearest: the closest vehicle moved to the
     /// player, on its wheels.
     BringNearestVehicle,
+    /// Updates played hours stats (owner: 0 = Total, 1 = Lucia, 2 = Jason).
+    SetPlaytime { owner: usize, hours: u32 },
     /// The player set at the map's active waypoint
     /// (IS_WAYPOINT_ACTIVE, then GET_ACTIVE_WAYPOINT_COORDS, then
     /// [`Request::Teleport`]).
@@ -2679,6 +2681,8 @@ static SAFE_SPAWN_SETTLE: Mutex<Vec<SafeSettle>> = Mutex::new(Vec::new());
 /// is still streaming the model in, is what took the game down on
 /// spawns in town.
 static SPAWN_WAKE: Mutex<Vec<(u64, [u64; 2])>> = Mutex::new(Vec::new());
+/// Displayed played hours (Total, Lucia, Jason) for the Played Hours menu rows.
+static HOURS_SHOWN: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 /// Pending standout preset `(model_key, standout_index)` to apply when the
 /// next spawned vehicle of `model_key` wakes up.
 static SPAWN_PENDING_STANDOUT: Mutex<Option<(u64, usize)>> = Mutex::new(None);
@@ -3219,6 +3223,7 @@ const MOVE_ENTITY: u64 = 0xA3DF_0FC3_F6E7_1CA9;
 /// Character progress natives (CptnTrainer's `player_progress`): attribute
 /// ranks, statistics, relationship and criminal record.
 const RANK_SET: u64 = 0xC944_1974_E6FA_0BD7;
+const STAT_ID_IS_VALID: u64 = 0xE368_BC00_3B70_1E68;
 const STAT_SET: u64 = 0x6A19_A111_5B22_0A20;
 const RELATION_SET: u64 = 0xE511_D254_B392_363D;
 const RELATION_GRADE: u64 = 0x3F29_BC09_7139_E9E0;
@@ -5781,6 +5786,61 @@ impl Game {
                 Ok(format!(
                     "The nearest vehicle ({d:.0} m away) is in front of you."
                 ))
+            }
+            Request::SetPlaytime { owner, hours } => {
+                if owner >= 3 {
+                    return Err("unknown playtime character".into());
+                }
+                HOURS_SHOWN[owner].store(hours, Ordering::Relaxed);
+                let ms = u64::from(hours) * 3_600_000;
+                let sec = u64::from(hours) * 3_600;
+                // In StatId { kind/base, item/qual, scope/owner, index }:
+                // save research (savedit.py / gamelabels.py) stores `totalplayingtimems`
+                // and `totalplayinggametimesec` as BaseId (dword 0), qualifier = 0 (dword 1),
+                // and owner = 0 | 0xB363_4B85 (Lucia) | 0x2535_0E5C (Jason) (dword 2).
+                let scopes: &[u32] = match owner {
+                    1 => &[SCOPES[0]],
+                    2 => &[SCOPES[1]],
+                    _ => &[0, SCOPES[0], SCOPES[1]],
+                };
+                let item_ms = 0xFCF3_7417u32; // joaat("totalplayingtimems")
+                let item_sec = 0x9073_9940u32; // joaat("totalplayinggametimesec")
+                let mut applied = 0usize;
+                for &scope in scopes {
+                    for index in [0xFFFF_FFFFu32, 0u32] {
+                        for (base, val) in [(item_ms, ms), (item_sec, sec)] {
+                            let id = Out([
+                                u64::from(base), // item/qual = 0 in high 32 bits
+                                u64::from(scope) | (u64::from(index) << 32),
+                            ]);
+                            let ptr = std::ptr::from_ref(&id).cast::<u8>() as usize as u64;
+                            let valid = if self.natives.find(STAT_ID_IS_VALID).is_some() {
+                                unsafe { self.native(STAT_ID_IS_VALID, &[ptr]) }
+                                    .is_ok_and(|r| r[0] & 0xff != 0)
+                            } else {
+                                true
+                            };
+                            if !valid {
+                                continue;
+                            }
+                            let out = unsafe { self.native(STAT_SET, &[ptr, val]) };
+                            let ok = out.as_ref().is_ok_and(|r| r[0] & 0xff != 0);
+                            log(&format!(
+                                "playtime: base={base:#x} scope={scope:#x} idx={index:#x} val={val} -> {out:?}"
+                            ));
+                            if ok {
+                                applied += 1;
+                            }
+                        }
+                    }
+                }
+                if applied == 0 {
+                    log(&format!(
+                        "playtime: STAT_ID_IS_VALID/STAT_SET accepted 0 slots for owner={owner} hours={hours}"
+                    ));
+                    return Err("Title stat engine rejected playtime stat IDs on this build (logged to CptnTrainer.log).".into());
+                }
+                Ok(format!("Updated played hours to {hours} h ({applied} stat slots)."))
             }
             Request::PlaySaved => {
                 let model = (*BODY_SAVED.lock().unwrap_or_else(|e| e.into_inner()))
@@ -21327,6 +21387,13 @@ fn available(id: &str) -> Option<Result<(), String>> {
             })
         }),
         "vehicle.auto_repair" | "vehicle.always_clean" => game.ready(&[], true),
+        "player.hours_total" | "player.hours_lucia" | "player.hours_jason" => {
+            game.ready(&[], true).and_then(|()| {
+                (game.natives.find(STAT_SET).is_some())
+                    .then_some(())
+                    .ok_or_else(|| "Not in this executable: STAT_SET native not found.".to_owned())
+            })
+        }
         "player.fly" | "player.fly_speed" => game.ready(&[], true),
         "people.story_killable" => game.ready(&[], true),
         "teleport.slot_rename" => game.ready(&[], true),
@@ -21863,6 +21930,9 @@ fn value(id: &str) -> Option<Value> {
         "people.riot" => Value::Bool(RIOT_ON.load(Ordering::Relaxed)),
         "vehicle.auto_repair" => Value::Bool(CAR_FIX_ON.load(Ordering::Relaxed)),
         "vehicle.always_clean" => Value::Bool(CAR_CLEAN_ON.load(Ordering::Relaxed)),
+        "player.hours_total" => Value::Number(f64::from(HOURS_SHOWN[0].load(Ordering::Relaxed))),
+        "player.hours_lucia" => Value::Number(f64::from(HOURS_SHOWN[1].load(Ordering::Relaxed))),
+        "player.hours_jason" => Value::Number(f64::from(HOURS_SHOWN[2].load(Ordering::Relaxed))),
         "player.fly_speed" => {
             Value::Number(f32::from_bits(FLY_SPEED.load(Ordering::Relaxed) as u32) as f64)
         }
@@ -22618,6 +22688,30 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             Request::BringNearestVehicle,
             "Asked the title to bring the nearest vehicle.".into(),
         ),
+        ("player.hours_total", Value::Number(n)) => {
+            let h = n.round().clamp(0.0, 9999.0) as u32;
+            HOURS_SHOWN[0].store(h, Ordering::Relaxed);
+            asked(
+                Request::SetPlaytime { owner: 0, hours: h },
+                format!("Setting Total played hours to {h} h..."),
+            )
+        }
+        ("player.hours_lucia", Value::Number(n)) => {
+            let h = n.round().clamp(0.0, 9999.0) as u32;
+            HOURS_SHOWN[1].store(h, Ordering::Relaxed);
+            asked(
+                Request::SetPlaytime { owner: 1, hours: h },
+                format!("Setting Lucia played hours to {h} h..."),
+            )
+        }
+        ("player.hours_jason", Value::Number(n)) => {
+            let h = n.round().clamp(0.0, 9999.0) as u32;
+            HOURS_SHOWN[2].store(h, Ordering::Relaxed);
+            asked(
+                Request::SetPlaytime { owner: 2, hours: h },
+                format!("Setting Jason played hours to {h} h..."),
+            )
+        }
         ("teleport.slot1", _) => asked(Request::TeleportSlot(0), "Asked to jump to slot 1.".into()),
         ("teleport.slot2", _) => asked(Request::TeleportSlot(1), "Asked to jump to slot 2.".into()),
         ("teleport.slot3", _) => asked(Request::TeleportSlot(2), "Asked to jump to slot 3.".into()),
