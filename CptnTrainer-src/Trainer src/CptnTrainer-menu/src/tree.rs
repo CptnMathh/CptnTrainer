@@ -149,7 +149,8 @@ const SANDBOX: usize = WX_GROUP_FIRST + 6;
 /// Spawn vehicle > Special & Standout: the root page and its five category pages.
 const SPAWN_SPECIAL: usize = SANDBOX + 1;
 const SPAWN_SPECIAL_FIRST: usize = SPAWN_SPECIAL + 1;
-pub const MODS: usize = SPAWN_SPECIAL_FIRST + 5;
+const PLAYER_PLAYTIME: usize = SPAWN_SPECIAL_FIRST + 5;
+pub const MODS: usize = PLAYER_PLAYTIME + 1;
 
 /// The weapon catalog's category names, in `weapon_catalog.inc` order.
 const WPN_CATS: [&str; WPN_PAGES] = [
@@ -903,6 +904,12 @@ pub fn pages() -> Vec<Page> {
                 "Character & money",
                 "Cash, bank, criminal status, relationship and the two leads' stats.",
                 PLAYER_WANTED,
+            ),
+            page(
+                "go.player_playtime",
+                "Played Hours",
+                "Edit total, Lucia, and Jason played hours.",
+                PLAYER_PLAYTIME,
             ),
             // step of the number grants that much cash
             // action("gm.moneydump", "Dump money registries", "Writes the title's currency and reward descriptor tables to the log."),
@@ -3103,6 +3110,47 @@ pub fn pages() -> Vec<Page> {
     pages[SPAWN_SPECIAL] = Page {
         title: "Special & Standout",
         items: special_root,
+    };
+    pages[PLAYER_PLAYTIME] = Page {
+        title: "Played Hours",
+        items: vec![
+            Item::new(
+                "player.hours_total",
+                "Total played hours",
+                "Updates totalplayingtimems and totalplayinggametimesec for Total.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 9999.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: " h",
+                },
+            ),
+            Item::new(
+                "player.hours_lucia",
+                "Lucia played hours",
+                "Updates totalplayingtimems and totalplayinggametimesec for Lucia.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 9999.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: " h",
+                },
+            ),
+            Item::new(
+                "player.hours_jason",
+                "Jason played hours",
+                "Updates totalplayingtimems and totalplayinggametimesec for Jason.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 9999.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: " h",
+                },
+            ),
+        ],
     };
     pages
 }
