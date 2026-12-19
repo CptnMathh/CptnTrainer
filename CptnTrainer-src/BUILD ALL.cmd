@@ -9,15 +9,14 @@ rem removed.
 @echo off
 rem Build the trainer DLL and the injector, then drop both binaries in
 rem the release folder. Each binary is copied only after its own build
-rem succeeds. Every .rs timestamp is bumped first (via PowerShell) so
-rem cargo really recompiles the local crates; third-party deps stay cached.
+rem succeeds. Cargo tracks every source and include!/include_bytes! file
+rem itself, so only what changed is rebuilt; no timestamp tricks needed.
 rem Paths are relative to this script's own folder.
 setlocal
 set "ROOT=%~dp0"
 set "OUT=%ROOT%.."
 
 echo === CptnTrainer.dll ===
-powershell -NoProfile -Command "Get-ChildItem -Recurse -Filter *.rs '%ROOT%Trainer src' | ForEach-Object { $_.LastWriteTime = Get-Date }"
 pushd "%ROOT%Trainer src"
 call cargo build --release
 if errorlevel 1 goto :fail
@@ -28,7 +27,6 @@ copy /y "%ROOT%Trainer src\target\release\CptnTrainer.dll" "%OUT%\CptnTrainer.dl
 if errorlevel 1 goto :fail
 
 echo === CptnTrainer-Injector.exe ===
-powershell -NoProfile -Command "Get-ChildItem -Recurse -Filter *.rs '%ROOT%DLL Injector' | ForEach-Object { $_.LastWriteTime = Get-Date }"
 pushd "%ROOT%DLL Injector"
 call cargo build --release
 if errorlevel 1 goto :fail
