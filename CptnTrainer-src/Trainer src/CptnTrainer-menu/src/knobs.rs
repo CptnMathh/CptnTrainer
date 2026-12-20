@@ -144,7 +144,7 @@ impl<T> Owned<T> {
     pub fn set(&self, value: T) -> Result<(), String> {
         match self.access.get() {
             Some((_, set)) => set(value),
-            None => Err("Not available in this run.".into()),
+            None => Err(crate::lang::tr("Not available in this run.").into()),
         }
     }
 }

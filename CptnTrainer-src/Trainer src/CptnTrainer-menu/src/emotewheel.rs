@@ -3124,7 +3124,7 @@ fn build_locker_cmds(
         colour: [20, 25, 36, 255],
     });
     let search_txt = if st.search.is_empty() && !st.search_focused {
-        "Search emotes  (Press / or Click)".to_owned()
+        crate::lang::tr("Search emotes  (Press / or Click)").to_owned()
     } else if st.search_focused {
         format!("Search: {}_", truncate_chars(&st.search, 22))
     } else {
