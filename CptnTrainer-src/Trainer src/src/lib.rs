@@ -41,28 +41,41 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 #![allow(clippy::missing_safety_doc)]
 
+#[cfg(feature = "winmac-native")]
+pub mod winmac;
+
+#[cfg(not(feature = "winmac-native"))]
 mod hooks;
+#[cfg(not(feature = "winmac-native"))]
 mod overlay;
+#[cfg(not(feature = "winmac-native"))]
 mod recorder;
+#[cfg(not(feature = "winmac-native"))]
 mod version_proxy;
+#[cfg(not(feature = "winmac-native"))]
 mod winmm_proxy;
 
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::Win32::Foundation::HINSTANCE;
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::core::BOOL;
 
 /// What `DllMain` is told.
+#[cfg(not(feature = "winmac-native"))]
 const DLL_PROCESS_ATTACH: u32 = 1;
 
 /// The per-process guard mutex's handle, kept so the unload can close
 /// it *before* `FreeLibraryAndExitThread` — a call that never returns,
 /// so anything after it (the old cleanup) never ran and a fresh inject
 /// in the same session met a stale guard.
+#[cfg(not(feature = "winmac-native"))]
 static GUARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Closes the guard mutex if it is still held: the named object dies
 /// with its last handle, so a fresh inject afterwards starts clean.
 /// Called on the unload path only — while the trainer lives, the guard
 /// must stay held or a second copy would not bow out.
+#[cfg(not(feature = "winmac-native"))]
 pub(crate) fn release_guard() {
     let held = GUARD.swap(0, std::sync::atomic::Ordering::Relaxed);
     if held != 0 {
@@ -74,6 +87,7 @@ pub(crate) fn release_guard() {
 /// Whether the process the dll loaded into is a launcher — the exe's
 /// file name carries the word, case aside. A launcher never runs the
 /// game world, so the trainer never has anything to do in one.
+#[cfg(not(feature = "winmac-native"))]
 fn host_is_launcher() -> bool {
     use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
     let mut buf = [0u16; 1024];
@@ -91,6 +105,7 @@ fn host_is_launcher() -> bool {
 /// The loader's entry: starts the trainer's thread and returns — everything
 /// after runs there, out of the loader's lock.
 #[unsafe(no_mangle)]
+#[cfg(not(feature = "winmac-native"))]
 pub unsafe extern "system" fn DllMain(
     _instance: HINSTANCE,
     reason: u32,

@@ -3547,6 +3547,7 @@ impl Backend for CptnTrainer {
                 crate::settings::save_current();
             }
             ("settings.discord", Value::Bool(on)) => {
+                if on { crate::discord::available()?; }
                 crate::discord::set_on(on);
                 crate::settings::save_current();
             }
@@ -3703,12 +3704,12 @@ impl Backend for CptnTrainer {
             | "settings.about"
             | "settings.trainer"
             | "settings.logs"
-            | "settings.discord"
             | "settings.open_cache"
             | "menu.search"
             | "menu.favourites"
             | "menu.favourites_clear"
             | "menu.layout_reset" => Ok(()),
+            "settings.discord" => crate::discord::available(),
             "settings.uninject" => {
                 if crate::knobs::uninject_there() {
                     Ok(())
@@ -4020,6 +4021,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "winmac-native"))]
     fn discord_presence_needs_no_game() {
         // The presence is a thread and a pipe of the trainer's own:
         // toggleable on the loading screens as in the world, whatever
@@ -4031,6 +4033,16 @@ mod tests {
         assert_eq!(b.value("settings.discord"), Value::Bool(true));
         b.set("settings.discord", Value::Bool(false)).unwrap();
         assert!(!crate::discord::on());
+    }
+
+    #[test]
+    #[cfg(feature = "winmac-native")]
+    fn native_discord_reports_unavailable_instead_of_a_successful_toggle() {
+        let mut b = CptnTrainer::new(Box::new(NotYet));
+        assert!(b.available("settings.discord").unwrap_err().contains("native Metal"));
+        assert!(b.set("settings.discord", Value::Bool(true)).is_err());
+        assert!(!crate::discord::on());
+        b.set("settings.discord", Value::Bool(false)).unwrap();
     }
 
     #[test]

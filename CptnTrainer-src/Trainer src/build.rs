@@ -13,7 +13,9 @@
 //! true names, through the linker's rename form.
 
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || std::env::var_os("CARGO_FEATURE_WINMAC_NATIVE").is_some()
+    {
         return;
     }
     for name in [

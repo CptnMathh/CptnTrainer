@@ -325,7 +325,8 @@ pub fn start() {
         // Presence is on out of the box; only the user's own off is
         // remembered — a key never written is not a refusal.
         crate::discord::set_on(
-            saved.boolean("menu.discord") || saved.get("menu.discord").is_none(),
+            !cfg!(feature = "winmac-native")
+                && (saved.boolean("menu.discord") || saved.get("menu.discord").is_none()),
         );
         if let Some(scale) = saved.number("menu.scale") {
             knobs::MENU_SCALE.set((scale as f32).clamp(0.6, 1.6));
@@ -370,17 +371,19 @@ pub fn start() {
         {
             log_panics();
             game_side_start();
-            for spawned in [
+            let mut spawned_threads = vec![
                 std::thread::Builder::new()
                     .name("CptnTrainer-menu".into())
                     .spawn(menu_thread),
                 std::thread::Builder::new()
                     .name("CptnTrainer-fps-hud".into())
                     .spawn(hud_thread),
-                std::thread::Builder::new()
+            ];
+            #[cfg(not(feature = "winmac-native"))]
+            spawned_threads.push(std::thread::Builder::new()
                     .name("CptnTrainer-pad-scan".into())
-                    .spawn(crate::poll::wgi::scanner),
-            ] {
+                    .spawn(crate::poll::wgi::scanner));
+            for spawned in spawned_threads.drain(..) {
                 if let Ok(thread) = spawned {
                     THREADS
                         .lock()

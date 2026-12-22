@@ -7131,13 +7131,7 @@ impl Game {
         // Keys typed in another window do not fly the player.
         let front = crate::poll::focused();
         let key = |vk: i32| -> f32 {
-            // SAFETY: a Win32 call with no safety requirements.
-            if front
-                && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) }
-                    as u16
-                    & 0x8000
-                    != 0
-            {
+            if front && crate::poll::gameplay_down(vk as u8) {
                 1.0
             } else {
                 0.0
@@ -7997,13 +7991,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
         let front = crate::poll::focused();
         let key = |vk: i32| -> f32 {
-            // SAFETY: a Win32 call with no safety requirements.
-            if front
-                && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) }
-                    as u16
-                    & 0x8000
-                    != 0
-            {
+            if front && crate::poll::gameplay_down(vk as u8) {
                 1.0
             } else {
                 0.0

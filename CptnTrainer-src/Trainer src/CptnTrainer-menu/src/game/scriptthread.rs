@@ -109,7 +109,14 @@ impl Ctx {
         // Kerosene's range: their slot scan covers all 128 — on the
         // VIctory builds they tested the game's own slot sat at 33,
         // and a narrower scan can miss it entirely.
-        (0..128usize).find_map(|i| {
+        #[cfg(feature = "winmac-native")]
+        let range = {
+            let index = crate::winmac::title_tls()? as usize;
+            index..index + 1
+        };
+        #[cfg(not(feature = "winmac-native"))]
+        let range = 0..128usize;
+        range.into_iter().find_map(|i| {
             let b = mem::read_u64(t as usize + 8 * i)? as usize;
             if b == 0 {
                 return None;
