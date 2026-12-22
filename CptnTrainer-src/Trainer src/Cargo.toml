@@ -22,6 +22,14 @@ publish = false
 name = "CptnTrainer"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+winmac-native = ["CptnTrainer-menu/winmac-native"]
+
+[[bin]]
+name = "winmac-smoke"
+path = "src/bin/winmac-smoke.rs"
+required-features = ["winmac-native"]
+
 [dependencies]
 CptnTrainer-menu = { path = "CptnTrainer-menu" }
 jpeg-encoder = "0.7"

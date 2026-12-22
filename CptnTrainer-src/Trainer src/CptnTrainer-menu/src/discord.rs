@@ -29,7 +29,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// game's does — but forks should register their own application rather
 /// than ride on this one's name. Building without the file? Create it,
 /// nineteen or so digits of your own application's id, nothing else.
+#[cfg(not(feature = "winmac-native"))]
 const CLIENT_ID: &str = include_str!("../discord-app.id");
+#[cfg(feature = "winmac-native")]
+const CLIENT_ID: &str = "";
 /// The art asset keys the developer application carries (Rich Presence
 /// -> Art Assets). Missing assets are simply not drawn — the presence
 /// works without them.
@@ -120,10 +123,23 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
+pub fn available() -> Result<(), String> {
+    if CLIENT_ID.is_empty() {
+        Err("Discord Rich Presence is unavailable in the native Metal build.".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// The toggle, flipped by the menu. On the first enable the presence
 /// thread spawns; disabling clears the status at once (the pipe's close
 /// is Discord's signal to drop it).
 pub fn set_on(on: bool) {
+    if on && CLIENT_ID.is_empty() {
+        crate::game::log("discord: Rich Presence is unavailable in the native Metal build");
+        crate::knobs::show_notice("Discord Rich Presence is unavailable in the native Metal build.");
+        return;
+    }
     // The session clock starts here: the boot's settings load calls
     // this either way, and the trainer rides the game's own start —
     // the elapsed line is the play time, not the first enable's.

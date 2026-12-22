@@ -6,6 +6,10 @@
 
 **A standalone in-game trainer for Windows.**
 
+An optional **WinMac / native Metal backend** is also available. See
+[Building and testing for WinMac](docs/winmac.md). The normal Windows
+trainer and injector remain the default; the WinMac build is opt-in.
+
 Inject, press `F4`, `INSERT`, or `RB + A` on a controller and control the game from a full in-game menu.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)

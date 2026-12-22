@@ -73,6 +73,8 @@ pub mod sysinfo;
 pub mod tree;
 mod vector;
 pub mod vehicles;
+#[cfg(feature = "winmac-native")]
+pub mod winmac;
 
 pub use app::{
     App, Frame, VISIBLE, enabled, frame, game_side_failed, is_open, preview, scale_for,

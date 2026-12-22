@@ -7308,12 +7308,7 @@ impl Game {
             return;
         }
         let key = |vk: i32| -> f32 {
-            // SAFETY: a Win32 call with no safety requirements.
-            if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) }
-                as u16
-                & 0x8000
-                != 0
-            {
+            if crate::poll::gameplay_down(vk as u8) {
                 1.0
             } else {
                 0.0
@@ -8153,12 +8148,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return;
         }
         let key = |vk: i32| -> f32 {
-            // SAFETY: a Win32 call with no safety requirements.
-            if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) }
-                as u16
-                & 0x8000
-                != 0
-            {
+            if crate::poll::gameplay_down(vk as u8) {
                 1.0
             } else {
                 0.0
