@@ -274,8 +274,9 @@ fn script_program(block: usize) -> Option<usize> {
 /// The trampoline: every register a native handler's caller may live
 /// in saved (the volatile GPRs and xmm0-5 — vector arguments travel in
 /// them), `on_tick` called, everything restored, the stolen prologue
-/// replayed, and a jump back into the handler. CptnMath's exact shape.
-fn trampoline(back: usize) -> Vec<u8> {
+/// replayed (when `replay_prologue` is true), and a jump back into the
+/// handler (or chained hook target).
+fn trampoline(back: usize, replay_prologue: bool) -> Vec<u8> {
     let mut c = vec![
         0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
     ];
@@ -295,7 +296,9 @@ fn trampoline(back: usize) -> Vec<u8> {
     c.extend([
         0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58,
     ]);
-    c.extend(PROLOGUE);
+    if replay_prologue {
+        c.extend(PROLOGUE);
+    }
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend((back as u64).to_le_bytes());
     c
@@ -348,11 +351,29 @@ unsafe fn store_code(at: usize, value: u64) -> bool {
     true
 }
 
+/// Resolves an already-installed detour at `site` (e.g. ViceHook's `tick on
+/// PLAYER_PED_ID`) so we can chain through it cleanly instead of failing.
+fn existing_detour_target(site: usize, orig: u64) -> Option<usize> {
+    let b = orig.to_le_bytes();
+    if b[0] == 0xe9 {
+        let rel = i32::from_le_bytes([b[1], b[2], b[3], b[4]]) as isize;
+        return Some((site as isize + 5 + rel) as usize);
+    }
+    if b[0] == 0xff && b[1] == 0x25 {
+        let disp = i32::from_le_bytes([b[2], b[3], b[4], b[5]]) as isize;
+        let ptr_addr = (site as isize + 6 + disp) as usize;
+        let target = mem::read_u64(ptr_addr)? as usize;
+        if target != 0 {
+            return Some(target);
+        }
+    }
+    None
+}
+
 /// Hooks the PLAYER_PED_ID handler the scan found, CptnMath's whole
 /// point: jobs posted with [`post`] run inside the title's script
-/// threads, where the creation natives answer. false — and nothing is
-/// touched — when the handler's first bytes are not the expected
-/// prologue (another build).
+/// threads, where the creation natives answer. Chains cleanly if
+/// another mod (e.g. ViceHook) already hooked `PLAYER_PED_ID`.
 ///
 /// # Safety
 /// `base` is the title's mapped image; called once, before the game
@@ -364,30 +385,41 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
         return false;
     };
     let site = base + rva as usize;
-    if mem::read_u64(site) != Some(EXPECT) {
+    let Some(orig) = mem::read_u64(site) else {
+        super::actions::log("scriptthread: PLAYER_PED_ID handler unreadable; not hooking");
+        return false;
+    };
+    let (back, replay_prologue, chained) = if orig == EXPECT {
+        (site + 7, true, false)
+    } else if let Some(target) = existing_detour_target(site, orig) {
+        (target, false, true)
+    } else {
         super::actions::log(
             "scriptthread: the handler's first bytes do not match the expected prologue; not hooking",
         );
         return false;
-    }
+    };
     let Some(t) = alloc_near(site) else {
         super::actions::log("scriptthread: no memory near the handler");
         return false;
     };
-    let code = trampoline(site + 7);
+    let code = trampoline(back, replay_prologue);
     // SAFETY: `t` is a fresh committed page of 0x1000 bytes; the
     // trampoline is far smaller.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), t as *mut u8, code.len()) };
     let Ok(rel) = i32::try_from(t as i64 - (site as i64 + 5)) else {
         return false;
     };
-    let mut b = EXPECT.to_le_bytes();
+    let mut b = orig.to_le_bytes();
     b[0] = 0xe9;
     b[1..5].copy_from_slice(&rel.to_le_bytes());
-    b[5] = 0x90;
-    b[6] = 0x90;
+    if !chained {
+        b[5] = 0x90;
+        b[6] = 0x90;
+    }
     BASE.store(base, Ordering::SeqCst);
     let _ = NATIVES.set(natives);
+    ORIG_QWORD.store(orig, Ordering::SeqCst);
     // SAFETY: the bytes were just verified, the store is atomic and
     // the cache flushed.
     if unsafe { !store_code(site, u64::from_le_bytes(b)) } {
@@ -397,12 +429,20 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
     AT.store(site, Ordering::SeqCst);
     TRAMP.store(t, Ordering::SeqCst);
     OPEN.store(true, Ordering::SeqCst);
-    super::actions::log(&format!("scriptthread: hooked at +{rva:#x}"));
+    if chained {
+        super::actions::log(&format!(
+            "scriptthread: hooked at +{rva:#x} (chained onto existing ViceHook/detour)"
+        ));
+    } else {
+        super::actions::log(&format!("scriptthread: hooked at +{rva:#x}"));
+    }
     true
 }
 
 /// The trampoline's page, kept for the shutdown's restore.
 static TRAMP: AtomicUsize = AtomicUsize::new(0);
+/// Original 8 bytes at `AT` before we patched it (stock prologue or existing detour).
+static ORIG_QWORD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(EXPECT);
 
 /// The injected build's way out: the handler's prologue is put back —
 /// no script thread ever enters the trampoline again — then the jobs
@@ -424,11 +464,12 @@ pub(crate) unsafe fn uninstall() -> bool {
         // Nothing in the hold allocates or logs: a suspended thread
         // could be sitting on the lock either of those needs, and the
         // hold would never lift — the whole title frozen.
+        let orig = ORIG_QWORD.load(Ordering::SeqCst);
         let restored = {
             let _held = super::hold_threads();
-            // SAFETY: the bytes are the handler's own prologue, verified
-            // at install; every other thread of the title is held.
-            unsafe { store_code(site, EXPECT) }
+            // SAFETY: `orig` holds the exact bytes that were at `site`
+            // before install; every other thread of the title is held.
+            unsafe { store_code(site, orig) }
         };
         if !restored {
             super::actions::log("scriptthread: the handler's prologue would not restore");
