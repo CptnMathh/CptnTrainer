@@ -340,7 +340,7 @@ pub fn run() {
 /// Picks up a finished injection's answer, if one is waiting: the UI
 /// never blocks on the remote thread's wait. Answers whether the
 /// status changed (a redraw is due).
-fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
+fn drain_result(hwnd: HWND, app: &mut App) -> bool {
     let Some(rx) = &app.rx else { return false };
     let Ok((exe, result)) = rx.try_recv() else { return false };
     app.rx = None;
@@ -360,6 +360,33 @@ fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
                 .replace("{e}", &e);
             app.tone = Tone::Err;
             log_line(&format!("injector: injection failed: {e}"));
+            if e.starts_with("[INJ-05]") && !crate::is_elevated() {
+                let fr = matches!(lang::current(), Lang::Fr);
+                let msg = if fr {
+                    "Accès refusé par Windows : le jeu tourne en Administrateur (ex. LarpMoreBetter 0.8.1+).
+
+Redémarrer CptnTrainer en Administrateur maintenant ?"
+                } else {
+                    "Windows denied process access because the game is running as Administrator (e.g. LarpMoreBetter 0.8.1+).
+
+Restart CptnTrainer as Administrator now?"
+                };
+                let answer = unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide(msg).as_ptr(),
+                        wide("CptnTrainer").as_ptr(),
+                        MB_YESNO | MB_ICONWARNING,
+                    )
+                };
+                if answer == IDYES {
+                    if let Err(re) = crate::relaunch_as_admin() {
+                        log_line(&format!("injector: relaunch as admin failed: {re}"));
+                    } else {
+                        std::process::exit(0);
+                    }
+                }
+            }
         }
     }
     true
