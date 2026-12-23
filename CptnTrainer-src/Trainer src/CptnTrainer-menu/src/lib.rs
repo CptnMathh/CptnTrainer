@@ -48,6 +48,8 @@ pub mod gdi;
 pub mod input;
 pub mod knobs;
 pub mod lang;
+mod lang_ar;
+pub mod rtl;
 pub mod model;
 pub mod mods;
 pub mod crashguard;

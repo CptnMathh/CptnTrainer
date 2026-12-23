@@ -6,9 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
-//! The launcher's languages — the same six the trainer's menu speaks:
+//! The launcher's languages — the same seven the trainer's menu speaks:
 //! English, French, Spanish, Turkish, Simplified and Traditional
-//! Chinese, with the same settings keys so a pick feels familiar
+//! Chinese, Arabic, with the same settings keys so a pick feels familiar
 //! everywhere. English unless the user picks otherwise.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,18 +25,19 @@ pub enum Lang {
     Tr = 3,
     Zh = 4,
     ZhHant = 5,
+    Ar = 6,
 }
 
 /// The languages' count — the dropdown's rows.
-pub const COUNT: usize = 6;
+pub const COUNT: usize = 7;
 
 /// Each language's name in its own tongue, in the dropdown's order.
 pub const NAMES: [&str; COUNT] =
-    ["English", "Français", "Español", "Türkçe", "简体中文", "繁體中文"];
+    ["English", "Français", "Español", "Türkçe", "简体中文", "繁體中文", "العربية"];
 
 /// The persistence keys — the trainer menu's own, so the two files
 /// could even be merged one day without a migration.
-const KEYS: [&str; COUNT] = ["en", "fr", "es", "tr", "zh", "zh-tw"];
+const KEYS: [&str; COUNT] = ["en", "fr", "es", "tr", "zh", "zh-tw", "ar"];
 
 static LANG: AtomicUsize = AtomicUsize::new(usize::MAX);
 
@@ -56,6 +57,7 @@ pub fn at(index: usize) -> Lang {
         3 => Lang::Tr,
         4 => Lang::Zh,
         5 => Lang::ZhHant,
+        6 => Lang::Ar,
         _ => Lang::En,
     }
 }
@@ -516,6 +518,66 @@ pub const ZH_HANT: Tr = Tr {
     confirm_inject_title: "未識別的目標",
 };
 
+/// العربية — التغطية نفسها. The window draws it right to left (gui.rs).
+pub const AR: Tr = Tr {
+    tab_inject: "الحقن",
+    tab_install: "التثبيت",
+    tagline: "مشغل المدرب",
+    inject_explainer: "اختر عملية اللعبة، وسيعمل المدرب بداخلها.",
+    no_processes: "لم يتم اكتشاف أي نافذة بعد.",
+    inject_btn: "حقن",
+    injecting_btn: "جار الحقن…",
+    injected_btn: "تم الحقن ✓",
+    inject_hint: "↑ ↓ للاختيار · Enter أو انقر حقن",
+    inject_failed_fmt: "فشل الحقن في {c}: {e}",
+    injecting_fmt: "جار الحقن في {c}…",
+    injected_into_fmt: "تم الحقن في {c}. كل شيء جاهز، ويمكنك إغلاق هذه النافذة.",
+    already_injected_fmt: "تم الحقن في {c} مسبقا. أغلق النافذة أو أعد تشغيلها للحقن مجددا.",
+    already_loaded_fmt: "الملف CptnTrainer.dll محمل في {c}. أعد تشغيل اللعبة قبل الحقن.",
+    select_first: "اختر تطبيقا من القائمة أولا.",
+    no_process_status: "لا توجد عمليات · إعادة البحث خلال 5 ث",
+    process_count_fmt: "عدد العمليات: {c} · تحديث تلقائي كل 5 ث",
+    install_how_title: "كيف يعمل",
+    install_how: [
+        "ينسخ الملف CptnTrainer.dll إلى مجلد mods الخاص بالمشغل، بجانب ملف exe.",
+        "مشغلات عائلة LarpCity (مثل vodka وCNF وغيرهما) تحمل تلقائيا",
+        "كل ملف dll في ذلك المجلد قبل بدء اللعبة، فيعمل المدرب معها",
+        "أيا كان المشغل الذي تستخدمه. لا يعدل أي شيء في اللعبة.",
+    ],
+    install_do_title: "ما عليك فعله",
+    install_steps: [
+        "1.  اضغط تثبيت واختر مجلد المشغل، أي المجلد الذي يحوي",
+        "     vodka.exe أو larp.exe، وليس مجلد اللعبة نفسها.",
+        "2.  شغل اللعبة كالمعتاد، وسيظهر المدرب وحده.",
+        "3.  إلغاء التثبيت يحذف الملف المنسوخ فقط ولا يمس غيره.",
+    ],
+    install_note: [
+        "تم الاختبار على vodka ومشغلات LarpCity. إن لم يعمل لديك",
+        "على مشغل آخر فاستخدم الطريقة المعتادة: الحقن يعمل دائما.",
+    ],
+    install_status_title: "الحالة",
+    install_not_installed: "غير مثبت. اضغط تثبيت للإعداد.",
+    installed_status: "مثبت. يعمل المدرب مع كل تشغيل.",
+    missing_status: "المجلد محفوظ لكن الملفات مفقودة:",
+    place_again: "اضغط تثبيت لوضعها من جديد.",
+    loaders_fmt: "محملات التعديلات المكتشفة هناك: {c}",
+    no_loaders: "لا يوجد هنا مشغل يعلن دعم التعديلات، وقد لا يعمل المدرب.",
+    install_btn: "تثبيت",
+    uninstall_btn: "إلغاء التثبيت",
+    update_install_btn: "تحديث",
+    outdated_status: "يتوفر إصدار جديد: اضغط تحديث (واللعبة مغلقة).",
+    close_game: "بعض الملفات قيد الاستخدام: أغلق اللعبة والمشغل ثم اضغط إلغاء التثبيت مجددا.",
+    installed_fmt: "تم التثبيت. سيحمله {c} عند البدء",
+    installed_warn: "تم التثبيت، لكن لا يوجد هنا مشغل يعلن دعم التعديلات وقد لا يعمل",
+    removed_ok: "أزيل الملف CptnTrainer.dll من مجلد mods",
+    removed_none: "لا شيء لإزالته هناك",
+    nothing_installed: "لا شيء مثبت",
+    no_runner_exe: "لا يوجد ملف مشغل exe في ذلك المجلد",
+    pick_folder_title: "اختر مجلد المشغل الذي يحوي vodka.exe / larp.exe",
+    confirm_inject_fmt: "{c} ليس مشغل لعبة معروفا. هل تريد حقن المدرب فيه على أي حال؟",
+    confirm_inject_title: "هدف غير معروف",
+};
+
 /// The current language's strings.
 pub fn tr() -> &'static Tr {
     match current() {
@@ -525,5 +587,6 @@ pub fn tr() -> &'static Tr {
         Lang::Tr => &TR_TR,
         Lang::Zh => &ZH,
         Lang::ZhHant => &ZH_HANT,
+        Lang::Ar => &AR,
     }
 }

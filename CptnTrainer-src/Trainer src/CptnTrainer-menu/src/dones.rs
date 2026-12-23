@@ -113,7 +113,13 @@ pub fn suffix(id: &str) -> Option<String> {
     let (which, n) = spot_of(id)?;
     let done = map().lock().unwrap_or_else(|e| e.into_inner());
     done.get(&format!("{which}.{n}"))
-        .map(|order| format!(" (Done {order})"))
+        .map(|order| {
+            if crate::lang::is_rtl() {
+                format!(" (تم {order})")
+            } else {
+                format!(" (Done {order})")
+            }
+        })
 }
 
 #[cfg(test)]
