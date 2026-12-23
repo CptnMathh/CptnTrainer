@@ -3407,7 +3407,7 @@ fn build_locker_cmds(
         });
 
         // Single-line nameplate + combined rarity & capability subline
-        let title_str = truncate_chars(entry.name, 22);
+        let title_str = truncate_chars(crate::lang::emote(entry.name), 22);
         cmds.push(Cmd::Text {
             x: rect.x + 12.0,
             y: rect.y + art_h + 13.0,
@@ -3441,7 +3441,7 @@ fn build_locker_cmds(
         .then(|| catalog::EMOTES.get(active_idx as usize))
         .flatten()
     {
-        format!("Playing: {}", truncate_chars(entry.name, 28))
+        format!("Playing: {}", truncate_chars(crate::lang::emote(entry.name), 28))
     } else {
         "Click / A: Play   ·   F / X / ★: Star Favorite".to_owned()
     };
@@ -3680,7 +3680,7 @@ fn build_wheel_cmds_ex(
                 pixels: sp.data,
             });
         } else {
-            let lines = wrap2(&entry.name.to_uppercase(), 12);
+            let lines = wrap2(&crate::lang::emote(entry.name).to_uppercase(), 12);
             let sz = (12.5 * s).max(10.0);
             let lh = sz * 1.2;
             for (k, line) in lines.iter().enumerate() {
@@ -3714,7 +3714,7 @@ fn build_wheel_cmds_ex(
                 h: band,
                 colour: [34, 36, 42, 244],
             });
-            let cap: String = entry.name.to_uppercase().chars().take(18).collect();
+            let cap: String = crate::lang::emote(entry.name).to_uppercase().chars().take(18).collect();
             let csz = (11.5 * s).max(9.5);
             let cw = cap.chars().count() as f32 * csz * 0.55;
             cmds.push(Cmd::Text {
@@ -3771,12 +3771,12 @@ fn build_wheel_cmds_ex(
         )
     } else if let Some((_, e)) = hovered_entry {
         let (rl, rc, _) = rarity_meta(e.rarity);
-        (Some(e.name.to_uppercase()), Some((rl, rc)))
+        (Some(crate::lang::emote(e.name).to_uppercase()), Some((rl, rc)))
     } else if active_idx >= 0 {
         (
             catalog::EMOTES
                 .get(active_idx as usize)
-                .map(|e| e.name.to_uppercase()),
+                .map(|e| crate::lang::emote(e.name).to_uppercase()),
             None,
         )
     } else {
@@ -3830,7 +3830,7 @@ fn build_wheel_cmds_ex(
     if active_idx >= 0
         && let Some(e) = catalog::EMOTES.get(active_idx as usize)
     {
-        let text = format!("NOW  {}", e.name.to_uppercase());
+        let text = format!("NOW  {}", crate::lang::emote(e.name).to_uppercase());
         let w = text.chars().count() as f32 * 7.6 * s.max(1.0) + 28.0;
         let y = vh - 96.0 * s.max(0.8);
         cmds.push(Cmd::RoundRect {

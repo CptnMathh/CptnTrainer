@@ -7,7 +7,7 @@
 // removed.
 
 //! The interface languages (English, French, Spanish, Turkish, Simplified and Traditional
-//! Chinese) and `tr`, the English-keyed lookup every label and help text goes through. A new
+//! Chinese, Arabic) and `tr`, the English-keyed lookup every label and help text goes through. A new
 //! text needs its entry here or it shows in English.
 //!
 //! ============================================================================
@@ -15,7 +15,8 @@
 //! Created by CptnMath
 //! ============================================================================
 //! The menu's languages: English (the source every string is written in),
-//! French, Spanish, Turkish, Simplified Chinese and Traditional Chinese. `tr`
+//! French, Spanish, Turkish, Simplified Chinese, Traditional Chinese and
+//! Arabic (its table is lang_ar.rs, its joining and direction rtl.rs). `tr`
 //! answers the current language's line for an English source string,
 //! falling back to the source itself — an untranslated line is never
 //! worse than before.
@@ -23,7 +24,12 @@
 //! the switch (the same path the layout change uses).
 //! ============================================================================
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use crate::lang_ar::{EMOTES, LINES, PARTS, TEMPLATES};
 
 /// The languages the menu speaks, in the settings row's order.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,13 +40,15 @@ pub enum Lang {
     Tr,
     Zh,
     ZhHant,
+    Ar,
 }
 
 /// The settings row's choice labels — each language in its own tongue.
-pub const NAMES: [&str; 6] = ["English", "Français", "Español", "Türkçe", "简体中文", "繁體中文"];
+pub const NAMES: [&str; 7] =
+    ["English", "Français", "Español", "Türkçe", "简体中文", "繁體中文", "العربية"];
 
 /// The settings file's keys for the languages, in the same order.
-const KEYS: [&str; 6] = ["en", "fr", "es", "tr", "zh", "zh-tw"];
+const KEYS: [&str; 7] = ["en", "fr", "es", "tr", "zh", "zh-tw", "ar"];
 
 /// The last row's index — the settings row and the clamps follow it, so
 /// growing the list needs no change here.
@@ -56,6 +64,7 @@ pub fn current() -> Lang {
         3 => Lang::Tr,
         4 => Lang::Zh,
         5 => Lang::ZhHant,
+        6 => Lang::Ar,
         _ => Lang::En,
     }
 }
@@ -90,7 +99,129 @@ pub fn tr(en: &'static str) -> &'static str {
         Lang::Tr => tr_tr(en),
         Lang::Zh => zh(en),
         Lang::ZhHant => zh_hant(en),
+        Lang::Ar => ar(en),
     }
+}
+
+/// True while the menu reads right to left.
+pub fn is_rtl() -> bool {
+    matches!(current(), Lang::Ar)
+}
+
+/// `text` in the current language when it is a line the Arabic table knows,
+/// itself otherwise. For text that reaches the screen already built (a
+/// result message, an overlay label); only Arabic covers those so far.
+pub fn say(text: &str) -> Cow<'_, str> {
+    if is_rtl()
+        && let Some(line) = ar_line(text)
+    {
+        return Cow::Owned(line.into_owned());
+    }
+    Cow::Borrowed(text)
+}
+
+/// The English source of an Arabic line, for a search typed in Latin
+/// letters. `None` outside Arabic and for a line that was never translated.
+pub fn source(line: &str) -> Option<&'static str> {
+    static BACK: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    if !is_rtl() {
+        return None;
+    }
+    BACK.get_or_init(|| LINES.iter().map(|&(en, ar)| (ar, en)).collect())
+        .get(line)
+        .copied()
+}
+
+fn ar_exact(en: &str) -> Option<&'static str> {
+    let at = LINES.binary_search_by(|(k, _)| (*k).cmp(en)).ok()?;
+    Some(LINES[at].1)
+}
+
+/// An emote's name, as the wheel and the locker show it.
+pub fn emote(name: &'static str) -> &'static str {
+    if !is_rtl() {
+        return name;
+    }
+    EMOTES
+        .binary_search_by(|(k, _)| (*k).cmp(name))
+        .map_or(name, |at| EMOTES[at].1)
+}
+
+/// The parts of `text` that stand where `pattern` has `{}`, if it fits.
+fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
+    let mut pieces = pattern.split("{}");
+    let mut rest = text.strip_prefix(pieces.next()?)?;
+    let mut found = Vec::new();
+    let mut pieces = pieces.peekable();
+    while let Some(piece) = pieces.next() {
+        // The last piece ends the line; one between two parts is the
+        // first of its kind.
+        let at = if pieces.peek().is_none() {
+            rest.strip_suffix(piece)?.len()
+        } else {
+            rest.find(piece)?
+        };
+        found.push(&rest[..at]);
+        rest = &rest[at + piece.len()..];
+    }
+    rest.is_empty().then_some(found)
+}
+
+/// The table's line, or a mod shop part's name with the number it ends in.
+fn ar_name(en: &str) -> Option<Cow<'static, str>> {
+    if let Some(line) = ar_exact(en) {
+        return Some(Cow::Borrowed(line));
+    }
+    let part = |name: &str| {
+        let at = PARTS.binary_search_by(|(k, _)| (*k).cmp(name)).ok()?;
+        Some(PARTS[at].1)
+    };
+    if let Some(line) = part(en) {
+        return Some(Cow::Borrowed(line));
+    }
+    let (name, number) = en.rsplit_once(' ')?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let line = part(name.trim_end()).or_else(|| ar_exact(name))?;
+    Some(Cow::Owned(format!("{line} {number}")))
+}
+
+/// The Arabic line for `en`: the table's, else a template's with its parts
+/// translated where the table has them.
+fn ar_line(en: &str) -> Option<Cow<'static, str>> {
+    if let Some(line) = ar_name(en) {
+        return Some(line);
+    }
+    TEMPLATES.iter().find_map(|(from, to)| {
+        let mut found = parts(from, en)?.into_iter();
+        let mut out = String::with_capacity(en.len() * 2);
+        for (i, piece) in to.split("{}").enumerate() {
+            if i > 0 {
+                let part = found.next()?;
+                out.push_str(&ar_name(part).unwrap_or(Cow::Borrowed(part)));
+            }
+            out.push_str(piece);
+        }
+        Some(Cow::Owned(out))
+    })
+}
+
+/// [`ar_line`] for the pages, whose texts live for the whole run: a built
+/// line is made once and kept.
+fn ar(en: &'static str) -> &'static str {
+    static BUILT: Mutex<Option<HashMap<&'static str, &'static str>>> = Mutex::new(None);
+    if let Some(line) = ar_exact(en) {
+        return line;
+    }
+    let mut built = BUILT.lock().unwrap_or_else(|e| e.into_inner());
+    built
+        .get_or_insert_with(HashMap::new)
+        .entry(en)
+        .or_insert_with(|| match ar_line(en) {
+            Some(line) => Box::leak(line.into_owned().into_boxed_str()),
+            None => en,
+        })
 }
 
 /// True while the menu runs in English — the translation pass skips
@@ -5449,6 +5580,76 @@ mod tests {
     }
 
     #[test]
+    fn the_arabic_table_is_sorted_complete_and_drawable() {
+        // The lookup bisects it, so the order is part of the contract.
+        for w in LINES.windows(2) {
+            assert!(w[0].0 < w[1].0, "{:?} is out of order or twice there", w[1].0);
+        }
+        let drawable = |line: &str| {
+            for c in crate::rtl::visual(line).chars() {
+                assert!(
+                    (' '..='~').contains(&c)
+                        || crate::font::EXTRA.contains(&c)
+                        || crate::font::arabic_slot(c).is_some(),
+                    "no glyph for {c:?} in {line:?}"
+                );
+            }
+        };
+        for w in EMOTES.windows(2) {
+            assert!(w[0].0 < w[1].0, "{:?} is out of order or twice there", w[1].0);
+        }
+        for w in PARTS.windows(2) {
+            assert!(w[0].0 < w[1].0, "{:?} is out of order or twice there", w[1].0);
+        }
+        LINES.iter().chain(EMOTES).chain(PARTS).for_each(|(_, line)| drawable(line));
+        for e in crate::emotewheel::catalog::EMOTES {
+            assert!(
+                EMOTES.binary_search_by(|(k, _)| (*k).cmp(e.name)).is_ok(),
+                "the emote {:?} has no Arabic name",
+                e.name
+            );
+        }
+        for (from, to) in TEMPLATES {
+            assert_eq!(from.matches("{}").count(), to.matches("{}").count(), "{from}");
+            drawable(to);
+        }
+        // Whatever the Chinese table translates on a page, Arabic does.
+        for page in crate::tree::pages() {
+            let mut texts = vec![page.title];
+            for item in &page.items {
+                texts.extend([item.label, item.help]);
+                if let crate::model::Kind::Choice(options) = item.kind {
+                    texts.extend(options);
+                }
+            }
+            for en in texts {
+                if zh(en) != en {
+                    assert_ne!(ar(en), en, "ar {en:?} is not translated");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arabic_templates_carry_their_parts() {
+        // A part's number stays; a name in a message is translated.
+        assert_eq!(ar_line("Bodywork 13").unwrap(), "هيكل خارجي 13");
+        assert_eq!(
+            ar_line("Spawning Grotti Itali RSX nearby.").unwrap(),
+            "جار استدعاء غروتي إيتالي RSX بقربك."
+        );
+        assert_eq!(ar_line("Asked for Sunny, kept.").unwrap(), "طلب مشمس، ويبقى مثبتا.");
+        assert_eq!(ar_line("Slot 3 is \"home\".").unwrap(), "اسم الخانة 3 هو \"home\".");
+        // A part the table knows is translated too.
+        assert_eq!(
+            ar_line("Winter weather (am_fog_w), forced now and kept.").unwrap(),
+            "طقس الشتاء (am_fog_w)، يفرض الآن ويثبت."
+        );
+        assert_eq!(ar_line("2 / 14 found").unwrap(), "2 / 14 نتيجة");
+        assert_eq!(ar_line("a line nobody translated"), None);
+    }
+
+    #[test]
     fn the_vehicle_ratings_are_translated_and_drawable() {
         for en in crate::vstats::LABELS {
             for (table, name) in [
@@ -5477,7 +5678,7 @@ mod tests {
     fn every_translated_character_has_a_glyph() {
         // The menu's own row labels (each language in its own tongue).
         for name in NAMES {
-            for c in name
+            for c in crate::rtl::visual(name)
                 .chars()
                 .filter(|c| {
                     let c = crate::font::Atlas::latin(*c);
@@ -5485,7 +5686,8 @@ mod tests {
                 })
             {
                 assert!(
-                    crate::font::CJK.binary_search(&c).is_ok(),
+                    crate::font::CJK.binary_search(&c).is_ok()
+                        || crate::font::arabic_slot(c).is_some(),
                     "no glyph slot for {c:?} in the language row"
                 );
             }

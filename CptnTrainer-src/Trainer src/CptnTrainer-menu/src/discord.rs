@@ -202,7 +202,29 @@ fn trd_in(
         crate::lang::Lang::Tr => tr,
         crate::lang::Lang::Zh => zh,
         crate::lang::Lang::ZhHant => tw,
+        crate::lang::Lang::Ar => trd_ar(en),
         crate::lang::Lang::En => en,
+    }
+}
+
+/// The presence fragments in Arabic, by their English source.
+fn trd_ar(en: &'static str) -> &'static str {
+    match en {
+        "Play as: " => "يلعب بشخصية: ",
+        "In Leonida" => "في ليونيدا",
+        "Loading\u{2026}" => "جار التحميل\u{2026}",
+        "Joining the game" => "جار الدخول إلى اللعبة",
+        "In a cutscene" => "في مشهد سينمائي",
+        "In freecam" => "في الكاميرا الحرة",
+        "Driving" => "يقود",
+        "Flying" => "يطير",
+        "Running" => "على قدميه",
+        "Wanted" => "مطلوب",
+        " a " => " ",
+        " at " => " بسرعة ",
+        "Exploring Leonida" => "يستكشف ليونيدا",
+        "Download CptnTrainer" => "تنزيل CptnTrainer",
+        en => en,
     }
 }
 
@@ -947,6 +969,11 @@ mod tests {
         let json = super::activity_json_in(&snap, ZhHant);
         assert!(json.contains("扮演：Lucia Caminos"), "{json}");
         assert!(json.contains("駕駛 Vapid，時速 132 km/h"), "{json}");
+
+        let json = super::activity_json_in(&snap, Ar);
+        assert!(json.contains("يلعب بشخصية: Lucia Caminos"), "{json}");
+        assert!(json.contains("يقود Vapid بسرعة 132 km/h"), "{json}");
+        assert!(json.contains("تنزيل CptnTrainer"), "{json}");
 
         // The chase and the quiet states translate too.
         let chased = super::Snapshot {

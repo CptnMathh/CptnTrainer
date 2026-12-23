@@ -166,7 +166,7 @@ impl Painter {
                         continue;
                     }
                     let atlas = self.atlas(px_of(*size));
-                    let (w, h, ascent) = (atlas.measure(text), atlas.height(), atlas.ascent);
+                    let (w, h, ascent) = (atlas.measure(&crate::lang::say(text)), atlas.height(), atlas.ascent);
                     let (x0, y0) = (int(*x), int(*y));
                     (x0, y0, x0 + w, y0 + h, ascent)
                 }
@@ -250,7 +250,7 @@ impl Painter {
                         break;
                     };
                     let atlas = self.atlas(px_of(*size));
-                    canvas.text(atlas, a - x0, b - y0 + ascent, text, *colour);
+                    canvas.text(atlas, a - x0, b - y0 + ascent, &crate::lang::say(text), *colour);
                 }
                 Cmd::Rect { w, h, colour, .. } => {
                     if colour[3] == 0 || !(*w > 0.0 && *h > 0.0) {

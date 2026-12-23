@@ -525,7 +525,7 @@ pub fn pages(first: usize) -> Vec<Page> {
     let wearing = |idx: usize| -> &'static str {
         match car.fitted.get(idx).copied().unwrap_or(0) {
             0 => tr("nothing"),
-            item => part_name(item).unwrap_or("a part"),
+            item => tr(part_name(item).unwrap_or("a part")),
         }
     };
     for &g in &groups {

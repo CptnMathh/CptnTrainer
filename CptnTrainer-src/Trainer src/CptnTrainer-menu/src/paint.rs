@@ -62,6 +62,12 @@ const CAPTION_PX: f32 = 20.0;
 /// Lines of help at most.
 const HELP_LINES: usize = 3;
 
+/// The same for the Base and controller layouts, whose box grows with its
+/// text. The Arabic lines run a little longer than the English ones.
+fn help_lines_max() -> usize {
+    HELP_LINES + usize::from(crate::lang::is_rtl())
+}
+
 /// Straight RGBA.
 pub(crate) type Colour = [u8; 4];
 
@@ -247,6 +253,10 @@ pub(crate) struct Canvas {
     /// Every blend's alpha scale, 0-255 (255: opaque) — the menu's
     /// opacity setting fades the whole picture at once.
     pub(crate) fade: u8,
+    /// The panel's width while it is laid out right to left (0: it is not).
+    /// Everything left of it is then drawn at its mirror place; text and
+    /// pictures move whole and keep their own direction.
+    pub(crate) mirror: i32,
 }
 
 impl Canvas {
@@ -257,11 +267,20 @@ impl Canvas {
             px: vec![0; (w * h * 4) as usize],
             shadow: 0,
             fade: 255,
+            mirror: 0,
         }
+    }
+
+    /// A menu panel's canvas, mirrored in a right-to-left language.
+    fn new_menu(w: i32, h: i32) -> Canvas {
+        let mut canvas = Canvas::new(w as u32, h as u32);
+        canvas.mirror = mirror_of(w);
+        canvas
     }
 
     /// Lays `colour` with coverage `cover` (0 to 255) over pixel (x, y).
     fn blend(&mut self, x: i32, y: i32, colour: Colour, cover: u8) {
+        let x = if x < self.mirror { self.mirror - 1 - x } else { x };
         if x < 0 || y < 0 || x >= self.w || y >= self.h || cover == 0 {
             return;
         }
@@ -511,6 +530,8 @@ impl Canvas {
         y1: i32,
         top: bool,
     ) {
+        // The artwork never turns; it fills the panel's whole width.
+        let mirror = std::mem::take(&mut self.mirror);
         let (dw, dh) = ((x1 - x0).max(1) as f32, (y1 - y0).max(1) as f32);
         let scale = (dw / w as f32).max(dh / h as f32);
         let (vis_w, vis_h) = (dw / scale, dh / scale);
@@ -542,11 +563,21 @@ impl Canvas {
                 self.blend(x, y, c, 255);
             }
         }
+        self.mirror = mirror;
     }
 
     /// `text` with its pen at `x` on baseline `y`, over a black shadow
     /// `self.shadow` pixels down-right when there is one.
     pub(crate) fn text(&mut self, atlas: &Atlas, x: i32, y: i32, text: &str, colour: Colour) {
+        let text = &*crate::rtl::visual(text);
+        // Mirrored, the box moves and the letters do not turn.
+        let mirror = std::mem::take(&mut self.mirror);
+        let x = if mirror > 0 && x < mirror {
+            let wide: i32 = text.chars().map(|c| atlas.advance(c)).sum();
+            mirror - x - wide
+        } else {
+            x
+        };
         if self.shadow > 0 {
             self.glyphs(
                 atlas,
@@ -557,6 +588,7 @@ impl Canvas {
             );
         }
         self.glyphs(atlas, x, y, text, colour);
+        self.mirror = mirror;
     }
 
     /// The glyph run itself.
@@ -774,6 +806,21 @@ impl Canvas {
     }
 }
 
+/// The row that wears the warning mark.
+fn is_clear_area(label: &str) -> bool {
+    label.eq_ignore_ascii_case("clear area") || label == crate::lang::tr("Clear area")
+}
+
+/// The mark of a row that opens a page: it points where reading goes.
+fn ahead_mark() -> &'static str {
+    if crate::lang::is_rtl() { "<" } else { ">" }
+}
+
+/// The mirror width of a panel `width` wide in the menu's language.
+fn mirror_of(width: i32) -> i32 {
+    if crate::lang::is_rtl() { width } else { 0 }
+}
+
 /// The baseline that centres `atlas`'s letters in a band from `top`, `height` high.
 fn baseline(atlas: &Atlas, top: i32, height: i32) -> i32 {
     // Capitals are about seven tenths of the ascent (the rest is the
@@ -920,7 +967,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     let vgap = px(2.0);
     let help_lines = {
         let lines = wrap(&fonts.body, &view.footer, width - 2 * pad);
-        lines.into_iter().take(HELP_LINES).collect::<Vec<_>>()
+        lines.into_iter().take(help_lines_max()).collect::<Vec<_>>()
     };
     let help_line = fonts.body.height().max(1);
     let help_height = if help_lines.is_empty() {
@@ -939,8 +986,8 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
         };
 
     let mut layers: [Canvas; 2] = [
-        Canvas::new(width as u32, height as u32),
-        Canvas::new(width as u32, height as u32),
+        Canvas::new_menu(width, height),
+        Canvas::new_menu(width, height),
     ];
     for (selected, c) in layers.iter_mut().enumerate() {
         let selected = selected == 1;
@@ -1058,7 +1105,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                     );
                     c.rr_outline(bx0, by0, bx1, by1, rad, px(2.0).max(1) as f32, oline);
                 }
-                if r.label.eq_ignore_ascii_case("clear area") {
+                if is_clear_area(&r.label) {
                     warn_icon(
                         c,
                         px(10.0) as f32,
@@ -1071,8 +1118,8 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                 match &r.right {
                     Right::Nothing => {}
                     Right::Submenu => {
-                        let w = fonts.body.measure(">");
-                        c.text(&fonts.body, right - w, y, ">", fg);
+                        let w = fonts.body.measure(ahead_mark());
+                        c.text(&fonts.body, right - w, y, ahead_mark(), fg);
                     }
                     Right::Toggle(on) => {
                         if checkbox {
@@ -1080,7 +1127,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                         } else {
                             let (word, colour) = if *on {
                                 (
-                                    "ON",
+                                    crate::lang::tr("ON"),
                                     if r.enabled {
                                         p_on
                                     } else {
@@ -1089,7 +1136,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                                 )
                             } else {
                                 (
-                                    "OFF",
+                                    crate::lang::tr("OFF"),
                                     if r.enabled {
                                         p_offw
                                     } else {
@@ -1123,7 +1170,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                     c.fill(0, top, width, top + row, OLD_ROW);
                 }
                 c.fill(0, top + row - 1, width, top + row, [255, 255, 255, 12]);
-                if r.label.eq_ignore_ascii_case("clear area") {
+                if is_clear_area(&r.label) {
                     warn_icon(
                         c,
                         px(10.0) as f32,
@@ -1136,8 +1183,8 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                 match &r.right {
                     Right::Nothing => {}
                     Right::Submenu => {
-                        let w = fonts.body.measure(">");
-                        c.text(&fonts.body, right - w, y, ">", fg);
+                        let w = fonts.body.measure(ahead_mark());
+                        c.text(&fonts.body, right - w, y, ahead_mark(), fg);
                     }
                     Right::Toggle(on) => {
                         if checkbox {
@@ -1145,7 +1192,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                         } else {
                             let (word, colour) = if *on {
                                 (
-                                    "ON",
+                                    crate::lang::tr("ON"),
                                     if r.enabled {
                                         TOGGLE_ON_DARK
                                     } else {
@@ -1159,7 +1206,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                                 )
                             } else {
                                 (
-                                    "OFF",
+                                    crate::lang::tr("OFF"),
                                     if r.enabled {
                                         TOGGLE_OFF_DARK
                                     } else {
@@ -1205,7 +1252,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             );
             // A hairline keeps the rows apart — faint on both grounds.
             c.fill(0, top + row - 1, width, top + row, [0, 0, 0, 14]);
-            if r.label.eq_ignore_ascii_case("clear area") {
+            if is_clear_area(&r.label) {
                 warn_icon(
                     c,
                     px(10.0) as f32,
@@ -1218,8 +1265,8 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             match &r.right {
                 Right::Nothing => {}
                 Right::Submenu => {
-                    let w = fonts.body.measure(">");
-                    c.text(&fonts.body, right - w, y, ">", fg);
+                    let w = fonts.body.measure(ahead_mark());
+                    c.text(&fonts.body, right - w, y, ahead_mark(), fg);
                 }
                 Right::Toggle(on) => {
                     // The state is the word: ON green, OFF red — or the
@@ -1244,7 +1291,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                         };
                         let (word, colour) = if *on {
                             (
-                                "ON",
+                                crate::lang::tr("ON"),
                                 if r.enabled {
                                     on_c
                                 } else {
@@ -1253,7 +1300,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                             )
                         } else {
                             (
-                                "OFF",
+                                crate::lang::tr("OFF"),
                                 if r.enabled {
                                     off_c
                                 } else {
@@ -1497,7 +1544,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
 
     let help_lines = {
         let lines = wrap(&fonts.body, &view.footer, width - cx - 2 * pad);
-        lines.into_iter().take(HELP_LINES).collect::<Vec<_>>()
+        lines.into_iter().take(help_lines_max()).collect::<Vec<_>>()
     };
     let help_line = fonts.body.height().max(1);
     let help_height = if help_lines.is_empty() {
@@ -1516,8 +1563,8 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
         };
 
     let mut layers: [Canvas; 2] = [
-        Canvas::new(width as u32, height as u32),
-        Canvas::new(width as u32, height as u32),
+        Canvas::new_menu(width, height),
+        Canvas::new_menu(width, height),
     ];
     for (selected, c) in layers.iter_mut().enumerate() {
         let selected = selected == 1;
@@ -1576,7 +1623,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
                 px(3.0),
                 bg,
             );
-            let mark = "<";
+            let mark = if c.mirror > 0 { ">" } else { "<" };
             let mw = fonts.bold.measure(mark);
             c.text(
                 &fonts.bold,
@@ -1662,7 +1709,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
             } else {
                 cx + pad
             };
-            if r.label.eq_ignore_ascii_case("clear area") {
+            if is_clear_area(&r.label) {
                 warn_icon(
                     c,
                     bx0 + 7.0,
@@ -1675,8 +1722,8 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
             match &r.right {
                 Right::Nothing => {}
                 Right::Submenu => {
-                    let w = fonts.body.measure(">");
-                    c.text(&fonts.body, right - w, y, ">", fg);
+                    let w = fonts.body.measure(ahead_mark());
+                    c.text(&fonts.body, right - w, y, ahead_mark(), fg);
                 }
                 Right::Toggle(on) => {
                     if checkbox {
@@ -1684,7 +1731,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
                     } else {
                         let (word, colour) = if *on {
                             (
-                                "ON",
+                                crate::lang::tr("ON"),
                                 if r.enabled {
                                     on_w
                                 } else {
@@ -1693,7 +1740,7 @@ fn paint_new(view: &View, fonts: &Fonts) -> Layers {
                             )
                         } else {
                             (
-                                "OFF",
+                                crate::lang::tr("OFF"),
                                 if r.enabled {
                                     off_w
                                 } else {
@@ -1901,6 +1948,9 @@ fn grad_strip(c: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, stops: &[[u8; 
 struct PcGeom {
     width: i32,
     height: i32,
+    /// The panel's width when it was painted mirrored, else 0. The boxes
+    /// below are the layout's own, before the mirror.
+    mirror: i32,
     back: Option<[i32; 4]>,
     cats: Vec<[i32; 4]>,
     rows_top: i32,
@@ -1938,6 +1988,7 @@ pub fn pc_hit(x: i32, y: i32) -> PcHit {
     let Some(g) = geom.as_ref() else {
         return PcHit::Nothing;
     };
+    let x = unmirrored(g.mirror, x);
     if g.back.is_some_and(|r| inside(r, x, y)) {
         return PcHit::Back;
     }
@@ -1960,7 +2011,7 @@ pub fn pc_hit(x: i32, y: i32) -> PcHit {
                 && x >= t0 - g.grab
                 && x <= t1 + g.grab
             {
-                return PcHit::Slider(i, track_fraction(*t0, *t1, x));
+                return PcHit::Slider(i, g.fraction(*t0, *t1, x));
             }
             return PcHit::Row(i);
         }
@@ -1972,8 +2023,24 @@ pub fn pc_hit(x: i32, y: i32) -> PcHit {
 /// answering wherever the mouse goes, clamped to the ends.
 pub fn pc_track(row: usize, x: i32) -> Option<f64> {
     let geom = PC_GEOM.lock().unwrap_or_else(|e| e.into_inner());
-    let (t0, t1) = (*geom.as_ref()?.tracks.get(row)?)?;
-    Some(track_fraction(t0, t1, x))
+    let g = geom.as_ref()?;
+    let (t0, t1) = (*g.tracks.get(row)?)?;
+    Some(g.fraction(t0, t1, unmirrored(g.mirror, x)))
+}
+
+/// The layout's own `x` for the picture's, back through the mirror.
+fn unmirrored(mirror: i32, x: i32) -> i32 {
+    if x < mirror { mirror - 1 - x } else { x }
+}
+
+impl PcGeom {
+    /// The value's fraction at `x`. A slider grows to the right in every
+    /// language, like the Right key that raises it: mirrored, it is read
+    /// from the track's other end.
+    fn fraction(&self, t0: i32, t1: i32, x: i32) -> f64 {
+        let f = track_fraction(t0, t1, x);
+        if self.mirror > 0 { 1.0 - f } else { f }
+    }
 }
 
 fn track_fraction(t0: i32, t1: i32, x: i32) -> f64 {
@@ -2149,9 +2216,10 @@ impl PcAnim {
     }
 }
 
-/// The New PC panel's still part, by (width, height, opacity, scale).
+/// The New PC panel's still part, by (width, height, opacity, scale,
+/// colours, mirror).
 #[allow(clippy::type_complexity)]
-static PC_BASE: std::sync::Mutex<Option<((i32, i32, u8, u32, usize), std::sync::Arc<Vec<u8>>)>> =
+static PC_BASE: std::sync::Mutex<Option<((i32, i32, u8, u32, usize, i32), std::sync::Arc<Vec<u8>>)>> =
     std::sync::Mutex::new(None);
 
 static PC_ANIM: std::sync::Mutex<Option<PcAnim>> = std::sync::Mutex::new(None);
@@ -2235,6 +2303,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     let geom = PcGeom {
         width: total,
         height,
+        mirror: mirror_of(width),
         back: (view.depth > 0).then(|| {
             [
                 side + pad,
@@ -2274,7 +2343,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
         search: [side + pad, bar_top, width - pad, bar_top + bar_h],
     };
     let cursor = crate::knobs::cursor();
-    let over = |r: [i32; 4]| cursor.is_some_and(|(x, y)| inside(r, x, y));
+    let over = |r: [i32; 4]| cursor.is_some_and(|(x, y)| inside(r, unmirrored(geom.mirror, x), y));
     let rad = px(12.0) as f32;
     let small = px(8.0) as f32;
 
@@ -2324,12 +2393,14 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     // the same for every picture of this size: painted once, copied.
     let base = {
         let mut cache = PC_BASE.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (total, height, fade, s.to_bits(), crate::knobs::ui_look()[2]);
+        let mirror = mirror_of(width);
+        let key = (total, height, fade, s.to_bits(), crate::knobs::ui_look()[2], mirror);
         match cache.as_ref() {
             Some((k, px)) if *k == key => px.clone(),
             _ => {
                 let mut b = Canvas::new(total as u32, height as u32);
                 b.fade = fade;
+                b.mirror = mirror;
                 let c = &mut b;
                 // The panel: the sidebar's shade under the whole, the page's
                 // over its right part (square on the seam).
@@ -2385,6 +2456,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     normal.h = height;
     normal.px = base.to_vec();
     normal.fade = fade;
+    normal.mirror = mirror_of(width);
     {
         let c = &mut normal;
         for ((entry, &r), &(hv, av)) in view.categories.iter().zip(&geom.cats).zip(&cat_fx) {
@@ -2503,7 +2575,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
                 colour,
             );
             let shown = match (&view.entry, view.entry_rename) {
-                (Some(t), true) => format!("Name: {t}"),
+                (Some(t), true) => crate::lang::say(&format!("Name: {t}")).into_owned(),
                 (Some(t), false) => t.clone(),
                 (None, _) => crate::lang::tr("Search every cheat, vehicle, place...   Ctrl+F").to_owned(),
             };
@@ -2670,6 +2742,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     chosen.h = height;
     chosen.px = normal.px.clone();
     chosen.fade = fade;
+    chosen.mirror = normal.mirror;
     for (c, selected) in [(&mut normal, false), (&mut chosen, true)] {
         // The rows: the selected one (the mouse's hover moves it) on
         // the selected layer only — the band shows it. A new page fades in.
@@ -2684,7 +2757,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
             }
             let fg = if r.enabled { theme.text } else { theme.off };
             let mut tx = rx0 + px(12.0);
-            if r.label.eq_ignore_ascii_case("clear area") {
+            if is_clear_area(&r.label) {
                 warn_icon(c, (tx + px(6.0)) as f32, cy, px(11.0) as f32, WARN_MARK);
                 tx += px(20.0);
             }
@@ -2739,11 +2812,18 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
                             th / 2.0,
                             dimmed(theme.track, r.enabled),
                         );
-                        let kx = t0 + (t1 - t0) * row_fx[i];
+                        // Grows to the right on the picture, mirrored or not.
+                        let (kx, from, to) = if c.mirror > 0 {
+                            let kx = t1 - (t1 - t0) * row_fx[i];
+                            (kx, kx.min(t1 - th), t1)
+                        } else {
+                            let kx = t0 + (t1 - t0) * row_fx[i];
+                            (kx, t0, kx.max(t0 + th))
+                        };
                         c.rr(
-                            t0,
+                            from,
                             cy - th / 2.0,
-                            kx.max(t0 + th),
+                            to,
                             cy + th / 2.0,
                             th / 2.0,
                             dimmed(theme.accent, r.enabled),

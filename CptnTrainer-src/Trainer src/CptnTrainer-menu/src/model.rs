@@ -1322,12 +1322,18 @@ impl Menu {
             if !self.search_scope.is_empty() && !self.search_scope.contains(&pi) {
                 continue;
             }
-            let title = page.title.to_lowercase();
+            let title = crate::lang::source(page.title)
+                .unwrap_or(page.title)
+                .to_lowercase();
             for item in &page.items {
                 if item.id == SEARCH_ID {
                     continue;
                 }
-                let label = item.label.to_lowercase();
+                // The keys type Latin letters: a line in another script
+                // answers to its English source.
+                let label = crate::lang::source(item.label)
+                    .unwrap_or(item.label)
+                    .to_lowercase();
                 let rank = if label.starts_with(&query) || label.contains(&format!("] {query}")) {
                     0
                 } else if words.iter().all(|w| label.contains(w)) {
@@ -1445,7 +1451,10 @@ impl Menu {
                     ""
                 };
                 let mut label = match backend.label_suffix(item.id) {
-                    Some(suffix) => format!("{star}{pin}{}{suffix}", item.label),
+                    Some(suffix) => format!(
+                        "{star}{pin}{}",
+                        crate::lang::say(&format!("{}{suffix}", item.label))
+                    ),
                     None => format!("{star}{pin}{}", item.label),
                 };
                 // Only the search results wear their page's name:
@@ -1567,7 +1576,7 @@ impl Menu {
                 // The favourites lead the rail, ahead of every
                 // category — the starred rows are the user's own home.
                 let mut entries = vec![RailEntry {
-                    label: "Favourites".to_owned(),
+                    label: crate::lang::tr("Favourites").to_owned(),
                     active: false,
                     icon: crate::vector::Icon::House,
                 }];
@@ -1593,15 +1602,15 @@ impl Menu {
             _ => page.title.to_uppercase(),
         };
         View {
-            caption,
+            caption: crate::lang::say(&caption).into_owned(),
             counter: if count == 0 {
                 "0 / 0".into()
             } else if searching {
-                format!("{} / {count} found", c.selected + 1)
+                crate::lang::say(&format!("{} / {count} found", c.selected + 1)).into_owned()
             } else {
                 format!("{} / {}", c.selected + 1, count)
             },
-            notice: self.notice.clone(),
+            notice: self.notice.as_deref().map(|n| crate::lang::say(n).into_owned()),
             rows,
             // The wheel can scroll the selection out of sight: then no
             // row wears the band (usize::MAX), until the hover or the
@@ -1613,7 +1622,7 @@ impl Menu {
             },
             more_above: c.scroll > 0,
             more_below: end < count,
-            footer,
+            footer: crate::lang::say(&footer).into_owned(),
             footer_warns,
             depth: self.depth(),
             page: c.page,

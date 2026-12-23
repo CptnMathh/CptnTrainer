@@ -1820,7 +1820,7 @@ fn text_w(text: &str, size: f32) -> f32 {
     let atlas = map
         .entry(px)
         .or_insert_with(|| system_fonts().atlas(Face::Body, px));
-    atlas.measure(text) as f32 / scale
+    atlas.measure(&crate::lang::say(text)) as f32 / scale
 }
 
 /// The big diagnostic readout: components once, the live shares, the

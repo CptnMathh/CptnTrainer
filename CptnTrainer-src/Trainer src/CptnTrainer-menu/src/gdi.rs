@@ -36,7 +36,7 @@
 //! ============================================================================
 
 use windows_sys::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET,
+    ANTIALIASED_QUALITY, ARABIC_CHARSET, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET,
     DEFAULT_PITCH, DeleteDC, DeleteObject, FIXED, FW_NORMAL, FW_SEMIBOLD, GB2312_CHARSET,
     GGO_GRAY8_BITMAP, GLYPHMETRICS, GetGlyphOutlineW, GetTextMetricsW, HDC, HGDIOBJ, MAT2,
     OUT_TT_PRECIS, SelectObject, TEXTMETRICW,
@@ -44,7 +44,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 
 use std::sync::Mutex;
 
-use crate::font::{Atlas, CjkGlyphs, Face, FontSource, Glyph};
+use crate::font::{ArabicGlyphs, Atlas, CjkGlyphs, Face, FontSource, Glyph};
 
 /// GDI's error return.
 const GDI_ERROR: u32 = u32::MAX;
@@ -58,6 +58,27 @@ pub struct Gdi;
 /// Windows 10/11 UI face first, then the older ones. Segoe UI has no
 /// CJK shapes, and `GetGlyphOutlineW` does no font linking on its own.
 const CJK_FACES: [&str; 4] = ["Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "SimSun"];
+
+/// A script Segoe UI's own pass does not cover: the faces that carry it, in
+/// the order tried, their charset, and a common glyph that proves a face.
+struct Script {
+    faces: &'static [&'static str],
+    charset: u32,
+    probe: char,
+}
+
+const CHINESE: Script = Script {
+    faces: &CJK_FACES,
+    charset: GB2312_CHARSET as u32,
+    probe: '中',
+};
+
+/// All of these carry the joined presentation forms.
+const ARABIC: Script = Script {
+    faces: &["Segoe UI", "Tahoma", "Arial"],
+    charset: ARABIC_CHARSET as u32,
+    probe: '\u{fe8d}',
+};
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -116,39 +137,46 @@ fn made(name: &str, weight: i32, px: u32, cjk: Option<i32>) -> Option<Atlas> {
         // CJK GDI session. No glyph is rasterised until painting asks for it,
         // so Latin-language users and HUD-only atlases pay no CJK cost.
         let cjk_glyphs = cjk.map(|weight| {
-            let session = Mutex::new(LazyCjkSession::new(weight, px));
-            CjkGlyphs::new(
-                px as i32,
-                Box::new(move |c| {
-                    session
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .glyph(c)
-                }),
-            )
+            CjkGlyphs::new(px as i32, LazySession::raster(&CHINESE, weight, px))
         });
+        // Arabic waits the same way; the faces without Chinese skip it too.
+        let arabic =
+            cjk.map(|weight| ArabicGlyphs::new(LazySession::raster(&ARABIC, weight, px)));
         Some(Atlas {
             glyphs,
             ascent: metrics.tmAscent / SS as i32,
             descent: metrics.tmDescent / SS as i32,
             cjk: cjk_glyphs,
+            arabic,
         })
     }
 }
 
-/// The CJK rasterisation context of one atlas, created only when Chinese is
-/// first painted. Latin-language atlases therefore keep neither the extra DC
+/// One script's rasterisation context of one atlas, created only when it is
+/// first needed. Latin-language atlases therefore keep neither the extra DC
 /// nor the extra font handle.
-struct LazyCjkSession {
+struct LazySession {
+    script: &'static Script,
     weight: i32,
     px: u32,
-    session: Option<CjkSession>,
+    session: Option<ScriptSession>,
     unavailable: bool,
 }
 
-impl LazyCjkSession {
-    fn new(weight: i32, px: u32) -> Self {
+impl LazySession {
+    /// A rasteriser for `script`'s characters that owns its session.
+    fn raster(
+        script: &'static Script,
+        weight: i32,
+        px: u32,
+    ) -> Box<dyn Fn(char) -> Glyph + Send + Sync> {
+        let session = Mutex::new(Self::new(script, weight, px));
+        Box::new(move |c| session.lock().unwrap_or_else(|e| e.into_inner()).glyph(c))
+    }
+
+    fn new(script: &'static Script, weight: i32, px: u32) -> Self {
         Self {
+            script,
             weight,
             px,
             session: None,
@@ -161,7 +189,7 @@ impl LazyCjkSession {
             return Glyph::default();
         }
         if self.session.is_none() {
-            self.session = CjkSession::new(self.weight, self.px);
+            self.session = ScriptSession::new(self.script, self.weight, self.px);
             self.unavailable = self.session.is_none();
         }
         self.session
@@ -171,10 +199,10 @@ impl LazyCjkSession {
     }
 }
 
-/// One reusable CJK rasterisation context. The GDI objects live exactly as
+/// One reusable rasterisation context for a script. The GDI objects live exactly as
 /// long as the atlas that owns the session; access is serialised by the
 /// closure's mutex, and the raw handles are never shared outside it.
-struct CjkSession {
+struct ScriptSession {
     dc: HDC,
     font: HGDIOBJ,
     old: HGDIOBJ,
@@ -184,10 +212,10 @@ struct CjkSession {
 // object handles are process-local values; moving ownership of that wrapper
 // to another thread is safe as long as use remains serialised, which the
 // mutex guarantees.
-unsafe impl Send for CjkSession {}
+unsafe impl Send for ScriptSession {}
 
-impl CjkSession {
-    fn new(weight: i32, px: u32) -> Option<Self> {
+impl ScriptSession {
+    fn new(script: &Script, weight: i32, px: u32) -> Option<Self> {
         // SAFETY: plain GDI object creation and queries on a memory DC of
         // our own; every object is released here or in Drop.
         unsafe {
@@ -195,15 +223,15 @@ impl CjkSession {
             if dc.is_null() {
                 return None;
             }
-            for face in CJK_FACES {
-                let font = font_of(face, weight, px, GB2312_CHARSET as u32);
+            for face in script.faces {
+                let font = font_of(face, weight, px, script.charset);
                 if font.is_null() {
                     continue;
                 }
                 let old = SelectObject(dc, font);
                 // Probe one common glyph. A completely missing shape means
                 // this face is useless; the probe is one glyph, not the table.
-                if !glyph(dc, '中' as u32).alpha.is_empty() {
+                if !glyph(dc, script.probe as u32).alpha.is_empty() {
                     return Some(Self { dc, font, old });
                 }
                 SelectObject(dc, old);
@@ -215,12 +243,12 @@ impl CjkSession {
     }
 
     fn glyph(&mut self, c: char) -> Glyph {
-        // SAFETY: the session owns a live DC with its CJK font selected.
+        // SAFETY: the session owns a live DC with its font selected.
         unsafe { glyph(self.dc, c as u32) }
     }
 }
 
-impl Drop for CjkSession {
+impl Drop for ScriptSession {
     fn drop(&mut self) {
         // SAFETY: the objects belong to this session and are released once.
         unsafe {
@@ -374,5 +402,17 @@ fn system_fonts_give_chinese_glyphs() {
         for c in "搜索玩家车辆设置".chars() {
             assert!(a.glyph(c).unwrap().advance > 0, "{c}");
         }
+    }
+
+    #[test]
+    fn system_fonts_give_arabic_glyphs() {
+        let a = Gdi.atlas(Face::Body, 22);
+        for c in crate::rtl::visual("بحث اللاعب المركبة الإعدادات؟").chars() {
+            let g = a.glyph(c).unwrap();
+            assert!(g.advance > 0, "{c:?}");
+            assert!(c == ' ' || g.alpha != a.glyph('?').unwrap().alpha, "{c:?}");
+        }
+        // Joined letters are narrower than the same ones apart.
+        assert!(a.measure("ببب") < 3 * a.measure("ب"));
     }
 }

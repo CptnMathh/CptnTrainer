@@ -365,9 +365,20 @@ fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
     true
 }
 
+// Right-aligned, right-to-left message boxes and text (winuser.h, wingdi.h).
+const MB_RIGHT: u32 = 0x0008_0000;
+const MB_RTLREADING: u32 = 0x0010_0000;
+const TA_RTLREADING: u32 = 0x0100;
+
+/// Whether `text` has Arabic letters, and so reads right to left.
+fn has_arabic(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{600}'..='\u{6ff}'))
+}
+
 /// A message box over the window; `true` on Yes (or OK).
 unsafe fn ask_box(hwnd: HWND, text: &str, yes_no: bool) -> bool {
     let flags = if yes_no { MB_YESNO | MB_ICONQUESTION } else { MB_OK | MB_ICONINFORMATION };
+    let flags = if has_arabic(text) { flags | MB_RIGHT | MB_RTLREADING } else { flags };
     let answer = MessageBoxW(hwnd, wide(text).as_ptr(), wide("CptnTrainer - Update").as_ptr(), flags);
     answer == IDYES || answer == IDOK
 }
@@ -388,22 +399,29 @@ unsafe fn drain_update(hwnd: HWND) {
         }
     };
     // `update_rx` stays set while a box is up, so a second click waits.
-    let fr = matches!(lang::current(), Lang::Fr);
-    let t = |french: &str, english: &str| if fr { french.to_owned() } else { english.to_owned() };
+    let picked = lang::current();
+    let t = |french: &str, arabic: &str, english: &str| {
+        match picked {
+            Lang::Fr => french,
+            Lang::Ar => arabic,
+            _ => english,
+        }
+        .to_owned()
+    };
     let open_page = || {
         let _ = std::process::Command::new("explorer.exe").arg(update::PAGE).spawn();
     };
     let mut next = None;
     match message {
         Updated::Checked(Ok(update::Found::UpToDate)) => {
-            ask_box(hwnd, &t("Tu as déjà la dernière version.", "You already have the latest version."), false);
+            ask_box(hwnd, &t("Tu as déjà la dernière version.", "لديك أحدث إصدار بالفعل.", "You already have the latest version."), false);
         }
         Updated::Checked(Ok(update::Found::Ready(release))) => {
             let question = format!(
                 "{} {}\n{}",
-                t("Nouvelle version :", "New version:"),
+                t("Nouvelle version :", "إصدار جديد:", "New version:"),
                 release.tag,
-                t("La télécharger et redémarrer l'injecteur ?", "Download it and restart the injector?"),
+                t("La télécharger et redémarrer l'injecteur ?", "هل تريد تنزيله وإعادة تشغيل البرنامج؟", "Download it and restart the injector?"),
             );
             if ask_box(hwnd, &question, true) {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -416,8 +434,8 @@ unsafe fn drain_update(hwnd: HWND) {
         Updated::Checked(Ok(update::Found::Manual(tag))) => {
             let question = format!(
                 "{} {tag}\n{}",
-                t("Nouvelle version :", "New version:"),
-                t("Pas de fichier vérifiable dans la release. Ouvrir la page ?", "No verifiable file in the release. Open its page?"),
+                t("Nouvelle version :", "إصدار جديد:", "New version:"),
+                t("Pas de fichier vérifiable dans la release. Ouvrir la page ?", "لا يوجد ملف يمكن التحقق منه في هذا الإصدار. هل تريد فتح صفحته؟", "No verifiable file in the release. Open its page?"),
             );
             if ask_box(hwnd, &question, true) {
                 open_page();
@@ -428,6 +446,7 @@ unsafe fn drain_update(hwnd: HWND) {
                 hwnd,
                 &t(
                     "Mise à jour installée, l'injecteur redémarre.\nSi tu utilises Installation, refais INSTALL.",
+                    "تم التحديث، وسيعاد تشغيل البرنامج.\nإن كنت تستخدم التثبيت فاضغط تثبيت مجددا.",
                     "Updated, the injector restarts.\nIf you use Installation, press INSTALL again.",
                 ),
                 false,
@@ -439,8 +458,8 @@ unsafe fn drain_update(hwnd: HWND) {
         Updated::Checked(Err(e)) | Updated::Installed(Err(e)) => {
             let question = format!(
                 "{} {e}\n{}",
-                t("Mise à jour impossible :", "Update failed:"),
-                t("Ouvrir la page des releases ?", "Open the releases page?"),
+                t("Mise à jour impossible :", "فشل التحديث:", "Update failed:"),
+                t("Ouvrir la page des releases ?", "هل تريد فتح صفحة الإصدارات؟", "Open the releases page?"),
             );
             if ask_box(hwnd, &question, true) {
                 open_page();
@@ -1098,11 +1117,17 @@ unsafe fn draw_header(dc: HDC, width: i32, s: f32, app: &App) {
         Lang::Tr => "TR",
         Lang::Zh => "简",
         Lang::ZhHant => "繁",
+        Lang::Ar => "ع",
     };
     put(dc, s, LANG_X + 35, LANG_Y + 7, word, 13, SEMI, 1, Align::Left, blend(SOFT, WHITE, fade));
     put(dc, s, LANG_X + LANG_W - 11, LANG_Y + 8, "▾", 11, 400, 0, Align::Right, SOFT);
 
-    let label = if app.update_rx.is_some() { "UPDATE…" } else { "UPDATE" };
+    let label = match (lang::current(), app.update_rx.is_some()) {
+        (Lang::Ar, false) => "تحديث",
+        (Lang::Ar, true) => "جار التحديث…",
+        (_, false) => "UPDATE",
+        (_, true) => "UPDATE…",
+    };
     button(dc, s, UPD_X, UPD_Y, UPD_W, UPD_H, label, false, app.fades[FADE_UPDATE]);
 
     // The branding: wide-tracked caps, the second half in pink.
@@ -1168,7 +1193,7 @@ unsafe fn draw_tabs(dc: HDC, s: f32, app: &App) {
 /// The Injection page: the process list, the status strip, the big
 /// Inject button — the launcher's home.
 unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
-    put(dc, s, PAD, 132, tr().inject_explainer, 13, 400, 0, Align::Left, MUTED);
+    put_side(dc, s, PAD, 132, tr().inject_explainer, 13, 400, 0, Align::Left, MUTED);
 
     // The process rows.
     let end = (app.scroll + ROWS_SHOWN).min(app.shown.len());
@@ -1191,10 +1216,11 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
         };
         round_fill(dc, &rect, px(s, 8), body);
         if selected {
+            let x = if rtl() { W - PAD - 13 } else { PAD + 10 };
             let marker = RECT {
-                left: px(s, PAD + 10),
+                left: px(s, x),
                 top: px(s, y + 8),
-                right: px(s, PAD + 13),
+                right: px(s, x + 3),
                 bottom: px(s, y + ROW_H - 12),
             };
             gradient(dc, &marker, PINK, ORANGE, true);
@@ -1218,8 +1244,8 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
             MUTED
         };
         let mid = y + (ROW_H - 4) / 2;
-        put(dc, s, PAD + 24, mid - 8, glyph, 15, 400, 0, Align::Left, tint);
-        put(
+        put_side(dc, s, PAD + 24, mid - 8, glyph, 15, 400, 0, Align::Left, tint);
+        put_side(
             dc,
             s,
             PAD + 48,
@@ -1231,7 +1257,7 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
             Align::Left,
             name_color,
         );
-        put(
+        put_side(
             dc,
             s,
             W - PAD - 16,
@@ -1245,7 +1271,7 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
         );
     }
     if app.shown.is_empty() {
-        put(dc, s, PAD + 8, LIST_TOP + 14, tr().no_processes, 15, 400, 0, Align::Left, MUTED);
+        put_side(dc, s, PAD + 8, LIST_TOP + 14, tr().no_processes, 15, 400, 0, Align::Left, MUTED);
     }
     // A slim scroll thumb, only when the list overflows.
     if app.shown.len() > ROWS_SHOWN {
@@ -1266,12 +1292,12 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
     let dot = if app.busy { ORANGE } else { tone_color(&app.tone, MUTED) };
     disc(
         dc,
-        px(s, PAD + 6),
+        px(s, if rtl() { W - PAD - 6 } else { PAD + 6 }),
         px(s, (STATUS_TOP + STATUS_BOTTOM) / 2),
         px(s, 4),
         dot,
     );
-    put(
+    put_side(
         dc,
         s,
         PAD + 22,
@@ -1323,7 +1349,7 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
         Align::Center,
         if enabled { WHITE } else { MUTED },
     );
-    put(
+    put_side(
         dc,
         s,
         W / 2,
@@ -1344,17 +1370,17 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
 
     section(dc, s, client, HOW_TOP, tr().install_how_title);
     for (i, line) in tr().install_how.iter().enumerate() {
-        put(dc, s, x, HOW_TOP + 32 + i as i32 * 19, line, 13, 400, 0, Align::Left, SOFT);
+        put_side(dc, s, x, HOW_TOP + 32 + i as i32 * 19, line, 13, 400, 0, Align::Left, SOFT);
     }
 
     section(dc, s, client, DO_TOP, tr().install_do_title);
     for (i, line) in tr().install_steps.iter().enumerate() {
-        put(dc, s, x, DO_TOP + 32 + i as i32 * 17, line, 13, 400, 0, Align::Left, SOFT);
+        put_side(dc, s, x, DO_TOP + 32 + i as i32 * 17, line, 13, 400, 0, Align::Left, SOFT);
     }
 
     // The compatibility note — the honest caveat about ports.
     for (i, line) in tr().install_note.iter().enumerate() {
-        put(dc, s, PAD, NOTE_Y + i as i32 * 17, line, 13, 400, 0, Align::Left, ORANGE);
+        put_side(dc, s, PAD, NOTE_Y + i as i32 * 17, line, 13, 400, 0, Align::Left, ORANGE);
     }
 
     section(dc, s, client, ISTATUS_TOP, tr().install_status_title);
@@ -1365,8 +1391,8 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
             } else {
                 (tr().installed_status, GREEN)
             };
-            put(dc, s, x, ISTATUS_TOP + 28, state, 13, SEMI, 0, Align::Left, colour);
-            put(
+            put_side(dc, s, x, ISTATUS_TOP + 28, state, 13, SEMI, 0, Align::Left, colour);
+            put_side(
                 dc,
                 s,
                 x,
@@ -1379,9 +1405,9 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
                 WHITE,
             );
             if app.carriers.is_empty() {
-                put(dc, s, x, ISTATUS_TOP + 62, tr().no_loaders, 12, 400, 0, Align::Left, ORANGE);
+                put_side(dc, s, x, ISTATUS_TOP + 62, tr().no_loaders, 12, 400, 0, Align::Left, ORANGE);
             } else {
-                put(
+                put_side(
                     dc,
                     s,
                     x,
@@ -1396,8 +1422,8 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
             }
         }
         Some(dir) => {
-            put(dc, s, x, ISTATUS_TOP + 28, tr().missing_status, 13, SEMI, 0, Align::Left, ORANGE);
-            put(
+            put_side(dc, s, x, ISTATUS_TOP + 28, tr().missing_status, 13, SEMI, 0, Align::Left, ORANGE);
+            put_side(
                 dc,
                 s,
                 x,
@@ -1409,10 +1435,10 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
                 Align::Left,
                 MUTED,
             );
-            put(dc, s, x, ISTATUS_TOP + 62, tr().place_again, 12, 400, 0, Align::Left, MUTED);
+            put_side(dc, s, x, ISTATUS_TOP + 62, tr().place_again, 12, 400, 0, Align::Left, MUTED);
         }
         None => {
-            put(dc, s, x, ISTATUS_TOP + 28, tr().install_not_installed, 13, 400, 0, Align::Left, MUTED);
+            put_side(dc, s, x, ISTATUS_TOP + 28, tr().install_not_installed, 13, 400, 0, Align::Left, MUTED);
         }
     }
 
@@ -1432,7 +1458,7 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
         app.fades[FADE_UNINSTALL],
     );
     if !app.install_status.is_empty() {
-        put(
+        put_side(
             dc,
             s,
             PAD,
@@ -1640,6 +1666,20 @@ unsafe fn draw_flag(dc: HDC, s: f32, x: i32, y: i32, lang: Lang) {
                 rgb(255, 255, 255),
             );
         }
+        Lang::Ar => {
+            // The language, not one country: a white crescent on green.
+            let base = RECT {
+                left: px(s, x),
+                top: px(s, y),
+                right: px(s, x) + w,
+                bottom: px(s, y) + h,
+            };
+            let green = rgb(0, 122, 61);
+            fill(dc, &base, green);
+            let (cx, cy, r) = (px(s, x) + w / 2, px(s, y) + h / 2, (h / 3).max(2));
+            disc(dc, cx, cy, r, rgb(255, 255, 255));
+            disc(dc, cx + (r / 2).max(1), cy, (r * 4 / 5).max(1), green);
+        }
     }
 }
 
@@ -1764,7 +1804,7 @@ unsafe fn section(dc: HDC, s: f32, client: &RECT, top: i32, title: &str) {
     let y = px(s, top);
     let line = RECT { left: px(s, PAD), top: y, right: client.right - px(s, PAD), bottom: y + 1 };
     fill(dc, &line, PANEL_EDGE);
-    put(dc, s, PAD, top + 12, &caps(title), 11, BOLD, 2, Align::Left, PINK);
+    put_side(dc, s, PAD, top + 12, &caps(title), 11, BOLD, 2, Align::Left, PINK);
 }
 
 unsafe fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
@@ -1801,6 +1841,8 @@ unsafe fn make_font(size: i32, weight: i32) -> HGDIOBJ {
 
 /// Width in device pixels of a string at a size, weight and tracking.
 unsafe fn measure(dc: HDC, value: &str, size: i32, weight: i32, track: i32) -> i32 {
+    // Letter spacing would pull joined Arabic letters apart.
+    let track = if has_arabic(value) { 0 } else { track };
     let font = make_font(size, weight);
     let old = SelectObject(dc, font);
     gdi::SetTextCharacterExtra(dc, track);
@@ -1828,6 +1870,9 @@ unsafe fn put_px(
     align: Align,
     color: COLORREF,
 ) {
+    // Letter spacing would pull joined Arabic letters apart.
+    let arabic = has_arabic(value);
+    let track = if arabic { 0 } else { track };
     let font = make_font(size, weight);
     let old = SelectObject(dc, font);
     gdi::SetTextCharacterExtra(dc, track);
@@ -1843,7 +1888,10 @@ unsafe fn put_px(
         Align::Right => x - (extent.cx - track),
     };
     SetTextColor(dc, color);
+    // TA_LEFT and TA_TOP are zero: only the reading order changes.
+    gdi::SetTextAlign(dc, if arabic { TA_RTLREADING } else { 0 });
     TextOutW(dc, left, y, w.as_ptr(), len as i32);
+    gdi::SetTextAlign(dc, 0);
     gdi::SetTextCharacterExtra(dc, 0);
     SelectObject(dc, old);
     DeleteObject(font);
@@ -1864,6 +1912,34 @@ unsafe fn put(
     color: COLORREF,
 ) {
     put_px(dc, px(s, x), px(s, y), value, px(s, size), weight, px(s, track), align, color);
+}
+
+/// Whether the pages read right to left.
+fn rtl() -> bool {
+    matches!(lang::current(), Lang::Ar)
+}
+
+/// [`put`] for the pages' own text: in a right-to-left language it hangs
+/// from the same distance to the window's other side.
+#[allow(clippy::too_many_arguments)]
+unsafe fn put_side(
+    dc: HDC,
+    s: f32,
+    x: i32,
+    y: i32,
+    value: &str,
+    size: i32,
+    weight: i32,
+    track: i32,
+    align: Align,
+    color: COLORREF,
+) {
+    let (x, align) = match (rtl(), align) {
+        (true, Align::Left) => (W - x, Align::Right),
+        (true, Align::Right) => (W - x, Align::Left),
+        _ => (x, align),
+    };
+    put(dc, s, x, y, value, size, weight, track, align, color);
 }
 
 /// An action button — the Installation page's pair. `primary` takes the

@@ -212,6 +212,41 @@ impl CjkGlyphs {
     }
 }
 
+/// The slot of an Arabic glyph: the joined forms, then the marks drawn as
+/// they are.
+pub(crate) fn arabic_slot(c: char) -> Option<usize> {
+    use crate::rtl::{FORMS, MARKS};
+    let code = c as u32;
+    if FORMS.contains(&code) {
+        return Some((code - FORMS.start()) as usize);
+    }
+    let mark = MARKS.iter().position(|&m| m == c)?;
+    Some((FORMS.end() - FORMS.start()) as usize + 1 + mark)
+}
+
+/// The lazy Arabic glyph set of one atlas. Joined letters touch, so unlike
+/// the Chinese ones their exact widths matter: measuring makes them too.
+pub struct ArabicGlyphs {
+    slots: Box<[OnceLock<Glyph>]>,
+    raster: Box<dyn Fn(char) -> Glyph + Send + Sync>,
+}
+
+impl ArabicGlyphs {
+    /// A lazy set whose glyphs come from `raster` on first use.
+    pub fn new(raster: Box<dyn Fn(char) -> Glyph + Send + Sync>) -> Self {
+        let count = crate::rtl::FORMS.count() + crate::rtl::MARKS.len();
+        Self {
+            slots: (0..count).map(|_| OnceLock::new()).collect(),
+            raster,
+        }
+    }
+
+    fn glyph(&self, c: char) -> Option<&Glyph> {
+        let glyph = self.slots.get(arabic_slot(c)?)?.get_or_init(|| (self.raster)(c));
+        (glyph.advance > 0).then_some(glyph)
+    }
+}
+
 /// A face at one size: the printable ASCII characters, then [`EXTRA`].
 /// Chinese glyphs live in [`Atlas::cjk`] and rasterise lazily.
 #[derive(Default)]
@@ -223,6 +258,8 @@ pub struct Atlas {
     pub descent: i32,
     /// The lazily rasterised Chinese glyphs, when the source can make them.
     pub cjk: Option<CjkGlyphs>,
+    /// The lazily rasterised Arabic glyphs, when the source can make them.
+    pub arabic: Option<ArabicGlyphs>,
 }
 
 impl Atlas {
@@ -281,6 +318,7 @@ impl Atlas {
         self.latin_glyph(c)
             .filter(|g| g.advance > 0)
             .or_else(|| self.cjk.as_ref().and_then(|cjk| cjk.glyph(c)))
+            .or_else(|| self.arabic.as_ref().and_then(|set| set.glyph(c)))
             .or_else(|| self.latin_glyph('?'))
     }
 
@@ -289,6 +327,9 @@ impl Atlas {
     /// once painting lazily rasterises it.
     pub fn advance(&self, c: char) -> i32 {
         if let Some(g) = self.latin_glyph(c).filter(|g| g.advance > 0) {
+            return g.advance;
+        }
+        if let Some(g) = self.arabic.as_ref().and_then(|set| set.glyph(c)) {
             return g.advance;
         }
         if let Ok(at) = CJK.binary_search(&Self::latin(c)) {
@@ -307,9 +348,10 @@ impl Atlas {
         self.latin_glyph('?').map_or(0, |g| g.advance)
     }
 
-    /// How wide `text` is, without rasterising lazy glyphs.
+    /// How wide `text` is as it will be drawn, without rasterising lazy
+    /// Chinese glyphs.
     pub fn measure(&self, text: &str) -> i32 {
-        text.chars().map(|c| self.advance(c)).sum()
+        crate::rtl::visual(text).chars().map(|c| self.advance(c)).sum()
     }
 
     /// The height of a line: ascent and descent.
@@ -376,6 +418,7 @@ impl FontSource for Dots {
             ascent: 8 * dot as i32,
             descent: 2 * dot as i32,
             cjk: None,
+            arabic: None,
         }
     }
 }
