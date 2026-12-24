@@ -205,6 +205,8 @@ fn main() {
     #[cfg(windows)]
     arm_crash_path();
     #[cfg(windows)]
+    enable_debug_privilege();
+    #[cfg(windows)]
     unsafe {
         windows_sys::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler(
             1,
@@ -957,6 +959,86 @@ fn has_trainer_module(pid: u32) -> bool {
     true
 }
 
+
+/// Grants `SeDebugPrivilege` on the current process token when running
+/// elevated; silently ignored for standard (non-admin) launches.
+#[cfg(windows)]
+fn enable_debug_privilege() {
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
+        SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
+            return;
+        }
+        let mut luid = std::mem::zeroed();
+        let priv_name = wide("SeDebugPrivilege");
+        if LookupPrivilegeValueW(std::ptr::null(), priv_name.as_ptr(), &mut luid) != 0 {
+            let tp = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: luid,
+                    Attributes: SE_PRIVILEGE_ENABLED,
+                }],
+            };
+            AdjustTokenPrivileges(token, FALSE, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut());
+        }
+        CloseHandle(token);
+    }
+}
+
+/// Returns `true` when the injector process is running elevated (Administrator).
+#[cfg(windows)]
+pub(crate) fn is_elevated() -> bool {
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation: TOKEN_ELEVATION = std::mem::zeroed();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut c_void,
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Relaunches the current injector executable via UAC (`runas`).
+#[cfg(windows)]
+pub(crate) fn relaunch_as_admin() -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let exe_w = wide(&exe.to_string_lossy());
+    let verb_w = wide("runas");
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb_w.as_ptr(),
+            exe_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW(runas) failed ({})", ret as isize))
+    }
+}
+
 /// `LoadLibraryW` of `dll` into `pid`, the classic remote thread. Every
 /// failure carries its `INJ-` code so a report points at the step.
 fn inject(pid: u32, dll: &std::path::Path) -> Result<(), String> {
@@ -974,7 +1056,13 @@ fn inject(pid: u32, dll: &std::path::Path) -> Result<(), String> {
             pid,
         );
         if process.is_null() {
-            return Err(format!("[{E_OPEN}] OpenProcess: {}", std::io::Error::last_os_error()));
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(5) && !is_elevated() {
+                return Err(format!(
+                    "[{E_OPEN}] OpenProcess: {err} (target is running as Administrator — run CptnTrainer as Administrator)"
+                ));
+            }
+            return Err(format!("[{E_OPEN}] OpenProcess: {err}"));
         }
         let size = path.len() * 2;
         let remote = VirtualAllocEx(
