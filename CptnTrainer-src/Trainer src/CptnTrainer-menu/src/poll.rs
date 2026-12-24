@@ -36,12 +36,18 @@
 //! ============================================================================
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(not(feature = "winmac-native"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::Win32::Foundation::POINT;
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+#[cfg(not(feature = "winmac-native"))]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
 };
@@ -64,6 +70,7 @@ pub fn set_real_inputs(gaks: usize, xinput: usize) {
 /// import (unhooked).
 /// # Safety
 /// A plain query, like `GetAsyncKeyState` itself.
+#[cfg(not(feature = "winmac-native"))]
 unsafe fn gak(vk: i32) -> i16 {
     let real = REAL_GAKS.load(Ordering::Relaxed);
     unsafe {
@@ -79,6 +86,7 @@ unsafe fn gak(vk: i32) -> i16 {
 /// import (unhooked).
 /// # Safety
 /// `state` must hold an `XINPUT_STATE`, as for `XInputGetState`.
+#[cfg(not(feature = "winmac-native"))]
 unsafe fn xinput(index: u32, state: *mut XINPUT_STATE) -> u32 {
     let real = REAL_XINPUT.load(Ordering::Relaxed);
     unsafe {
@@ -93,11 +101,16 @@ unsafe fn xinput(index: u32, state: *mut XINPUT_STATE) -> u32 {
 
 /// Whether the window in front is one of this process's.
 pub fn focused() -> bool {
+    #[cfg(feature = "winmac-native")]
+    return crate::winmac::focused();
+    #[cfg(not(feature = "winmac-native"))]
+    {
     let mut process = 0;
     // SAFETY: plain queries; a null window gives process 0.
     unsafe {
         GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
         process == GetCurrentProcessId()
+    }
     }
 }
 
@@ -105,16 +118,39 @@ pub fn focused() -> bool {
 /// hook's view — a press the hook keeps from the title is missing from
 /// the key state, but it is still the menu's own press.
 pub fn down(vk: u8) -> bool {
+    #[cfg(feature = "winmac-native")]
+    return crate::winmac::down(vk);
+    #[cfg(not(feature = "winmac-native"))]
+    {
     // SAFETY: a plain query.
     let state = unsafe { gak(i32::from(vk)) } < 0;
     state || crate::knobs::ll_key(vk)
+    }
+}
+
+/// Gameplay actions retain Win32's filtered key state outside the host-input backend.
+pub(crate) fn gameplay_down(vk: u8) -> bool {
+    #[cfg(feature = "winmac-native")]
+    return crate::winmac::down(vk);
+    #[cfg(not(feature = "winmac-native"))]
+    // SAFETY: a plain query, preserving the original gameplay action's input path.
+    unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
 }
 
 /// The mouse pointer's place on the screen.
 pub fn cursor_pos() -> Option<(i32, i32)> {
+    #[cfg(feature = "winmac-native")]
+    {
+        let input = crate::winmac::input();
+        return (input.flags & 3 == 1 && input.mouse_x >= 0. && input.mouse_y >= 0.)
+            .then_some((input.mouse_x.round() as i32, input.mouse_y.round() as i32));
+    }
+    #[cfg(not(feature = "winmac-native"))]
+    {
     let mut at = POINT { x: 0, y: 0 };
     // SAFETY: a plain query into a local.
     (unsafe { GetCursorPos(&mut at) } != 0).then_some((at.x, at.y))
+    }
 }
 
 /// The menu's keys that are down.
@@ -129,6 +165,7 @@ pub fn held_keys() -> impl Iterator<Item = u8> {
 /// HID order is the Xbox protocol's and XInput already serves them.
 /// Every failure (the runtime missing, no pad, a dead one) reads as
 /// "no pad": nothing here may panic inside the game.
+#[cfg(not(feature = "winmac-native"))]
 pub(crate) mod wgi {
     use std::cell::Cell;
 
@@ -437,15 +474,18 @@ pub(crate) mod wgi {
 }
 
 /// Asking XInput about an empty slot is slow: looked at again this often.
+#[cfg(not(feature = "winmac-native"))]
 const EMPTY_RECHECK: Duration = Duration::from_secs(1);
 
 /// The pads' buttons, all slots together.
 #[derive(Default)]
 pub struct Pads {
+    #[cfg(not(feature = "winmac-native"))]
     empty_until: [Option<Instant>; 4],
     /// The automatic scan ends for good at the first input on either
     /// side — the backend is defined. Its WinRT half runs on the
     /// scanner thread: nothing here ever waits on it.
+    #[cfg(not(feature = "winmac-native"))]
     locked: bool,
 }
 
@@ -453,6 +493,7 @@ impl Pads {
     /// The XInput slots' buttons OR-ed, and whether any of them shows
     /// input right now. Asking an empty slot is slow, so a silent one
     /// is left alone for a second.
+    #[cfg(not(feature = "winmac-native"))]
     fn xinput_scan(&mut self) -> (u16, bool) {
         let mut all = 0u16;
         let mut touched = false;
@@ -484,6 +525,10 @@ impl Pads {
     }
 
     pub fn buttons(&mut self) -> u16 {
+        #[cfg(feature = "winmac-native")]
+        return if crate::winmac::focused() { crate::winmac::input().pad_buttons as u16 } else { 0 };
+        #[cfg(not(feature = "winmac-native"))]
+        {
         let mode = crate::knobs::pad_backend();
         let (mut all, touched) = self.xinput_scan();
         if mode == 1 {
@@ -529,6 +574,7 @@ impl Pads {
             wgi::scan_enable(false);
         }
         all
+        }
     }
 
     /// The first connected pad's sticks and triggers, normalized:
@@ -536,6 +582,14 @@ impl Pads {
     /// each -1..1 (triggers 0..1) with the XInput deadzones taken out.
     /// `None` while no pad is connected.
     pub fn sticks(&mut self) -> Option<(f32, f32, f32, f32, f32, f32)> {
+        #[cfg(feature = "winmac-native")]
+        {
+            let input = crate::winmac::input();
+            return (input.flags & 3 == 1).then_some((input.left_x, input.left_y,
+                input.right_x, input.right_y, input.left_trigger, input.right_trigger));
+        }
+        #[cfg(not(feature = "winmac-native"))]
+        {
         let xi = self.xinput_sticks();
         let mode = crate::knobs::pad_backend();
         if mode == 1 || (mode == 0 && (xi.is_none() || wgi::scan_snapshot().1)) {
@@ -546,10 +600,12 @@ impl Pads {
             };
         }
         xi
+        }
     }
 
     /// The first XInput pad's sticks and triggers, normalized. `None`
     /// while no XInput pad answers.
+    #[cfg(not(feature = "winmac-native"))]
     fn xinput_sticks(&mut self) -> Option<(f32, f32, f32, f32, f32, f32)> {
         let axis = |v: i16, dz: i16| -> f32 {
             let over = v.unsigned_abs().saturating_sub(dz as u16) as f32;
@@ -583,7 +639,7 @@ impl Pads {
 }
 
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "winmac-native")))]
 mod tests {
     use super::wgi;
     use windows::Gaming::Input::GameControllerSwitchPosition;

@@ -335,6 +335,8 @@ pub(crate) fn hold_threads() -> HeldThreads {
 /// libraries), from a Toolhelp module snapshot.
 #[cfg(windows)]
 fn find_module() -> Option<usize> {
+    #[cfg(feature = "winmac-native")]
+    if let Some(base) = crate::winmac::title_base() { return Some(base); }
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
@@ -398,6 +400,16 @@ fn find_module() -> Option<usize> {
 fn title_image() -> Option<(usize, pe::Image)> {
     let base = find_module()?;
     pe::parse(base).map(|info| (base, info))
+}
+
+#[cfg(feature = "winmac-native")]
+pub(crate) fn set_native_title(base: usize) -> Result<(), &'static str> {
+    if pe::parse(base).is_none() { return Err("WinMac title is not a readable PE32+ image"); }
+    let mut args = std::env::args_os();
+    if args.by_ref().any(|arg| arg == "--execute") {
+        *MODULE_PATH.lock().unwrap_or_else(|e| e.into_inner()) = args.next().map(std::path::PathBuf::from);
+    }
+    Ok(())
 }
 
 /// The module-wait thread's handle, kept so the shutdown can wait it
@@ -502,6 +514,10 @@ pub(crate) fn waiting_activation() -> bool {
 /// F8 down, with the game in front.
 #[cfg(windows)]
 fn activation_key() -> bool {
+    #[cfg(feature = "winmac-native")]
+    return crate::winmac::down(0x77);
+    #[cfg(not(feature = "winmac-native"))]
+    {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F8};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
@@ -511,6 +527,7 @@ fn activation_key() -> bool {
         GetWindowThreadProcessId(GetForegroundWindow(), &mut front);
         front == GetCurrentProcessId()
             && (GetAsyncKeyState(i32::from(VK_F8)) < 0 || crate::knobs::ll_key(VK_F8 as u8))
+    }
     }
 }
 
