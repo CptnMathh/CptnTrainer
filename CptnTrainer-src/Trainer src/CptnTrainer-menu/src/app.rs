@@ -644,7 +644,7 @@ fn hud() {
             cmds.push(Cmd::Text {
                 x: 16.0,
                 y: 14.0,
-                text: "Press F4 or Insert; controller RB + A".into(),
+                text: crate::lang::tr("Press F4 or Insert; controller RB + A").into(),
                 size: 18.0,
                 colour: [255, 255, 255, 255],
             });
@@ -663,14 +663,14 @@ fn hud() {
                 Cmd::Text {
                     x: 32.0,
                     y: 139.0,
-                    text: "NOCLIP - move: WASD / left stick | up/down: Space/Ctrl or LT/RT".into(),
+                    text: crate::lang::tr("NOCLIP - move: WASD / left stick | up/down: Space/Ctrl or LT/RT").into(),
                     size: 15.0,
                     colour: [255, 255, 255, 255],
                 },
                 Cmd::Text {
                     x: 32.0,
                     y: 161.0,
-                    text: "camera: right stick | speed: Shift x3 | A x10 | B x20 | X x5".into(),
+                    text: crate::lang::tr("camera: right stick | speed: Shift x3 | A x10 | B x20 | X x5").into(),
                     size: 15.0,
                     colour: [255, 255, 255, 255],
                 },
@@ -982,7 +982,7 @@ fn hud() {
                             3,
                             9.0,
                             "--".into(),
-                            "rpm unavailable".into(),
+                            crate::lang::tr("rpm unavailable").into(),
                             0.0,
                             accent,
                             text_colour,
@@ -1250,7 +1250,7 @@ fn digital_speedo_cmds(
             cmds.push(Cmd::Text {
                 x: cx - panel_w / 2.0 + 14.0,
                 y: panel_y + 15.0,
-                text: "GEAR".into(),
+                text: crate::lang::tr("GEAR").into(),
                 size: 9.0,
                 colour: label_colour,
             });
@@ -1607,7 +1607,7 @@ fn ultra_speedo_cmds(
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
             y: top + 53.3,
-            text: "MAX SPEED".into(),
+            text: crate::lang::tr("MAX SPEED").into(),
             size: 7.0,
             colour: muted,
         });
@@ -1630,7 +1630,7 @@ fn ultra_speedo_cmds(
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
             y: top + 83.4,
-            text: "RPM LIMIT".into(),
+            text: crate::lang::tr("RPM LIMIT").into(),
             size: 7.0,
             colour: muted,
         });
@@ -1876,9 +1876,9 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     sections.push(s);
 
     // Section 2 — the live shares (per tick).
-    let mut s = vec![("CPU load".to_owned(), format!("{:.0} %", cpu_percent()))];
+    let mut s = vec![(crate::lang::tr("CPU load").to_owned(), format!("{:.0} %", cpu_percent()))];
     s.push((
-        "GPU 3D render".into(),
+        crate::lang::tr("GPU 3D render").into(),
         crate::sysinfo::gpu3d_percent()
             .map(|v| format!("{v:.0} %"))
             .unwrap_or_else(|| "-".into()),
@@ -1907,10 +1907,10 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     } else {
         "-".into()
     };
-    s.push(("GPU VRAM".into(), vram));
+    s.push((crate::lang::tr("GPU VRAM").into(), vram));
     let (ram_used, ram_total) = system_ram_gb();
     s.push((
-        "RAM used".into(),
+        crate::lang::tr("RAM used").into(),
         if ram_total > 0.0 {
             format!("{ram_used:.1} / {ram_total:.1} GB")
         } else {
@@ -1934,9 +1934,9 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
         })
         .or_else(|| env("VICTORY_CONSOLE"))
         .unwrap_or_else(|| "-".into());
-    s.push(("Console".into(), console));
+    s.push((crate::lang::tr("Console").into(), console));
     if let Some(build) = crate::game::title_build() {
-        s.push(("Build".into(), build));
+        s.push((crate::lang::tr("Build").into(), build));
     }
     sections.push(s);
 
@@ -1944,7 +1944,7 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     let mut s = Vec::new();
     let window = output_size();
     s.push((
-        "Window res".into(),
+        crate::lang::tr("Window res").into(),
         window
             .map(|(a, b)| format!("{a}x{b}"))
             .unwrap_or_else(|| "-".into()),
@@ -1953,11 +1953,11 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
 
     // Section 6 — the panel's own cost, timed as it was built.
     sections.push(vec![(
-        "Panel".into(),
+        crate::lang::tr("Panel").into(),
         format!("{:.1} ms", p0.elapsed().as_secs_f32() * 1e3),
     )]);
 
-    panel_frame(cmds, "CptnTrainer Details", &sections, false);
+    panel_frame(cmds, crate::lang::tr("CptnTrainer Details"), &sections, false);
 }
 
 /// The trainer's own readout — `display.trainer_perf`, on the right of
@@ -1973,7 +1973,7 @@ fn trainer_panel(cmds: &mut Vec<crate::overlay::Cmd>) {
     // single region in it. An idle trainer reads zeroes — honestly.
     let (cost_avg_ns, cost_peak_ns) = crate::game::trainer_cost();
     let mut s = vec![(
-        "Trainer".into(),
+        crate::lang::tr("Trainer").into(),
         format!(
             "{:.3} ms (peak {:.3})",
             cost_avg_ns as f64 / 1e6,
@@ -2009,20 +2009,20 @@ fn trainer_panel(cmds: &mut Vec<crate::overlay::Cmd>) {
     // The trainer's own logs, then this panel's own build cost.
     let mut s = Vec::new();
     s.push((
-        "Logs from Trainer".into(),
+        crate::lang::tr("Logs from Trainer").into(),
         if crate::settings::logs_on() {
-            "ON".into()
+            crate::lang::tr("ON").into()
         } else {
-            "OFF".into()
+            crate::lang::tr("OFF").into()
         },
     ));
     s.push((
-        "Panel".into(),
+        crate::lang::tr("Panel").into(),
         format!("{:.1} ms", p0.elapsed().as_secs_f32() * 1e3),
     ));
     sections.push(s);
 
-    panel_frame(cmds, "Trainer Perf", &sections, true);
+    panel_frame(cmds, crate::lang::tr("Trainer Perf"), &sections, true);
 }
 
 /// The two diagnostic panels' shared frame: a violet header band, the
@@ -2110,7 +2110,7 @@ fn welcome_once(menu: &mut crate::model::Menu) {
         let _ = std::fs::create_dir_all(dir);
     }
     if std::fs::write(&marker, b"seen").is_ok() {
-        menu.set_notice(Some("F4 / Insert - or RB + A - trainer".into()));
+        menu.set_notice(Some(crate::lang::tr("F4 / Insert - or RB + A - trainer").into()));
     }
 }
 
@@ -2724,7 +2724,7 @@ fn run() {
                 if let Some(id) = preset_chord {
                     let notice = match app.backend.set(id, Value::None) {
                         Ok(Some(notice)) => notice,
-                        Ok(None) => format!("{} preset applied.", &id[7..]),
+                        Ok(None) => crate::lang::trf("{} preset applied.", &[("", id[7..].to_string())]),
                         Err(error) => error,
                     };
                     knobs::show_notice(notice);

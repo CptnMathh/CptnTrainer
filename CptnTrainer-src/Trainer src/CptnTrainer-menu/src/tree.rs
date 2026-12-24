@@ -3505,7 +3505,7 @@ impl Backend for CptnTrainer {
                 let folder = knobs::screenshot_folder();
                 let path = folder.join(format!("CptnTrainer-{}.png", stamp()));
                 knobs::ask_screenshot(path.clone());
-                return Ok(Some(format!("Saving {}", path.display())));
+                return Ok(Some(crate::lang::trf("Saving {}", &[("", path.display().to_string())])));
             }
             ("settings.about", _) => {
                 return Ok(Some(format!(
@@ -3523,7 +3523,7 @@ impl Backend for CptnTrainer {
                 crate::set_trainer(false);
                 crate::knobs::ask_uninject();
                 crate::settings::save_current();
-                return Ok(Some("Trainer actions off; removing the injection…".into()));
+                return Ok(Some(crate::lang::tr("Trainer actions off; removing the injection…").into()));
             }
             (id, value) if id.starts_with("vshop.") => return crate::vehshop::apply(id, value),
             ("spooner.editor", _) => return Ok(Some(crate::spooner::toggle_from_menu())),
@@ -3586,7 +3586,7 @@ impl Backend for CptnTrainer {
                 if crate::knobs::uninject_there() {
                     Ok(())
                 } else {
-                    Err("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.".into())
+                    Err(crate::lang::tr("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.").into())
                 }
             }
             id if id.starts_with("mod.") => Ok(()),
@@ -3628,7 +3628,7 @@ impl Backend for CptnTrainer {
         #[cfg(not(windows))]
         {
             let _ = (id, name);
-            Err("no slots here".into())
+            Err(crate::lang::tr("no slots here").into())
         }
     }
 }
@@ -3640,7 +3640,7 @@ fn open_for_user(path: &std::path::Path) -> Result<Option<String>, String> {
         .arg(path)
         .spawn()
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    Ok(Some(format!("Opened {}", path.display())))
+    Ok(Some(crate::lang::trf("Opened {}", &[("", path.display().to_string())])))
 }
 
 /// The local time as `YYYYMMDD-HHMMSS-mmm`, from the system clock (UTC: the

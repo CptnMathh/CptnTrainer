@@ -44,9 +44,14 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
   - [Araç](#araç)
   - [Işınlanma](#işınlanma)
   - [Dünya](#dünya)
+  - [Mod Atölyesi](#mod-atölyesi)
+  - [Spooner](#spooner)
+  - [Kum Havuzu](#kum-havuzu)
+  - [Emotes](#emotes)
   - [Overlay panelleri](#overlay-panelleri)
   - [Injector](#injector)
 - [Durum](#durum)
+- [Katkıda Bulunanlar](#katkıda-bulunanlar)
 - [Geri bildirim](#geri-bildirim)
 
 ---
@@ -255,11 +260,9 @@ Ek seçenekler:
 
 - **ESP** — yaya ve araçları duvarların ardından, çeşitli modlar ve menzillerle görün.
 - **Bölgeyi temizle** — çevrenizdeki trafiği, yayaları veya her şeyi kaldırın.
-- Günün saati ve dünya hızı.
-- Hava durumu kontrolü.
+- **Günün saati ve dünya hızı** — saat; ayrıca dünyanın temposu kaplumbağa hızından x2'ye kadar ya da tam duraklatma.
 - **Menü açıkken ağır çekim** — silah tekerleği tarzı: siz gezinirken dünya yarı ya da çeyrek hızda akar ya da durur (Kapalı / Yarı / Çeyrek / Duraklatılmış).
-- **Eksiksiz hava durumu** — oyunun sahip olduğu 166 hava tipinin tamamı: 33 ana tip artı klasik liste, dört mevsim varyantları ve görev havaları; her biri oyunun tuttuğu şekilde zorlanır (bir dakika sonra kaybolmaz). **Yağmur, rüzgar ve kar tipten bağımsız kontrol edilir** — sıfırdan şiddetliye altı yağmur seviyesi, altı rüzgar hızı, tipiye kadar beş kar seviyesi — artı isteğe bağlı **yıldırım**, **Bu havayı tut** (kendi gökyüzünü dayatan bir görev geri itilir), tam **dondurma** ve döngüyü oyuna geri veren **normale dön**.
-- **Dünya hızı x2'ye kadar ya da tam duraklatma** — dünyanın zamanı, kaplumbağadan iki katına, ya da tamamen durmuş.
+- **Eksiksiz hava durumu** — oyunun sahip olduğu 166 hava tipinin tamamı: 33 ana tip artı klasik liste, dört mevsim varyantları ve görev havaları; her biri oyunun tuttuğu şekilde zorlanır (bir dakika sonra kaybolmaz). **Yağmur, rüzgâr ve kar tipten bağımsız kontrol edilir** — sıfırdan şiddetliye altı yağmur seviyesi, altı rüzgâr hızı, tipiye kadar beş kar seviyesi — artı isteğe bağlı **yıldırım**, **Bu havayı tut** (kendi gökyüzünü dayatan bir görev geri itilir), tam **dondurma** ve döngüyü oyuna geri veren **normale dön**.
 - Trafiği ve yayaları devre dışı bırakma.
 - **Trafik ve yaya yoğunlukları, kaydırıcılarla** — boş sokaklardan kalabalığın iki katına, yedi adımda (Yok / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), sadece açık kapalı yerine.
 - **Trafiği dondur / yayaları dondur** — çevrenizdeki her araç (ya da yaya) olduğu yere sabitlenir; kendi aracınız, yolcuları ve korumalarınız asla donmaz, kapalı her şeyi serbest bırakır.
