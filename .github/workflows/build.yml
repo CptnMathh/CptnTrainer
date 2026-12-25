@@ -29,7 +29,9 @@ jobs:
         working-directory: CptnTrainer-src
         shell: pwsh
         run: |
-          $list = Get-Content (Get-ChildItem "DLL Injector/target/release/build/*/out/vise_files.rs")[0] -Raw
+          $file = Get-ChildItem "DLL Injector/target" -Recurse -Filter vise_files.rs | Select-Object -First 1
+          if (-not $file) { throw "vise_files.rs not found" }
+          $list = Get-Content $file.FullName -Raw
           if ($list -notmatch 'vise_core\.dll') { throw "VISE is not in the injector" }
       - name: Language tests
         working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
