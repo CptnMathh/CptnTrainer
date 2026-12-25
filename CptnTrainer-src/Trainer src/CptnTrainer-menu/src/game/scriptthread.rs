@@ -351,6 +351,27 @@ unsafe fn store_code(at: usize, value: u64) -> bool {
     true
 }
 
+/// Whether `at` is committed, executable memory: the only kind of place a
+/// jump of ours may lead to.
+#[cfg(windows)]
+fn is_executable(at: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, VirtualQuery,
+    };
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: VirtualQuery only reports on the address, it never reads it.
+    let got = unsafe {
+        VirtualQuery(at as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>())
+    };
+    let executable =
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    got != 0
+        && info.State == MEM_COMMIT
+        && info.Protect & executable != 0
+        && info.Protect & PAGE_GUARD == 0
+}
+
 /// Resolves an already-installed detour at `site` (e.g. ViceHook's `tick on
 /// PLAYER_PED_ID`) so we can chain through it cleanly instead of failing.
 fn existing_detour_target(site: usize, orig: u64) -> Option<usize> {
@@ -391,7 +412,7 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
     };
     let (back, replay_prologue, chained) = if orig == EXPECT {
         (site + 7, true, false)
-    } else if let Some(target) = existing_detour_target(site, orig) {
+    } else if let Some(target) = existing_detour_target(site, orig).filter(|&t| is_executable(t)) {
         (target, false, true)
     } else {
         super::actions::log(
@@ -420,6 +441,7 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
     BASE.store(base, Ordering::SeqCst);
     let _ = NATIVES.set(natives);
     ORIG_QWORD.store(orig, Ordering::SeqCst);
+    PATCHED_QWORD.store(u64::from_le_bytes(b), Ordering::SeqCst);
     // SAFETY: the bytes were just verified, the store is atomic and
     // the cache flushed.
     if unsafe { !store_code(site, u64::from_le_bytes(b)) } {
@@ -431,7 +453,7 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
     OPEN.store(true, Ordering::SeqCst);
     if chained {
         super::actions::log(&format!(
-            "scriptthread: hooked at +{rva:#x} (chained onto existing ViceHook/detour)"
+            "scriptthread: hooked at +{rva:#x} (chained onto an existing detour)"
         ));
     } else {
         super::actions::log(&format!("scriptthread: hooked at +{rva:#x}"));
@@ -443,6 +465,10 @@ pub(crate) unsafe fn install(base: usize, natives: Natives) -> bool {
 static TRAMP: AtomicUsize = AtomicUsize::new(0);
 /// Original 8 bytes at `AT` before we patched it (stock prologue or existing detour).
 static ORIG_QWORD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(EXPECT);
+
+/// The 8 bytes we wrote at `AT`: anything else there at shutdown means
+/// someone else patched the handler after us.
+static PATCHED_QWORD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The injected build's way out: the handler's prologue is put back —
 /// no script thread ever enters the trampoline again — then the jobs
@@ -465,14 +491,26 @@ pub(crate) unsafe fn uninstall() -> bool {
         // could be sitting on the lock either of those needs, and the
         // hold would never lift — the whole title frozen.
         let orig = ORIG_QWORD.load(Ordering::SeqCst);
-        let restored = {
+        let patched = PATCHED_QWORD.load(Ordering::SeqCst);
+        let (ours, restored) = {
             let _held = super::hold_threads();
+            // Another mod may have removed or replaced the hook since:
+            // writing `orig` over its bytes could revive a jump into
+            // memory it has already freed.
+            let ours = mem::read_u64(site) == Some(patched);
             // SAFETY: `orig` holds the exact bytes that were at `site`
             // before install; every other thread of the title is held.
-            unsafe { store_code(site, orig) }
+            (ours, ours && unsafe { store_code(site, orig) })
         };
         if !restored {
-            super::actions::log("scriptthread: the handler's prologue would not restore");
+            super::actions::log(if ours {
+                "scriptthread: the handler's prologue would not restore"
+            } else {
+                "scriptthread: the handler was changed by someone else; left as is, module kept"
+            });
+            // Something may still jump into the trampoline, which calls
+            // into this module: it must stay loaded.
+            return false;
         }
     }
     // A script thread can still be inside on_tick: outwait it. The grace

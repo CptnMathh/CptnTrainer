@@ -45,6 +45,7 @@ mod hooks;
 mod overlay;
 mod recorder;
 mod version_proxy;
+mod vise;
 mod winmm_proxy;
 
 use windows_sys::Win32::Foundation::HINSTANCE;
@@ -135,6 +136,7 @@ pub unsafe extern "system" fn DllMain(
                     return;
                 }
                 GUARD.store(held as usize, std::sync::atomic::Ordering::Relaxed);
+                vise::start();
                 overlay::run();
                 // The unload path never comes back here (it exits the
                 // thread with the module, closing the guard just before).

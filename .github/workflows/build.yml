@@ -1,0 +1,38 @@
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: ./.github/scripts/stub-private-data.ps1
+        shell: pwsh
+      - name: Build VISE
+        run: ./CptnTrainer-src/build-vise.ps1
+        shell: pwsh
+      - name: Build the trainer DLL
+        working-directory: CptnTrainer-src/Trainer src
+        run: cargo build --release
+      - name: Build the injector
+        working-directory: CptnTrainer-src/DLL Injector
+        run: cargo build --release
+      - name: Check VISE is embedded
+        working-directory: CptnTrainer-src
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem "DLL Injector/target" -Recurse -Filter vise_files.rs | Select-Object -First 1
+          if (-not $file) { throw "vise_files.rs not found" }
+          $list = Get-Content $file.FullName -Raw
+          if ($list -notmatch 'vise_core\.dll') { throw "VISE is not in the injector" }
+      - name: Language tests
+        working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
+        run: 'cargo test --lib lang::'

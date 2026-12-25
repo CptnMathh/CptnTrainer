@@ -3126,9 +3126,9 @@ fn build_locker_cmds(
     let search_txt = if st.search.is_empty() && !st.search_focused {
         crate::lang::tr("Search emotes  (Press / or Click)").to_owned()
     } else if st.search_focused {
-        format!("Search: {}_", truncate_chars(&st.search, 22))
+        crate::lang::trf("Search: {}_", &[("", truncate_chars(&st.search, 22).to_string())])
     } else {
-        format!("Search: {}", truncate_chars(&st.search, 22))
+        crate::lang::trf("Search: {}", &[("", truncate_chars(&st.search, 22).to_string())])
     };
     cmds.push(Cmd::Text {
         x: lo.search.x + 12.0,

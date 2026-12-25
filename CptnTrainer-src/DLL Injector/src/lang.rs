@@ -143,6 +143,8 @@ pub struct Tr {
     pub pick_folder_title: &'static str,
     pub confirm_inject_fmt: &'static str,
     pub confirm_inject_title: &'static str,
+    /// Access denied: offer to restart as Administrator.
+    pub elevate_ask: &'static str,
 }
 
 /// English — the fallback every other language is measured against.
@@ -205,6 +207,7 @@ pub const EN: Tr = Tr {
     pick_folder_title: "Pick the runner's folder — the one holding vodka.exe / larp.exe",
     confirm_inject_fmt: "{c} is not a known game port — inject the trainer into it anyway?",
     confirm_inject_title: "Unrecognized target",
+    elevate_ask: "Windows denied access to the game. It may be running as Administrator.\n\nRestart CptnTrainer as Administrator now?",
 };
 
 /// Français — même couverture, mot pour mot à sa place.
@@ -268,6 +271,7 @@ pub const FR: Tr = Tr {
     pick_folder_title: "Choisis le dossier du runner — celui qui contient vodka.exe / larp.exe",
     confirm_inject_fmt: "{c} n'est pas un port de jeu connu — injecter le trainer quand même ?",
     confirm_inject_title: "Cible non reconnue",
+    elevate_ask: "Windows a refusé l'accès au jeu. Il tourne peut-être en Administrateur.\n\nRedémarrer CptnTrainer en Administrateur maintenant ?",
 };
 
 /// Türkçe — aynı kapsam, yerli yerinde. Düğmeler de Türkçe: KUR / KALDIR.
@@ -331,6 +335,7 @@ pub const TR_TR: Tr = Tr {
     pick_folder_title: "Runner'ın klasörünü seç — vodka.exe / larp.exe dosyasını içeren klasörü",
     confirm_inject_fmt: "{c} bilinen bir oyun portu değil — trainer yine de enjekte edilsin mi?",
     confirm_inject_title: "Tanınmayan hedef",
+    elevate_ask: "Windows oyuna erişimi reddetti. Oyun yönetici olarak çalışıyor olabilir.\n\nCptnTrainer şimdi yönetici olarak yeniden başlatılsın mı?",
 };
 
 /// Español — la misma cobertura, en su lugar.
@@ -393,6 +398,7 @@ pub const ES: Tr = Tr {
     pick_folder_title: "Elige la carpeta del runner — la que contiene vodka.exe / larp.exe",
     confirm_inject_fmt: "{c} no es un port de juego conocido — ¿inyectar el trainer de todos modos?",
     confirm_inject_title: "Objetivo no reconocido",
+    elevate_ask: "Windows denegó el acceso al juego. Puede que se esté ejecutando como administrador.\n\n¿Reiniciar CptnTrainer como administrador ahora?",
 };
 
 /// 简体中文 — 同样的覆盖范围。
@@ -453,6 +459,7 @@ pub const ZH: Tr = Tr {
     pick_folder_title: "选择游戏启动器的文件夹 — 即包含 vodka.exe / larp.exe 的文件夹",
     confirm_inject_fmt: "{c} 不是已知的游戏移植版 — 仍要注入修改器吗？",
     confirm_inject_title: "未识别的目标",
+    elevate_ask: "Windows 拒绝访问游戏。游戏可能正以管理员身份运行。\n\n现在以管理员身份重新启动 CptnTrainer 吗？",
 };
 
 /// 繁體中文 — 同樣的覆蓋範圍。
@@ -513,6 +520,7 @@ pub const ZH_HANT: Tr = Tr {
     pick_folder_title: "選擇遊戲啟動器的資料夾 — 即包含 vodka.exe / larp.exe 的資料夾",
     confirm_inject_fmt: "{c} 不是已知的遊戲移植版 — 仍要注入修改器嗎？",
     confirm_inject_title: "未識別的目標",
+    elevate_ask: "Windows 拒絕存取遊戲。遊戲可能正以系統管理員身分執行。\n\n現在要以系統管理員身分重新啟動 CptnTrainer 嗎？",
 };
 
 /// The current language's strings.

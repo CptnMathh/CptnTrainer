@@ -202,6 +202,8 @@ struct App {
     /// While set and fresh, `refresh` leaves the status line alone —
     /// an injection's outcome is not wiped by the 5 s auto-refresh.
     status_hold: Option<std::time::Instant>,
+    /// The last injection was refused for lack of rights: offer the restart.
+    ask_elevation: bool,
     // The Installation page's state.
     dir: Option<std::path::PathBuf>,
     carriers: Vec<String>,
@@ -276,6 +278,7 @@ pub fn run() {
             injected: None,
             rx: None,
             status_hold: None,
+            ask_elevation: false,
             dir: None,
             carriers: Vec::new(),
             outdated: false,
@@ -340,7 +343,7 @@ pub fn run() {
 /// Picks up a finished injection's answer, if one is waiting: the UI
 /// never blocks on the remote thread's wait. Answers whether the
 /// status changed (a redraw is due).
-fn drain_result(hwnd: HWND, app: &mut App) -> bool {
+fn drain_result(app: &mut App) -> bool {
     let Some(rx) = &app.rx else { return false };
     let Ok((exe, result)) = rx.try_recv() else { return false };
     app.rx = None;
@@ -360,36 +363,29 @@ fn drain_result(hwnd: HWND, app: &mut App) -> bool {
                 .replace("{e}", &e);
             app.tone = Tone::Err;
             log_line(&format!("injector: injection failed: {e}"));
-            if e.starts_with("[INJ-05]") && !crate::is_elevated() {
-                let fr = matches!(lang::current(), Lang::Fr);
-                let msg = if fr {
-                    "Accès refusé par Windows : le jeu tourne en Administrateur (ex. LarpMoreBetter 0.8.1+).
-
-Redémarrer CptnTrainer en Administrateur maintenant ?"
-                } else {
-                    "Windows denied process access because the game is running as Administrator (e.g. LarpMoreBetter 0.8.1+).
-
-Restart CptnTrainer as Administrator now?"
-                };
-                let answer = unsafe {
-                    MessageBoxW(
-                        hwnd,
-                        wide(msg).as_ptr(),
-                        wide("CptnTrainer").as_ptr(),
-                        MB_YESNO | MB_ICONWARNING,
-                    )
-                };
-                if answer == IDYES {
-                    if let Err(re) = crate::relaunch_as_admin() {
-                        log_line(&format!("injector: relaunch as admin failed: {re}"));
-                    } else {
-                        std::process::exit(0);
-                    }
-                }
+            if e.contains(ADMIN_HINT) {
+                app.ask_elevation = true;
             }
         }
     }
     true
+}
+
+/// Offers the restart as Administrator. The box pumps messages, which
+/// re-enter the window procedure: no `&mut App` may be alive here.
+unsafe fn offer_elevation(hwnd: HWND) {
+    let answer = MessageBoxW(
+        hwnd,
+        wide(tr().elevate_ask).as_ptr(),
+        wide("CptnTrainer").as_ptr(),
+        MB_YESNO | MB_ICONWARNING,
+    );
+    if answer == IDYES {
+        match crate::relaunch_as_admin() {
+            Ok(()) => std::process::exit(0),
+            Err(e) => log_line(&format!("injector: relaunch as admin failed: {e}")),
+        }
+    }
 }
 
 /// A message box over the window; `true` on Yes (or OK).
@@ -672,9 +668,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 return 0;
             }
             let app = &mut *ptr;
-            let got = drain_result(hwnd, app) | drain_install(app);
+            let got = drain_result(app) | drain_install(app);
+            let ask = std::mem::take(&mut app.ask_elevation);
             if got {
                 InvalidateRect(hwnd, null_mut(), 0);
+            }
+            if ask {
+                offer_elevation(hwnd);
             }
             0
         }
@@ -685,7 +685,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             0
         }
         WM_TIMER => {
-            drain_result(hwnd, app);
+            drain_result(app);
             refresh(app);
             InvalidateRect(hwnd, null_mut(), 0);
             0

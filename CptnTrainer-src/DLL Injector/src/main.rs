@@ -205,8 +205,6 @@ fn main() {
     #[cfg(windows)]
     arm_crash_path();
     #[cfg(windows)]
-    enable_debug_privilege();
-    #[cfg(windows)]
     unsafe {
         windows_sys::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler(
             1,
@@ -254,6 +252,9 @@ const E_TARGET: &str = "INJ-02";
 const E_PICK: &str = "INJ-03";
 const E_LOADED: &str = "INJ-04";
 const E_OPEN: &str = "INJ-05";
+/// Added to INJ-05 only when the refusal is "access denied" and this
+/// process is not elevated: the one case a restart as admin can cure.
+const ADMIN_HINT: &str = "(the game may be running as Administrator — run CptnTrainer as Administrator)";
 const E_ALLOC: &str = "INJ-06";
 const E_WRITE: &str = "INJ-07";
 const E_LLL: &str = "INJ-08";
@@ -386,7 +387,57 @@ fn fnv(bytes: &[u8]) -> u64 {
     h
 }
 
+include!(concat!(env!("OUT_DIR"), "/vise_files.rs"));
+
+/// Writes the embedded VISE files into `root`. Its `vise.ini` belongs to the
+/// player once written; the mods they add are never touched.
+fn write_vise(root: &Path) -> std::io::Result<()> {
+    if VISE_FILES.is_empty() {
+        return Ok(());
+    }
+    for folder in ["plugins", "scripts", "mods"] {
+        std::fs::create_dir_all(root.join(folder))?;
+    }
+    for &(name, bytes) in VISE_FILES {
+        let path = root.join(name);
+        if (name == "vise.ini" && path.exists()) || std::fs::read(&path).is_ok_and(|b| b == bytes) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+    }
+    Ok(())
+}
+
+/// VISE goes where the DLL looks for it: Program Files when elevated, the
+/// trainer's folder otherwise. A failure (files held by a running game) is
+/// reported and never stops the injection.
+fn deploy_vise() {
+    #[cfg(windows)]
+    let root = if is_elevated() {
+        program_files().map(|d| d.join("CptnTrainer").join("vise"))
+    } else {
+        Ok(log_path().with_file_name("vise"))
+    };
+    #[cfg(not(windows))]
+    let root: std::io::Result<PathBuf> = Ok(log_path().with_file_name("vise"));
+    if let Err(e) = root.and_then(|root| write_vise(&root)) {
+        println!("vise: files not updated ({e})");
+    }
+}
+
 fn stage_dll() -> std::io::Result<PathBuf> {
+    deploy_vise();
+    // Elevated, the DLL ends up in an Administrator process: a file any
+    // program of the user could have swapped must never be that DLL.
+    #[cfg(windows)]
+    if is_elevated() {
+        println!("trainer dll: embedded ({:016x}); elevated, a dll beside the exe is ignored", fnv(EMBEDDED_DLL));
+        let dir = program_files()?.join("CptnTrainer");
+        return stage_into(&dir);
+    }
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "the exe has no folder")
@@ -421,7 +472,32 @@ fn stage_dll() -> std::io::Result<PathBuf> {
             "the log has no folder",
         ));
     };
-    std::fs::create_dir_all(&logs)?;
+    stage_into(&logs)
+}
+
+/// The machine's Program Files, asked to the shell and not read from the
+/// environment, which the launching program controls.
+#[cfg(windows)]
+fn program_files() -> std::io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    // SAFETY: on success `raw` is a null-terminated string we free below.
+    unsafe {
+        let hr = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, std::ptr::null_mut(), &mut raw);
+        let path = (hr >= 0 && !raw.is_null()).then(|| {
+            let len = (0..).take_while(|&i| *raw.add(i) != 0).count();
+            PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(raw, len)))
+        });
+        CoTaskMemFree(raw as *const c_void);
+        path.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no Program Files folder"))
+    }
+}
+
+/// Writes the embedded DLL into `logs` (or reuses an identical copy).
+fn stage_into(logs: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(logs)?;
     let staged = logs.join("CptnTrainer.dll");
     // A copy already staged with the same bytes is reused without a
     // write — the file may be locked by a running game right now.
@@ -960,36 +1036,6 @@ fn has_trainer_module(pid: u32) -> bool {
 }
 
 
-/// Grants `SeDebugPrivilege` on the current process token when running
-/// elevated; silently ignored for standard (non-admin) launches.
-#[cfg(windows)]
-fn enable_debug_privilege() {
-    use windows_sys::Win32::Security::{
-        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
-        SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
-    };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    unsafe {
-        let mut token: HANDLE = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
-            return;
-        }
-        let mut luid = std::mem::zeroed();
-        let priv_name = wide("SeDebugPrivilege");
-        if LookupPrivilegeValueW(std::ptr::null(), priv_name.as_ptr(), &mut luid) != 0 {
-            let tp = TOKEN_PRIVILEGES {
-                PrivilegeCount: 1,
-                Privileges: [LUID_AND_ATTRIBUTES {
-                    Luid: luid,
-                    Attributes: SE_PRIVILEGE_ENABLED,
-                }],
-            };
-            AdjustTokenPrivileges(token, FALSE, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut());
-        }
-        CloseHandle(token);
-    }
-}
-
 /// Returns `true` when the injector process is running elevated (Administrator).
 #[cfg(windows)]
 pub(crate) fn is_elevated() -> bool {
@@ -1059,7 +1105,7 @@ fn inject(pid: u32, dll: &std::path::Path) -> Result<(), String> {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(5) && !is_elevated() {
                 return Err(format!(
-                    "[{E_OPEN}] OpenProcess: {err} (target is running as Administrator — run CptnTrainer as Administrator)"
+                    "[{E_OPEN}] OpenProcess: {err} {ADMIN_HINT}"
                 ));
             }
             return Err(format!("[{E_OPEN}] OpenProcess: {err}"));
