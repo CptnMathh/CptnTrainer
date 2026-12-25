@@ -16,7 +16,8 @@ section lists what is known to be untidy and how it should be split.
 | `docs/images/` | Pictures used by the READMEs (six languages: `README*.md`). |
 
 Private game data (`previews.bin`, `peds.txt`, `data/*.txt`, ...) is listed in
-`.gitignore` on purpose: a fresh clone does not build without it.
+`.gitignore` on purpose. Without it the build succeeds with a warning for each
+missing file, and the matching menu entries are empty.
 
 ## The threads
 

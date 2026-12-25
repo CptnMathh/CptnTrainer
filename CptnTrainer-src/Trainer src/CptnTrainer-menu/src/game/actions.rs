@@ -24328,11 +24328,14 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
     // the sticky flag the dormant overlay wakes on, and the watch ends.
     // A scan that gave no player-ped place makes the watch blind for
     // good: better a degraded wake than a trainer that sleeps forever.
-    let watched = std::thread::Builder::new()
-        .name("CptnTrainer-world-watch".into())
-        .spawn(|| {
+    // Tracked, so the unload waits for it: app's flag is the one that ends
+    // it there, this side's own comes only after that wait.
+    let watched = crate::app::spawn_tracked("CptnTrainer-world-watch", || {
             loop {
-                if quit_requested() || WORLD_REACHED.load(Ordering::Relaxed) {
+                if quit_requested()
+                    || crate::app::quit_requested()
+                    || WORLD_REACHED.load(Ordering::Relaxed)
+                {
                     return;
                 }
                 if let Some(game) = GAME.get() {
@@ -24349,8 +24352,8 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
-        });
-    if watched.is_err() {
+    });
+    if !watched {
         // No watch will ever answer: better the degraded wake than a
         // trainer asleep for good.
         log("world: the watch could not start — the trainer wakes blind");
@@ -24600,7 +24603,7 @@ fn pad_editor_map(fresh: u16, repeating: u16, down: u16, held_object: bool) -> V
 /// Sends the player to a race spot without waiting for the game: the
 /// teleport takes a few frames, and the HUD must not stop for them.
 pub fn race_go(spot: crate::race::Spot) {
-    std::thread::spawn(move || {
+    crate::app::spawn_tracked("CptnTrainer-race-go", move || {
         if let Err(e) = go_to_spot(spot) {
             crate::spooner::note(e);
         }

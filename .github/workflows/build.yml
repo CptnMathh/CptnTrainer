@@ -14,8 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
-      - run: ./.github/scripts/stub-private-data.ps1
-        shell: pwsh
       - name: Build VISE
         run: ./CptnTrainer-src/build-vise.ps1
         shell: pwsh

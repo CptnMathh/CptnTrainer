@@ -1,13 +1,16 @@
 @echo off
 rem Adds or removes the Windows Defender exclusions for CptnTrainer.
 rem DLL injectors are false-positive flagged by antivirus software;
-rem these exclusions are scoped to the injector process name and the
-rem exact binary paths, nothing broader.
+rem these exclusions name exact files only: the injector and the DLL in
+rem this script's folder, and the DLL the injector writes for itself.
 rem Must run as administrator: re-launches itself elevated if needed.
 
 setlocal
-set "EXE=E:\GTA 6\Trainer Injector\CptnTrainer-Injector.exe"
-set "DLL=E:\GTA 6\Trainer Injector\CptnTrainer.dll"
+set "EXE=%~dp0CptnTrainer-Injector.exe"
+set "DLL=%~dp0CptnTrainer.dll"
+set "STAGED=%LOCALAPPDATA%\victory\CptnTrainer\CptnTrainer.dll"
+rem Older versions of this script excluded the process by its name: any
+rem program of that name benefited. Both choices below remove that.
 set "PROC=CptnTrainer-Injector.exe"
 
 rem --- admin check: no net session access means not elevated ---
@@ -37,34 +40,45 @@ if errorlevel 1 goto :add
 exit /b 0
 
 :add
+if not exist "%EXE%" (
+    echo.
+    echo CptnTrainer-Injector.exe is not next to this script.
+    echo Put the script in the injector's folder and run it again.
+    echo Nothing was changed.
+    echo.
+    pause
+    exit /b 1
+)
 echo.
 echo Adding:
-echo   process : %PROC%  (any location)
 echo   file    : %EXE%
 echo   file    : %DLL%
+echo   file    : %STAGED%
 echo.
-powershell -NoProfile -Command "Add-MpPreference -ExclusionProcess '%PROC%'; Add-MpPreference -ExclusionPath '%EXE%'; Add-MpPreference -ExclusionPath '%DLL%'"
+rem The paths are read from the environment: an apostrophe or a space in a
+rem folder name cannot break the command.
+powershell -NoProfile -Command "Remove-MpPreference -ExclusionProcess $env:PROC -ErrorAction SilentlyContinue; Add-MpPreference -ExclusionPath $env:EXE, $env:DLL, $env:STAGED"
 if errorlevel 1 goto :fail
 
-powershell -NoProfile -Command "$m = Get-MpPreference; if (($m.ExclusionProcess -contains '%PROC%') -and ($m.ExclusionPath -contains '%EXE%') -and ($m.ExclusionPath -contains '%DLL%')) { exit 0 } else { exit 1 }"
+powershell -NoProfile -Command "$m = (Get-MpPreference).ExclusionPath; if (($m -contains $env:EXE) -and ($m -contains $env:DLL) -and ($m -contains $env:STAGED)) { exit 0 } else { exit 1 }"
 if errorlevel 1 goto :fail
 
-echo Done: the injector is trusted wherever it sits, both binaries excluded.
+echo Done: these three files are excluded.
 echo.
 pause
 exit /b 0
 
 :reverse
 echo.
-echo Removing every CptnTrainer exclusion...
+echo Removing the CptnTrainer exclusions...
 echo.
-powershell -NoProfile -Command "Remove-MpPreference -ExclusionProcess '%PROC%' -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionPath '%EXE%' -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionPath '%DLL%' -ErrorAction SilentlyContinue"
+powershell -NoProfile -Command "Remove-MpPreference -ExclusionProcess $env:PROC -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionPath $env:EXE, $env:DLL, $env:STAGED -ErrorAction SilentlyContinue"
 if errorlevel 1 goto :fail
 
-powershell -NoProfile -Command "$m = Get-MpPreference; if (($m.ExclusionProcess -notcontains '%PROC%') -and ($m.ExclusionPath -notcontains '%EXE%') -and ($m.ExclusionPath -notcontains '%DLL%')) { exit 0 } else { exit 1 }"
+powershell -NoProfile -Command "$m = Get-MpPreference; if (($m.ExclusionProcess -notcontains $env:PROC) -and ($m.ExclusionPath -notcontains $env:EXE) -and ($m.ExclusionPath -notcontains $env:DLL) -and ($m.ExclusionPath -notcontains $env:STAGED)) { exit 0 } else { exit 1 }"
 if errorlevel 1 goto :fail
 
-echo Done: Defender scans the binaries again, nothing is excluded anymore.
+echo Done: Defender scans these files again.
 echo.
 pause
 exit /b 0

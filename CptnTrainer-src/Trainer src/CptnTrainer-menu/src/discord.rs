@@ -29,7 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// game's does — but forks should register their own application rather
 /// than ride on this one's name. Building without the file? Create it,
 /// nineteen or so digits of your own application's id, nothing else.
-const CLIENT_ID: &str = include_str!("../discord-app.id");
+const CLIENT_ID: &str = include_str!(concat!(env!("OUT_DIR"), "/discord-app.id"));
 /// The art asset keys the developer application carries (Rich Presence
 /// -> Art Assets). Missing assets are simply not drawn — the presence
 /// works without them.
