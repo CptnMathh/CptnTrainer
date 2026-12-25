@@ -4,10 +4,12 @@ rem DLL injectors are false-positive flagged by antivirus software;
 rem these exclusions are scoped to the injector process name and the
 rem exact binary paths, nothing broader.
 rem Must run as administrator: re-launches itself elevated if needed.
+rem Keep this script in the same folder as CptnTrainer-Injector.exe:
+rem the binary paths are taken from the script's own location.
 
 setlocal
-set "EXE=E:\GTA 6\Trainer Injector\CptnTrainer-Injector.exe"
-set "DLL=E:\GTA 6\Trainer Injector\CptnTrainer.dll"
+set "EXE=%~dp0CptnTrainer-Injector.exe"
+set "DLL=%~dp0CptnTrainer.dll"
 set "PROC=CptnTrainer-Injector.exe"
 
 rem --- admin check: no net session access means not elevated ---

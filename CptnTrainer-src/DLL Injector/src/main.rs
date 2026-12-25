@@ -944,7 +944,7 @@ fn trainer_elsewhere(pid: u32) -> Option<Proc> {
 fn has_trainer_module(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::OpenMutexW;
     const SYNCHRONIZE: u32 = 0x0010_0000;
-    let name: Vec<u16> = format!("Local\\CptnTrainer-running-{pid} ")
+    let name: Vec<u16> = format!("Local\\CptnTrainer-running-{pid}\0")
         .encode_utf16()
         .collect();
     // SAFETY: the name is a valid wide string; a null answer is the
