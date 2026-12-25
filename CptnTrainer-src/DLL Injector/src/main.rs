@@ -387,7 +387,49 @@ fn fnv(bytes: &[u8]) -> u64 {
     h
 }
 
+include!(concat!(env!("OUT_DIR"), "/vise_files.rs"));
+
+/// Writes the embedded VISE files into `root`. Its `vise.ini` belongs to the
+/// player once written; the mods they add are never touched.
+fn write_vise(root: &Path) -> std::io::Result<()> {
+    if VISE_FILES.is_empty() {
+        return Ok(());
+    }
+    for folder in ["plugins", "scripts", "mods"] {
+        std::fs::create_dir_all(root.join(folder))?;
+    }
+    for &(name, bytes) in VISE_FILES {
+        let path = root.join(name);
+        if (name == "vise.ini" && path.exists()) || std::fs::read(&path).is_ok_and(|b| b == bytes) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+    }
+    Ok(())
+}
+
+/// VISE goes where the DLL looks for it: Program Files when elevated, the
+/// trainer's folder otherwise. A failure (files held by a running game) is
+/// reported and never stops the injection.
+fn deploy_vise() {
+    #[cfg(windows)]
+    let root = if is_elevated() {
+        program_files().map(|d| d.join("CptnTrainer").join("vise"))
+    } else {
+        Ok(log_path().with_file_name("vise"))
+    };
+    #[cfg(not(windows))]
+    let root: std::io::Result<PathBuf> = Ok(log_path().with_file_name("vise"));
+    if let Err(e) = root.and_then(|root| write_vise(&root)) {
+        println!("vise: files not updated ({e})");
+    }
+}
+
 fn stage_dll() -> std::io::Result<PathBuf> {
+    deploy_vise();
     // Elevated, the DLL ends up in an Administrator process: a file any
     // program of the user could have swapped must never be that DLL.
     #[cfg(windows)]

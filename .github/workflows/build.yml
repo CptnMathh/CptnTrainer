@@ -16,12 +16,21 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: ./.github/scripts/stub-private-data.ps1
         shell: pwsh
+      - name: Build VISE
+        run: ./CptnTrainer-src/build-vise.ps1
+        shell: pwsh
       - name: Build the trainer DLL
         working-directory: CptnTrainer-src/Trainer src
         run: cargo build --release
       - name: Build the injector
         working-directory: CptnTrainer-src/DLL Injector
         run: cargo build --release
+      - name: Check VISE is embedded
+        working-directory: CptnTrainer-src
+        shell: pwsh
+        run: |
+          $list = Get-Content (Get-ChildItem "DLL Injector/target/release/build/*/out/vise_files.rs")[0] -Raw
+          if ($list -notmatch 'vise_core\.dll') { throw "VISE is not in the injector" }
       - name: Language tests
         working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
         run: 'cargo test --lib lang::'
