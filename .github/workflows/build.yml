@@ -24,4 +24,4 @@ jobs:
         run: cargo build --release
       - name: Language tests
         working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
-        run: cargo test --lib lang::
+        run: 'cargo test --lib lang::'
