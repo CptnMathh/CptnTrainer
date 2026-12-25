@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+    RemoveVectoredExceptionHandler,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -141,6 +142,8 @@ unsafe extern "system" fn trap(info: *mut EXCEPTION_POINTERS) -> i32 {
 }
 
 static INSTALLED: AtomicUsize = AtomicUsize::new(0);
+/// The handler's registration, for [`uninstall`].
+static HANDLE: AtomicUsize = AtomicUsize::new(0);
 
 /// Installs the trap last in the chain. Idempotent.
 pub fn install() {
@@ -160,6 +163,17 @@ pub fn install() {
         }
         // 0 = last: the runtime's handlers answer their routine faults
         // first; what reaches us is already fatal.
-        AddVectoredExceptionHandler(0, Some(trap));
+        HANDLE.store(AddVectoredExceptionHandler(0, Some(trap)) as usize, Ordering::SeqCst);
     }
+}
+
+/// Takes the trap out of the chain. Left in past an unload, the next access
+/// violation would jump into unmapped memory.
+pub fn uninstall() {
+    let handle = HANDLE.swap(0, Ordering::SeqCst);
+    if handle != 0 {
+        // SAFETY: the registration `install` got, removed once.
+        unsafe { RemoveVectoredExceptionHandler(handle as *const core::ffi::c_void) };
+    }
+    INSTALLED.store(0, Ordering::SeqCst);
 }

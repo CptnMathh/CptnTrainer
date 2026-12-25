@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::model::Id;
 
-static PACK: &[u8] = include_bytes!("previews.bin");
+static PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/previews.bin"));
 
 struct Entry {
     key: &'static str,

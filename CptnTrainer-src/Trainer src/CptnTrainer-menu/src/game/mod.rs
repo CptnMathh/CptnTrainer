@@ -615,6 +615,8 @@ pub fn shutdown() -> bool {
         // The presence thread is this module's code too: it leaves
         // before the unload, or the unload does not happen.
         let presence_gone = crate::discord::stop();
+        // The crash trap's handler is this module's code as well.
+        crashtrap::uninstall();
         // A job still inside the module when it unmapped was the
         // uninject crash: staying loaded inert beats taking the game
         // down — the hooks are restored either way, so nothing of the

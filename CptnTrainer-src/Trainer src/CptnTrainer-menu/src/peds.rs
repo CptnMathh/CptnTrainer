@@ -45,7 +45,7 @@ static MODELS: OnceLock<Vec<Model>> = OnceLock::new();
 /// Every row in the bundled list, parsed once at startup.
 pub fn all() -> &'static [Model] {
     MODELS.get_or_init(|| {
-        include_str!("data/peds.txt")
+        include_str!(concat!(env!("OUT_DIR"), "/peds.txt"))
             .lines()
             .filter_map(|line| {
                 let line = line.trim();
@@ -76,7 +76,7 @@ pub fn find(key: u64) -> Option<&'static Model> {
 }
 
 mod npc_display {
-    include!("npc_display.inc");
+    include!(concat!(env!("OUT_DIR"), "/npc_display.inc"));
 }
 
 /// The proper character name for a model, when the community sites know

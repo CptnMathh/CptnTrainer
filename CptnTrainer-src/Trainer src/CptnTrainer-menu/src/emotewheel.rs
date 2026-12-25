@@ -52,6 +52,9 @@ static CORE_EMOTES_PACK: &[u8] = include_bytes!("core_emotes.bin");
 pub const FULL_PACK_URL: &str =
     "https://github.com/CptnMathh/CptnTrainer/releases/download/Release-v3.4.3/DONT-DOWNLOAD-ME.zip";
     // "https://github.com/SPIN0ZAi/VEmotesPack/releases/latest/download/vi-emotes-full-pack.zip";
+/// SHA-256 of that archive, as GitHub publishes it. To be changed with the URL.
+#[cfg(windows)]
+const FULL_PACK_SHA256: &str = "b702d6c972d2f13924d2c39f25f3506e4d61b95458a9f8b27ca11740df79a837";
 
 struct PackEntry {
     key: &'static str,
@@ -905,7 +908,7 @@ pub fn spawn_core_pack_extract() {
     if CORE_SPAWNED.swap(true, Ordering::Relaxed) {
         return;
     }
-    std::thread::spawn(|| {
+    crate::app::spawn_tracked("CptnTrainer-emotes-extract", || {
         let _ = ensure_core_emotes_extracted();
     });
 }
@@ -1061,7 +1064,7 @@ fn start_pack_job() -> bool {
     PACK_TOTAL.store(0, Ordering::Relaxed);
     *PACK_ENDED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     FULL_PACK_STATE.store(PACK_DOWNLOADING, Ordering::Relaxed);
-    std::thread::spawn(|| {
+    let started = crate::app::spawn_tracked("CptnTrainer-emote-pack", || {
         let ok = run_pack_download(FULL_PACK_URL, "cptntrainer_vi_emotes_full.zip", PACK_SIZE_GUESS);
         if ok {
             FULL_PACK_DONE.store(true, Ordering::Relaxed);
@@ -1072,11 +1075,15 @@ fn start_pack_job() -> bool {
             Ordering::Relaxed,
         );
     });
-    true
+    if !started {
+        FULL_PACK_STATE.store(PACK_FAILED, Ordering::Relaxed);
+    }
+    started
 }
 
 #[cfg(windows)]
 fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
+    use std::io::Read;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -1086,59 +1093,68 @@ fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
     let _ = std::fs::create_dir_all(&target);
     let temp_zip = std::env::temp_dir().join(temp_name);
     let _ = std::fs::remove_file(&temp_zip);
+    // Windows' own tools, by full path: a `curl.exe` or `tar.exe` dropped in
+    // the game's folder must not be run in their place.
+    let (Some(curl), Some(tar)) = (system_tool("curl.exe"), system_tool("tar.exe")) else {
+        return false;
+    };
 
     FULL_PACK_STATE.store(PACK_DOWNLOADING, Ordering::Relaxed);
     PACK_BYTES.store(0, Ordering::Relaxed);
     // The size first (a HEAD through the redirects), for the percentage.
-    let head = std::process::Command::new("curl.exe")
-        .args(["-sIL", url])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-    PACK_TOTAL.store(
-        head.as_deref()
-            .and_then(content_length)
-            .unwrap_or(size_guess),
-        Ordering::Relaxed,
-    );
+    let mut head = std::process::Command::new(&curl);
+    head.args(["-sIL", "--max-time", "30", url])
+        .stdout(std::process::Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    let total = head.spawn().ok().and_then(|mut child| {
+        if !wait_or_kill(&mut child, || {}) {
+            return None;
+        }
+        let mut text = String::new();
+        child.stdout.take()?.read_to_string(&mut text).ok()?;
+        content_length(&text)
+    });
+    PACK_TOTAL.store(total.unwrap_or(size_guess), Ordering::Relaxed);
 
     // The download runs as a child: its file grows, and the bar follows.
-    let child = std::process::Command::new("curl.exe")
+    let child = std::process::Command::new(&curl)
         .args(["-L", "-f", "-sS", "-o"])
         .arg(&temp_zip)
         .arg(url)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
-    let dl_ok = match child {
-        Ok(mut child) => loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status.success(),
-                Ok(None) => {
-                    let got = std::fs::metadata(&temp_zip).map_or(0, |m| m.len());
-                    PACK_BYTES.store(got, Ordering::Relaxed);
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                Err(_) => break false,
-            }
-        },
-        Err(_) => false,
-    };
+    let dl_ok = child.is_ok_and(|mut child| {
+        wait_or_kill(&mut child, || {
+            let got = std::fs::metadata(&temp_zip).map_or(0, |m| m.len());
+            PACK_BYTES.store(got, Ordering::Relaxed);
+        })
+    });
     if !dl_ok || !temp_zip.is_file() {
         let _ = std::fs::remove_file(&temp_zip);
         return false;
     }
 
     FULL_PACK_STATE.store(PACK_EXTRACTING, Ordering::Relaxed);
-    let ext = std::process::Command::new("tar.exe")
+    // Only the published archive is unpacked.
+    if sha256_file(&temp_zip).as_deref() != Some(FULL_PACK_SHA256) {
+        if !crate::app::quit_requested() {
+            crate::game::log("emote pack: the download does not match the expected SHA-256; nothing installed");
+        }
+        let _ = std::fs::remove_file(&temp_zip);
+        return false;
+    }
+    let ext = std::process::Command::new(&tar)
         .arg("-xf")
         .arg(&temp_zip)
         .arg("-C")
         .arg(&target)
         .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .spawn();
+    let ext_ok = ext.is_ok_and(|mut child| wait_or_kill(&mut child, || {}));
     let _ = std::fs::remove_file(&temp_zip);
-    if !ext.is_ok_and(|s| s.success()) {
+    if !ext_ok {
+        // A half-unpacked pack must not pass for an installed one.
+        let _ = std::fs::remove_file(target.join("emote_icons_fn.bin"));
         return false;
     }
 
@@ -1149,6 +1165,94 @@ fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
         st.dirty = true;
     }
     true
+}
+
+/// A tool of Windows' own, in System32.
+#[cfg(windows)]
+fn system_tool(name: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer is ours and its length is passed with it.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    (len > 0 && len < buf.len()).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len])).join(name))
+}
+
+/// Waits for `child`, calling `tick` while it runs, and kills it when the
+/// trainer is leaving. `true` when it ended well.
+#[cfg(windows)]
+fn wait_or_kill(child: &mut std::process::Child, mut tick: impl FnMut()) -> bool {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if !crate::app::quit_requested() => {
+                tick();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+/// The file's SHA-256 in lower-case hex, read by chunks: the pack is large.
+/// `None` when it cannot be read, or the trainer is leaving.
+#[cfg(windows)]
+fn sha256_file(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
+        BCryptFinishHash, BCryptHashData,
+    };
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash: BCRYPT_HASH_HANDLE = std::ptr::null_mut();
+    // SAFETY: a new hash object in `hash`; the library allocates it.
+    if unsafe {
+        BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, std::ptr::null_mut(), 0, std::ptr::null(), 0, 0)
+    } != 0
+    {
+        return None;
+    }
+    let mut chunk = vec![0u8; 1 << 20];
+    let read_all = loop {
+        match file.read(&mut chunk) {
+            Ok(0) => break true,
+            // SAFETY: `n` bytes of `chunk` were just read.
+            Ok(n) if !crate::app::quit_requested() => {
+                if unsafe { BCryptHashData(hash, chunk.as_ptr(), n as u32, 0) } != 0 {
+                    break false;
+                }
+            }
+            _ => break false,
+        }
+    };
+    let mut out = [0u8; 32];
+    // SAFETY: `out` is the SHA-256 size; the object is destroyed once.
+    let finished = unsafe {
+        let status = BCryptFinishHash(hash, out.as_mut_ptr(), 32, 0);
+        BCryptDestroyHash(hash);
+        status == 0
+    };
+    (read_all && finished).then(|| out.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(all(test, windows))]
+mod pack_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_hashes_to_its_sha256() {
+        let path = std::env::temp_dir().join(format!("cptn-sha-{}", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let digest = sha256_file(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            digest.as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+    }
 }
 
 #[cfg(not(windows))]

@@ -183,13 +183,33 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// The threads [`start`] made, kept so [`shutdown`] can wait on them.
 static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
+/// Runs a background job [`shutdown`] waits on: a thread still running when
+/// the module unloads takes the game down with it. A long job watches
+/// [`quit_requested`]. Returns `false` when nothing was started (the trainer
+/// is leaving, or the thread could not be made).
+pub(crate) fn spawn_tracked(name: &str, job: impl FnOnce() + Send + 'static) -> bool {
+    let mut threads = THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    // Read under the lock: `shutdown` sets the flag before it takes the list.
+    if quit_requested() {
+        return false;
+    }
+    threads.retain(|thread| !thread.is_finished());
+    match std::thread::Builder::new().name(name.into()).spawn(job) {
+        Ok(thread) => {
+            threads.push(thread);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Whether the shutdown was asked for (the game actions' thread reads it
 /// too, to stop queueing work).
 pub(crate) fn quit_requested() -> bool {
     QUIT.load(Ordering::Relaxed)
 }
 
-/// Stops the menu's and the HUD threads and waits for them: the
+/// Stops the menu's, the HUD and the background threads and waits for them: the
 /// injected build calls it before it restores the title and unloads.
 /// The game actions' side is [`crate::game::shutdown`]'s.
 pub fn shutdown() {
