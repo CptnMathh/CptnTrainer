@@ -35,7 +35,7 @@ jobs:
           if ($list -notmatch 'vise_core\.dll') { throw "VISE is not in the injector" }
       - name: VISE setup test
         working-directory: CptnTrainer-src/Trainer src
-        run: cargo test --lib vise::
+        run: 'cargo test --lib vise::'
       - name: Language tests
         working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
         run: 'cargo test --lib lang::'
