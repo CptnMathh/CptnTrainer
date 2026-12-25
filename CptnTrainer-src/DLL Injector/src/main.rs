@@ -1735,6 +1735,35 @@ fn install_in(dir: &Path) -> Result<String, String> {
     })
 }
 
+/// Removes the VISE files CptnTrainer listed in `cptntrainer-vise.txt`, then
+/// the list. Returns whether anything went and whether something is left.
+fn remove_vise(game: &Path) -> (bool, bool) {
+    let list = game.join("cptntrainer-vise.txt");
+    let Ok(names) = std::fs::read_to_string(&list) else {
+        return (false, false);
+    };
+    let (mut gone, mut left) = (false, false);
+    for name in names.lines() {
+        // The list sits in a folder anyone can write: nothing outside it.
+        let inside = Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        let path = game.join(name);
+        if !inside || !path.is_file() {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => gone = true,
+            Err(e) => {
+                log_line(&format!("uninstall: {}: cannot remove {name}: {e}", game.display()));
+                left = true;
+            }
+        }
+    }
+    if !left {
+        let _ = std::fs::remove_file(&list);
+    }
+    (gone, left)
+}
+
 /// The uninstall: only the trainer's own files leave — other mods and
 /// the folders themselves stay — worked over every remembered folder,
 /// then the note goes. A foreign dll of any of the names is never
@@ -1766,6 +1795,13 @@ fn uninstall() -> Result<String, String> {
                     dir.display()
                 ));
             }
+        }
+        // VISE copied beside the game exe by the DLL, at the root of the
+        // runner or in its `bin`. The player's mods stay.
+        for game in [dir.clone(), dir.join("bin")] {
+            let (removed, left) = remove_vise(&game);
+            gone |= removed;
+            stuck |= left;
         }
         for name in ["winmm.dll", "version.dll"] {
             let proxy = dir.join(name);
@@ -1813,3 +1849,26 @@ fn uninstall() -> Result<String, String> {
     })
 }
 
+
+#[cfg(test)]
+mod vise_tests {
+    use super::*;
+
+    #[test]
+    fn uninstall_removes_only_the_listed_files_inside_the_folder() {
+        let base = std::env::temp_dir().join(format!("cptn-unvise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let game = base.join("bin");
+        std::fs::create_dir_all(game.join("scripts")).unwrap();
+        for path in [game.join("vise_core.dll"), game.join("scripts").join("mine.luau"), base.join("outside")] {
+            std::fs::write(path, "x").unwrap();
+        }
+        std::fs::write(game.join("cptntrainer-vise.txt"), "vise_core.dll\n../outside").unwrap();
+        assert_eq!(remove_vise(&game), (true, false));
+        assert!(!game.join("vise_core.dll").exists());
+        assert!(!game.join("cptntrainer-vise.txt").exists());
+        assert!(game.join("scripts").join("mine.luau").exists());
+        assert!(base.join("outside").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
