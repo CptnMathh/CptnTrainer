@@ -48,6 +48,25 @@ $text = [IO.File]::ReadAllText($header)
 if (-not $text.Contains("bool update_reminder = true;")) { throw "update_reminder: line not found" }
 [IO.File]::WriteAllText($header, $text.Replace("bool update_reminder = true;", "bool update_reminder = false;"))
 
+# This build of VISE only starts inside a game where CptnTrainer runs: the
+# trainer holds a mutex named after the game process.
+$core = Join-Path $source "core/src/core_dll.cpp"
+$text = [IO.File]::ReadAllText($core)
+$entry = [regex]'int bootstrap\(const wchar_t\* root_dir\)\s*\{'
+if ($entry.Matches($text).Count -ne 1) { throw "bootstrap: entry point not found" }
+$guard = @'
+
+        {
+            const std::wstring trainer =
+                L"Local\\CptnTrainer-running-" + std::to_wstring(GetCurrentProcessId());
+            const HANDLE held = OpenMutexW(SYNCHRONIZE, FALSE, trainer.c_str());
+            if (held == nullptr)
+                return 0;
+            CloseHandle(held);
+        }
+'@
+[IO.File]::WriteAllText($core, $entry.Replace($text, { param($m) $m.Value + $guard }))
+
 Invoke-Tool $cmake -S $source -B $build -A x64 -DVISE_BUILD_ADAPTERS=ON -DVISE_BUILD_PLUGINS=ON `
     -DVISE_BUILD_LUAU_PLUGIN=ON -DVISE_BUILD_MENU_PLUGIN=OFF -DVISE_BUILD_MNK_PLUGIN=OFF
 Invoke-Tool $cmake --build $build --config Release --parallel --target `

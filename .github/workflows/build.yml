@@ -36,6 +36,9 @@ jobs:
       - name: VISE setup test
         working-directory: CptnTrainer-src/Trainer src
         run: 'cargo test --lib vise::'
+      - name: Injector tests
+        working-directory: CptnTrainer-src/DLL Injector
+        run: cargo test
       - name: Language tests
         working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
         run: 'cargo test --lib lang::'
