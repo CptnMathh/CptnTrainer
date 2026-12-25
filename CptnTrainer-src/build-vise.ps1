@@ -9,6 +9,25 @@ $source = Join-Path $work "src"
 $build = Join-Path $work "build"
 $out = Join-Path $PSScriptRoot "vise-runtime"
 
+# Nothing to do when this same script already produced vise-runtime.
+$stamp = Join-Path $work "built.txt"
+$version = (Get-FileHash $PSCommandPath).Hash
+if ((Test-Path "$out/vise_core.dll") -and (Test-Path $stamp) -and ((Get-Content $stamp) -eq $version)) {
+    Write-Host "VISE is already built (delete $work to rebuild)"
+    exit 0
+}
+
+# Visual Studio ships CMake without putting it on PATH.
+$cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+if (-not $cmake) {
+    $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+    if (Test-Path $vswhere) {
+        $cmake = & $vswhere -latest -products * -find "Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" |
+            Select-Object -First 1
+    }
+}
+if (-not $cmake) { throw "CMake not found: add 'C++ CMake tools' in the Visual Studio Installer" }
+
 function Invoke-Tool {
     & $args[0] @($args | Select-Object -Skip 1)
     if ($LASTEXITCODE -ne 0) { throw "$($args[0]) failed ($LASTEXITCODE)" }
@@ -29,9 +48,9 @@ $text = [IO.File]::ReadAllText($header)
 if (-not $text.Contains("bool update_reminder = true;")) { throw "update_reminder: line not found" }
 [IO.File]::WriteAllText($header, $text.Replace("bool update_reminder = true;", "bool update_reminder = false;"))
 
-Invoke-Tool cmake -S $source -B $build -A x64 -DVISE_BUILD_ADAPTERS=ON -DVISE_BUILD_PLUGINS=ON `
+Invoke-Tool $cmake -S $source -B $build -A x64 -DVISE_BUILD_ADAPTERS=ON -DVISE_BUILD_PLUGINS=ON `
     -DVISE_BUILD_LUAU_PLUGIN=ON -DVISE_BUILD_MENU_PLUGIN=OFF -DVISE_BUILD_MNK_PLUGIN=OFF
-Invoke-Tool cmake --build $build --config Release --parallel --target `
+Invoke-Tool $cmake --build $build --config Release --parallel --target `
     vise_core_dll vise_compat_vicehook vise_luau_plugin vise_vfs_asi vise_textures_asi
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
@@ -67,4 +86,5 @@ game_tick = frame
 max_scripts = 64
 "@ | Set-Content -Encoding ascii "$out/vise.ini"
 
+Set-Content $stamp $version
 Write-Host "VISE is in $out"

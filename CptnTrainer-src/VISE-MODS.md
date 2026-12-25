@@ -27,6 +27,14 @@ In `%LOCALAPPDATA%\victory\CptnTrainer\vise\` (created at the first inject), or
 
 `vise.log` in that folder says what loaded.
 
+## Mods installed beside the game
+
+Mods already in a runner are found where they are: `scripts\` and `plugins\`
+beside the game exe (often `bin\`), and `mods\stream\` there or one folder up.
+CptnTrainer then copies VISE beside the exe and starts it from there, so its
+`vise.log` is there too. It never replaces a file it did not write
+(`cptntrainer-vise.txt` lists them). Not for an Administrator game.
+
 ## Limits
 
 - Game build 1.0.2.1 only, like VISE.
