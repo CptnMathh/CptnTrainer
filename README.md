@@ -70,6 +70,8 @@ CptnTrainer is a standalone injector — a single `.exe` (about 110 MB) that car
 
 ## Usage
 
+Using VODKA on Linux? See the [experimental Proton setup](linux/README.md).
+
 0. Put `CptnTrainer-Injector.exe` anywhere you like — it is the only file you need (about 110 MB: the trainer is built into it, there is no separate `.dll` to download or keep beside it). If an older `CptnTrainer.dll` lies next to it, delete it: a `.dll` beside the exe wins over the built-in trainer.
 1. Run `CptnTrainer-Injector.exe`.
 2. Select the running game process using the arrow keys.
