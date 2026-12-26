@@ -11886,8 +11886,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if down(0x28) { sp::step_object(1); }
             if down(0x21) { sp::step_object(-10); }
             if down(0x22) { sp::step_object(10); }
-            if down(0x25) { sp::step_category(-1); }
-            if down(0x27) { sp::step_category(1); }
+            if down(0x25) { sp::step_side(-1); }
+            if down(0x27) { sp::step_side(1); }
             if down(b'B') { sp::toggle_favourite(); }
             if down(0x24) { sp::show_favourites(); }
             if down(b'H') { sp::toggle_help(); }
@@ -11919,6 +11919,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if held {
                     self.editor_drop();
                     sp::status("Object put down.");
+                } else if sp::menu_enter() {
                 } else if ghost {
                     self.ghost_place(shift);
                 } else {
@@ -12108,7 +12109,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if down(0x08) {
                 if Self::ghost_wanted().is_some() {
                     self.ghost_cancel(true);
-                } else {
+                } else if !sp::menu_step_back() {
                     sp::set_editor(false);
                 }
             }

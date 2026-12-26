@@ -323,15 +323,71 @@ enum Menu {
     List,
 }
 
-/// The menu one step back.
+/// The menu one step back, the highlight on the row it was opened from.
 fn menu_back(e: &mut Editor) {
-    e.menu = match e.menu {
-        Menu::List if e.page >= FIXED_PAGES => GROUPS
-            .iter()
-            .position(|(_, c)| c.contains(&(e.page - FIXED_PAGES)))
-            .map_or(Menu::Home, Menu::Group),
-        _ => Menu::Home,
+    let group = e
+        .page
+        .checked_sub(FIXED_PAGES)
+        .and_then(|c| GROUPS.iter().position(|(_, all)| all.contains(&c)).map(|g| (g, c)));
+    (e.menu, e.cursor) = match (e.menu, group) {
+        (Menu::List, Some((g, c))) => (Menu::Group(g), GROUPS[g].1.iter().position(|&x| x == c).unwrap_or(0)),
+        (Menu::List, None) => (Menu::Home, e.page),
+        (Menu::Group(g), _) => (Menu::Home, FIXED_PAGES + g),
+        (Menu::Home, _) => (Menu::Home, e.cursor),
     };
+}
+
+/// Opens the big button `i` of the level shown. False when there is none.
+fn menu_open(e: &mut Editor, i: usize) -> bool {
+    match e.menu {
+        Menu::Home if i < FIXED_PAGES => (e.menu, e.page, e.row) = (Menu::List, i, 0),
+        Menu::Home if i < FIXED_PAGES + GROUPS.len() => (e.menu, e.cursor) = (Menu::Group(i - FIXED_PAGES), 0),
+        Menu::Group(g) => {
+            let Some(&c) = GROUPS[g].1.get(i) else { return false };
+            (e.menu, e.page, e.row) = (Menu::List, FIXED_PAGES + c, 0);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// How many big buttons the level shown has; 0 on a list of objects.
+fn menu_rows(menu: Menu) -> usize {
+    match menu {
+        Menu::Home => FIXED_PAGES + GROUPS.len(),
+        Menu::Group(g) => GROUPS[g].1.len(),
+        Menu::List => 0,
+    }
+}
+
+/// Enter (A on a pad) on a big button: opens it. False on a list of objects,
+/// where Enter is the world's.
+pub fn menu_enter() -> bool {
+    if panel_open() || race_open() {
+        return false;
+    }
+    let mut e = editor();
+    let cursor = e.cursor;
+    menu_open(&mut e, cursor)
+}
+
+/// Backspace: closes the panel that is open, else goes one level up. False
+/// at the top, where it leaves the editor.
+pub fn menu_step_back() -> bool {
+    if panel_open() {
+        set_panel(false);
+        return true;
+    }
+    if race_open() {
+        set_race_panel(false);
+        return true;
+    }
+    let mut e = editor();
+    if e.menu == Menu::Home {
+        return false;
+    }
+    menu_back(&mut e);
+    true
 }
 
 /// The "< Back" button of the menu's head.
@@ -340,6 +396,8 @@ const BACK: (f32, f32, f32, f32) = (CAT_X + 10.0, TOP + 7.0, 130.0, 34.0);
 /// The editor's HUD state.
 struct Editor {
     menu: Menu,
+    /// The big button the keys are on.
+    cursor: usize,
     page: usize,
     row: usize,
     favourites: Option<Vec<u64>>,
@@ -368,6 +426,7 @@ struct FieldEdit {
 
 static EDITOR: Mutex<Editor> = Mutex::new(Editor {
     menu: Menu::Home,
+    cursor: 0,
     page: FIXED_PAGES,
     row: 0,
     favourites: None,
@@ -511,21 +570,29 @@ pub fn step_object(by: isize) {
         return;
     }
     let mut e = editor();
-    e.menu = Menu::List;
+    let rows = menu_rows(e.menu);
+    if rows > 0 {
+        e.cursor = (e.cursor as isize + by.signum()).rem_euclid(rows as isize) as usize;
+        return;
+    }
     let len = page_len(&mut e);
     if len > 0 {
         e.row = (e.row as isize + by).rem_euclid(len as isize) as usize;
     }
 }
 
-pub fn step_category(by: isize) {
+/// Left goes back a level, Right opens the button the keys are on.
+pub fn step_side(by: isize) {
     if panel_open() || race_open() {
         return;
     }
     let mut e = editor();
-    e.menu = Menu::List;
-    e.page = (e.page as isize + by).rem_euclid(page_count() as isize) as usize;
-    e.row = 0;
+    if by < 0 {
+        menu_back(&mut e);
+    } else {
+        let cursor = e.cursor;
+        menu_open(&mut e, cursor);
+    }
 }
 
 pub fn show_favourites() {
@@ -1558,18 +1625,8 @@ pub fn click(x: f32, y: f32, wide: f32) -> Click {
                     menu_back(&mut e);
                 }
             }
-            Menu::Home => {
-                let i = (line / BIG_ROW) as usize;
-                if i < FIXED_PAGES {
-                    (e.menu, e.page, e.row) = (Menu::List, i, 0);
-                } else if i < FIXED_PAGES + GROUPS.len() {
-                    e.menu = Menu::Group(i - FIXED_PAGES);
-                }
-            }
-            Menu::Group(g) => {
-                if let Some(&c) = GROUPS[g].1.get((line / BIG_ROW) as usize) {
-                    (e.menu, e.page, e.row) = (Menu::List, FIXED_PAGES + c, 0);
-                }
+            Menu::Home | Menu::Group(_) => {
+                menu_open(&mut e, (line / BIG_ROW) as usize);
             }
             Menu::List => {
                 let shown = (line / LIST_ROW) as usize;
@@ -1973,7 +2030,7 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
         ("F", "Focus"),
         ("Ctrl + Z", "Undo"),
         ("Ctrl + S", "Save"),
-        ("Backspace", "Quit"),
+        ("Backspace", "Back"),
     ];
     let mut x = bx + 18.0;
     for (key, label) in keys {
@@ -2037,9 +2094,11 @@ fn draw_add(d: &mut Draw, e: &mut Editor, pointer: Option<[f32; 2]>) {
         bx + bw + 16.0
     };
     d.text(title_x, TOP + 14.0, 19.0, WHITE, clip(title, 34));
+    let cursor = e.cursor;
     let row = |d: &mut Draw, i: usize, label: &str, note: String, colour: [u8; 4]| {
         let (x, y, w, h) = (CAT_X + 10.0, TOP + HEAD + i as f32 * BIG_ROW, width - 20.0, BIG_ROW - 8.0);
-        d.round(x, y, w, h, 10.0, if near(x, y, w, h) { [104, 88, 146, 220] } else { GLASS_SOFT });
+        let back = if i == cursor { ROW_LIT } else if near(x, y, w, h) { [104, 88, 146, 220] } else { GLASS_SOFT };
+        d.round(x, y, w, h, 10.0, back);
         d.round(x + 10.0, y + 12.0, 8.0, h - 24.0, 4.0, colour);
         d.text(x + 32.0, y + 13.0, 22.0, WHITE, label);
         d.text(x + w - 92.0, y + 17.0, 16.0, SOFT, note);
@@ -2375,8 +2434,8 @@ fn help(d: &mut Draw, wide: f32, zqsd: bool) {
         ("P", "Step size"),
         ("F", "Focus the selection"),
         ("Up / Down", "Browse objects (PgUp / PgDn: ten)"),
-        ("Left / Right", "Category"),
-        ("Enter", "Pick the object / place it"),
+        ("Left / Right", "Back / open"),
+        ("Enter", "Open / pick / place"),
         ("Home / B", "Favourites / star an object"),
         ("G", "Grab / put down"),
         ("I J K L / R", "Nudge (Shift + R: lower)"),
@@ -2387,12 +2446,12 @@ fn help(d: &mut Draw, wide: f32, zqsd: bool) {
         ("U", "Undo"),
         ("F5 / F7 / F8 / F9", "Next scene / load it / scenes and race panels"),
         ("Ctrl + S", "Save the scene being edited"),
-        ("H / Backspace", "This help / cancel or quit"),
+        ("H / Backspace", "This help / back, then quit"),
     ];
     let pad: [(&str, &str); 19] = [
         ("Sticks", "Fly and look"),
         ("RT / LT", "Up / down"),
-        ("D-pad left/right", "Category"),
+        ("D-pad left/right", "Back / open"),
         ("D-pad up/down", "Object (height when held)"),
         ("A / B", "Pick or place / delete or cancel"),
         ("X / Y", "Select aimed / grab"),
@@ -2408,7 +2467,7 @@ fn help(d: &mut Draw, wide: f32, zqsd: bool) {
         ("Back + up/down", "Objects by ten"),
         ("Back + Start", "Star an object"),
         ("Back + L3", "This help"),
-        ("Back + B", "Quit"),
+        ("Back + B", "Back, then quit"),
     ];
     let columns: [(&str, &[(&str, &str)], f32); 2] =
         [("MOUSE AND KEYBOARD", &keyboard, 620.0), ("GAMEPAD", &pad, 440.0)];
@@ -2554,6 +2613,7 @@ mod tests {
         assert_eq!(page_name(RACE), "Race");
         {
             let mut e = editor();
+            e.menu = Menu::List;
             e.page = RACE;
             e.row = 0;
         }
@@ -2670,6 +2730,28 @@ mod tests {
         assert_eq!(editor().menu, Menu::Group(1));
         click(BACK.0 + 5.0, BACK.1 + 5.0, wide);
         assert_eq!(editor().menu, Menu::Home);
+        // One lock at a time: two in a statement would wait on each other.
+        let at = || {
+            let e = editor();
+            (e.menu, e.cursor)
+        };
+        // The same with the keys alone: down to "House", in, in, and back up.
+        assert_eq!(editor().cursor, FIXED_PAGES + 1, "back where it was");
+        editor().cursor = 0;
+        for _ in 0..FIXED_PAGES + 1 {
+            step_object(1);
+        }
+        assert!(menu_enter());
+        assert_eq!(editor().menu, Menu::Group(1));
+        step_object(1);
+        step_side(1);
+        assert_eq!(editor().page, FIXED_PAGES + GROUPS[1].1[1]);
+        assert!(!menu_enter(), "on a list Enter is the world's");
+        assert!(menu_step_back());
+        assert_eq!(at(), (Menu::Group(1), 1));
+        step_side(-1);
+        assert_eq!(at(), (Menu::Home, FIXED_PAGES + 1));
+        assert!(!menu_step_back(), "at the top Backspace leaves the editor");
         // The help button opens the help; a click anywhere closes it.
         let (hx, hy, _, _) = help_rect(wide);
         click(hx + 5.0, hy + 5.0, wide);
