@@ -126,6 +126,7 @@ macro_rules! lang {
 }
 
 lang!(tr_tr,
+    "The vehicle did not appear" => "Araç ortaya çıkmadı",
     "The game does not know this model" => "Oyun bu modeli tanımıyor",
     "Back" => "Geri",
     "Back / open" => "Geri / aç",
@@ -1561,6 +1562,7 @@ lang!(tr_tr,
 );
 
 lang!(fr,
+    "The vehicle did not appear" => "Le véhicule n'est pas apparu",
     "The game does not know this model" => "Le jeu ne connaît pas ce modèle",
     "Back" => "Retour",
     "Back / open" => "Retour / ouvrir",
@@ -2958,6 +2960,7 @@ lang!(fr,
 );
 
 lang!(es,
+    "The vehicle did not appear" => "El vehículo no apareció",
     "The game does not know this model" => "El juego no conoce este modelo",
     "Back" => "Atrás",
     "Back / open" => "Atrás / abrir",
@@ -4168,6 +4171,7 @@ lang!(es,
 );
 
 lang!(zh,
+    "The vehicle did not appear" => "载具未出现",
     "The game does not know this model" => "游戏无法识别此模型",
     "Back" => "返回",
     "Back / open" => "返回 / 打开",
@@ -5403,6 +5407,7 @@ lang!(zh,
 );
 
 lang!(zh_hant,
+    "The vehicle did not appear" => "載具未出現",
     "The game does not know this model" => "遊戲無法識別此模型",
     "Back" => "返回",
     "Back / open" => "返回 / 開啟",

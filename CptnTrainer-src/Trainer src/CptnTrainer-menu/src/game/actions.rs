@@ -20612,6 +20612,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             .unwrap_or_else(|e| e.into_inner())
                             .push((frame + 8, tries - 1, ignore, answer, model, snap));
                     } else {
+                        // Said on screen: with the logs off nothing else
+                        // would tell the player.
+                        crate::knobs::show_notice(crate::lang::tr("The vehicle did not appear"));
                         log(&format!("update {frame}: spawn settle: {why}"));
                     }
                 }
