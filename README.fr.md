@@ -290,6 +290,12 @@ Depuis le menu principal — le port de la création d'objets de Kyuhl (la reche
 
 Leur spooner vole une caméra libre et drag à la souris ; celui-ci est à la manière du menu — les objets sont les mêmes, faits par les mêmes tâches de création, montrés et gardés de la même façon.
 
+### Mode Éditeur : les objets du jeu et vos mods
+
+- **Objets déjà présents** — cliquez-en un dans le mode Éditeur pour le déplacer, le tourner, le figer ou le masquer ; *Remettre* le rétablit. Les changements sont enregistrés dans les scènes (sauvegarde, chargement, export, import). Seuls les objets ayant leur propre entité sont sélectionnables : pas les bâtiments ni le décor fixe.
+- **Menus simplifiés** — *Ajouter* passe par de grands groupes et des sous-menus ; *Sauvegardes* et *Course* ont leurs onglets.
+- **Mods installés** — `Réglages → Mods installés` liste scripts, plugins, textures, fichiers streamés et véhicules ajoutés, active ou désactive chacun au prochain démarrage et indique si VISE a appliqué les textures. `Spawn vehicle → Véhicules des mods` fait apparaître ces véhicules, ou tout modèle saisi au clavier.
+
 ### Sandbox
 
 Dans `Fun → Sandbox` — les jouets physiques, bâtis sur un même cœur : les piétons et véhicules autour de vous sont scannés sur les pools du jeu, et poussés avec l'impulsion native du jeu (scalée par la masse, donc le même chiffre déplace une personne et un camion).

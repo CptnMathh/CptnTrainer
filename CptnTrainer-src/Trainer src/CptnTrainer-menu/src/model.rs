@@ -836,7 +836,10 @@ impl Menu {
                     // Enter opens the rename window on the dedicated
                     // rename rows only: a saved slot's own row executes
                     // (the teleport, the character), F2 renames it.
-                    Kind::Action if item.id.ends_with("slot_rename") && backend.renamable(item.id) => {
+                    Kind::Action
+                        if (item.id.ends_with("slot_rename") || item.id.ends_with(".type_name"))
+                            && backend.renamable(item.id)
+                     => {
                         self.rename_open(item.id, &item.label);
                     }
                     Kind::Action => self.apply(&item, Value::None, backend),

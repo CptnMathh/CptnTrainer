@@ -293,6 +293,12 @@ Ana menüden — Kyuhl'un nesne yaratımının portu (Kerosene'in Spooner araşt
 
 Onların spooner'ı serbest kamera uçurur ve fareyle sürükler; bu, menünün kendi yolu — nesneler aynı, aynı yaratım görevleriyle yapılır, aynı şekilde gösterilir ve tutulur.
 
+### Editör Modu: oyundaki nesneler ve modlarınız
+
+- **Dünyadaki nesneler** — Editör Modunda birine tıklayıp taşıyın, döndürün, sabitleyin veya gizleyin; eski haline döndürülebilir. Değişiklikler sahnelerle kaydedilir (kaydet, yükle, dışa/içe aktar). Yalnızca kendi varlığı olan nesneler seçilebilir: binalar ve sabit dekor seçilemez.
+- **Daha sade menüler** — *Ekle* büyük gruplar ve alt menülerle çalışır.
+- **Yüklü modlar** — Ayarlarda listelenir, sonraki açılış için açılıp kapatılır ve VISE'ın dokuları uygulayıp uygulamadığı görülür. Araç menüsünde mod araçları bölümü vardır; model adı da yazılabilir.
+
 ### Kum Havuzu
 
 `Eğlence → Kum Havuzu` altında — fizik oyuncakları, tek bir çekirdek üstünde: çevrenizdeki yaya ve araçlar oyunun kendi havuzlarından taranır ve oyunun kendi itişiyle itilir (kütleyle orantılı — aynı sayı bir insanı da bir kamyonu da oynatır).

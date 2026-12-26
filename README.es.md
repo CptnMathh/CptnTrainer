@@ -290,6 +290,12 @@ Desde el menú principal — el port de la creación de objetos de Kyuhl (la inv
 
 Su spooner vuela una cámara libre y arrastra con el ratón; este es a la manera del menú — los objetos son los mismos, hechos por las mismas tareas de creación, mostrados y guardados igual.
 
+### Modo Editor: los objetos del juego y tus mods
+
+- **Objetos ya presentes** — haz clic en uno en el modo Editor para moverlo, girarlo, fijarlo u ocultarlo; se puede restaurar. Los cambios se guardan en las escenas (guardar, cargar, exportar, importar). Solo se pueden elegir objetos con entidad propia: ni edificios ni decorado fijo.
+- **Menús más sencillos** — *Añadir* usa grandes grupos y submenús.
+- **Mods instalados** — en Ajustes se listan, se activan o desactivan para el próximo arranque y se comprueba si VISE aplicó las texturas. El menú de vehículos tiene una sección de vehículos de mods y permite escribir un modelo.
+
 ### Sandbox
 
 En `Diversión → Sandbox` — los juguetes de física, sobre un mismo núcleo: los peatones y vehículos cercanos se escanean en los pools del juego y se empujan con el impulso nativo del juego (escalado por masa, así que el mismo número mueve a una persona y a un camión).

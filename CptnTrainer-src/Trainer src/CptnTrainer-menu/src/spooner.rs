@@ -199,6 +199,8 @@ pub struct Selected {
     pub rot: [f32; 3],
     pub frozen: bool,
     pub collision: bool,
+    /// A prop of the map.
+    pub game: bool,
 }
 
 /// The handles of the selection on the picture, in picture fractions.
@@ -269,6 +271,8 @@ pub struct HierRow {
     pub key: u64,
     pub selected: bool,
     pub hidden: bool,
+    /// A prop of the map.
+    pub game: bool,
     /// The number of a race marker among its kind, 0 for any other prop.
     pub tag: u16,
 }
@@ -285,6 +289,9 @@ pub enum HierAct {
     DeleteSelected,
     Undo,
     Redo,
+    /// The big buttons of the inspector.
+    Ground,
+    PutBack,
 }
 
 /// The pages before the game's categories.
@@ -295,8 +302,44 @@ const RACE: usize = 2;
 const FIXED_PAGES: usize = 3;
 const RECENT_MAX: usize = 30;
 
+/// The big groups of the "Add" menu, by index into the game's categories.
+const GROUPS: [(&str, &[usize]); 6] = [
+    ("City and street", &[10, 13, 9, 11]),
+    ("House", &[6, 8, 4, 3, 5]),
+    ("Fun outside", &[0, 7, 14]),
+    ("Building work", &[1, 15, 2, 12]),
+    ("Cars and treasure", &[17, 16]),
+    ("Everything else", &[18]),
+];
+/// The first page of the "Add" menu: its fixed pages, then the groups.
+const HOME: [&str; FIXED_PAGES] = ["My favourites", "Last used", "Race markers"];
+const BIG_ROW: f32 = 58.0;
+
+/// Where the "Add" menu is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    Home,
+    Group(usize),
+    List,
+}
+
+/// The menu one step back.
+fn menu_back(e: &mut Editor) {
+    e.menu = match e.menu {
+        Menu::List if e.page >= FIXED_PAGES => GROUPS
+            .iter()
+            .position(|(_, c)| c.contains(&(e.page - FIXED_PAGES)))
+            .map_or(Menu::Home, Menu::Group),
+        _ => Menu::Home,
+    };
+}
+
+/// The "< Back" button of the menu's head.
+const BACK: (f32, f32, f32, f32) = (CAT_X + 10.0, TOP + 7.0, 130.0, 34.0);
+
 /// The editor's HUD state.
 struct Editor {
+    menu: Menu,
     page: usize,
     row: usize,
     favourites: Option<Vec<u64>>,
@@ -324,6 +367,7 @@ struct FieldEdit {
 }
 
 static EDITOR: Mutex<Editor> = Mutex::new(Editor {
+    menu: Menu::Home,
     page: FIXED_PAGES,
     row: 0,
     favourites: None,
@@ -382,6 +426,17 @@ fn category_of(key: u64) -> &'static str {
         .map_or("", |(c, _)| c)
 }
 
+/// A model's name made readable: `prop_am_beach_bag_01a` is "Beach bag 01a".
+fn pretty(name: &str) -> String {
+    let mut n = name;
+    for prefix in ["prop_", "ng_", "am_"] {
+        n = n.strip_prefix(prefix).unwrap_or(n);
+    }
+    let n = n.replace('_', " ");
+    let mut c = n.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
 fn favourites(e: &mut Editor) -> &mut Vec<u64> {
     e.favourites.get_or_insert_with(|| {
         folder()
@@ -428,6 +483,9 @@ fn page_key(e: &mut Editor, row: usize) -> Option<u64> {
 
 pub fn current_key() -> Option<u64> {
     let mut e = editor();
+    if e.menu != Menu::List {
+        return None;
+    }
     let row = e.row;
     page_key(&mut e, row)
 }
@@ -453,6 +511,7 @@ pub fn step_object(by: isize) {
         return;
     }
     let mut e = editor();
+    e.menu = Menu::List;
     let len = page_len(&mut e);
     if len > 0 {
         e.row = (e.row as isize + by).rem_euclid(len as isize) as usize;
@@ -464,6 +523,7 @@ pub fn step_category(by: isize) {
         return;
     }
     let mut e = editor();
+    e.menu = Menu::List;
     e.page = (e.page as isize + by).rem_euclid(page_count() as isize) as usize;
     e.row = 0;
 }
@@ -472,6 +532,7 @@ pub fn show_favourites() {
     set_panel(false);
     set_race_panel(false);
     let mut e = editor();
+    e.menu = Menu::List;
     e.page = FAVOURITES;
     e.row = 0;
 }
@@ -1080,21 +1141,19 @@ fn set_selected_name(name: &str) {
 
 const TOP: f32 = 132.0;
 const CAT_X: f32 = 24.0;
-const CAT_W: f32 = 236.0;
-const CAT_ROW: f32 = 26.0;
 const LIST_X: f32 = 268.0;
 const LIST_W: f32 = 380.0;
-const LIST_ROW: f32 = 31.0;
-const ROWS: usize = 19;
+const LIST_ROW: f32 = 40.0;
+const ROWS: usize = 15;
 /// The panels' heading, above the first row.
 const HEAD: f32 = 46.0;
 const PANEL_H: f32 = HEAD + ROWS as f32 * LIST_ROW + 8.0;
 /// The right column: the tools, the selection, the hierarchy.
 const INSPECT_W: f32 = 372.0;
-const INSPECT_H: f32 = 282.0;
+const INSPECT_H: f32 = 326.0;
 const HIER_Y: f32 = TOP + INSPECT_H + 10.0;
 const HIER_ROW: f32 = 28.0;
-const HIER_ROWS: usize = 15;
+const HIER_ROWS: usize = 13;
 const HIER_FOOT: f32 = 44.0;
 const HIER_H: f32 = HEAD + HIER_ROWS as f32 * HIER_ROW + 6.0 + HIER_FOOT;
 const BAR_Y: f32 = 974.0;
@@ -1109,9 +1168,9 @@ const SC_BTN_W: f32 = 118.0;
 const SC_BTN_H: f32 = 40.0;
 const SC_BTN_GAP: f32 = 8.0;
 /// The three tabs of the title block: library, scenes, race.
-const TAB_X: f32 = CAT_X + 250.0;
+const TAB_X: f32 = CAT_X + 276.0;
 const TAB_Y: f32 = 34.0;
-const TAB_W: f32 = 110.0;
+const TAB_W: f32 = 108.0;
 const TAB_H: f32 = 32.0;
 
 fn tab_hit(x: f32, y: f32) -> Option<usize> {
@@ -1385,13 +1444,32 @@ fn flag_rect(rx: f32, flag: Flag) -> (f32, f32, f32, f32) {
     (rx + 14.0, y - 4.0, 196.0, 26.0)
 }
 
+/// The two big buttons of the inspector: on the ground, and (for a prop
+/// of the game) back as it was.
+fn action_rect(rx: f32, i: usize) -> (f32, f32, f32, f32) {
+    let w = (INSPECT_W - 36.0) / 2.0;
+    (rx + 14.0 + i as f32 * (w + 8.0), TOP + 280.0, w, 38.0)
+}
+
+/// Where the help button of the bottom bar is.
+fn help_rect(wide: f32) -> (f32, f32, f32, f32) {
+    let bar_w = (wide - 48.0).min(1500.0);
+    ((wide + bar_w) / 2.0 - 146.0, BAR_Y + 22.0, 128.0, 42.0)
+}
+
 /// A click on the inspector of the selection: a value opens to be typed,
 /// a switch is the game's. None when it is not on one of them.
 fn inspector_click(x: f32, y: f32, wide: f32) -> Option<Click> {
     let rx = right_x(wide);
     let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
     let mut e = editor();
-    e.view.selected?;
+    let selected = e.view.selected?;
+    if inside(action_rect(rx, 0)) {
+        return Some(Click::Hierarchy(HierAct::Ground));
+    }
+    if selected.game && inside(action_rect(rx, 1)) {
+        return Some(Click::Hierarchy(HierAct::PutBack));
+    }
     if let Some(field) = (0..6).find(|&f| inside(field_rect(rx, f))) {
         if field >= 3 {
             AXIS.store(field - 3, Ordering::Relaxed);
@@ -1413,8 +1491,7 @@ fn field_hit(x: f32, y: f32, wide: f32) -> bool {
 
 /// Whether (`x`, `y`) is over the object list.
 pub fn over_list(x: f32, y: f32) -> bool {
-    let from = if panel_open() || race_open() { CAT_X } else { LIST_X };
-    y >= TOP && y < TOP + PANEL_H && x >= from && x < LIST_X + LIST_W
+    y >= TOP && y < TOP + PANEL_H && x >= CAT_X && x < LIST_X + LIST_W
 }
 
 /// Whether (`x`, `y`) is on the world itself, under no panel.
@@ -1422,14 +1499,23 @@ pub fn in_world(x: f32, y: f32, wide: f32) -> bool {
     if over_list(x, y) {
         return false;
     }
-    let categories = y >= TOP && y < TOP + PANEL_H && x >= CAT_X && x < CAT_X + CAT_W;
     let header = y < TOP && x < LIST_X + LIST_W;
     let low = if ghost_key().is_some() { 134.0 } else { 48.0 };
-    !(categories || on_right_column(x, y, wide) || header || y >= BAR_Y - low)
+    !(on_right_column(x, y, wide) || header || y >= BAR_Y - low)
 }
 
 /// A left click at (`x`, `y`) on the HUD, `wide` across.
 pub fn click(x: f32, y: f32, wide: f32) -> Click {
+    // The help covers everything: any click closes it.
+    if HELP.load(Ordering::Relaxed) {
+        toggle_help();
+        return Click::Panel;
+    }
+    let (hx, hy, hw, hh) = help_rect(wide);
+    if x >= hx && x < hx + hw && y >= hy && y < hy + hh {
+        toggle_help();
+        return Click::Panel;
+    }
     if let Some(button) = toolbar_hit(x, y, wide) {
         if button < TOOLS.len() {
             set_tool(button);
@@ -1462,28 +1548,40 @@ pub fn click(x: f32, y: f32, wide: f32) -> Click {
     {
         return click;
     }
-    if y >= TOP && y < TOP + PANEL_H && !race_open() {
+    if y >= TOP && y < TOP + PANEL_H && !race_open() && x >= CAT_X && x < LIST_X + LIST_W {
         let line = y - TOP - HEAD;
-        if x >= CAT_X && x < CAT_X + CAT_W {
-            let i = (line.max(0.0) / CAT_ROW) as usize;
-            if line >= 0.0 && i < page_count() {
-                let mut e = editor();
-                e.page = i;
-                e.row = 0;
+        let mut e = editor();
+        let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        match e.menu {
+            _ if line < 0.0 => {
+                if e.menu != Menu::Home && inside(BACK) {
+                    menu_back(&mut e);
+                }
             }
-            return Click::Panel;
-        }
-        if x >= LIST_X && x < LIST_X + LIST_W {
-            let shown = (line.max(0.0) / LIST_ROW) as usize;
-            let mut e = editor();
-            let len = page_len(&mut e);
-            let i = first_row(e.row, len, ROWS) + shown;
-            if line >= 0.0 && shown < ROWS && i < len {
-                e.row = i;
-                return Click::Pick;
+            Menu::Home => {
+                let i = (line / BIG_ROW) as usize;
+                if i < FIXED_PAGES {
+                    (e.menu, e.page, e.row) = (Menu::List, i, 0);
+                } else if i < FIXED_PAGES + GROUPS.len() {
+                    e.menu = Menu::Group(i - FIXED_PAGES);
+                }
             }
-            return Click::Panel;
+            Menu::Group(g) => {
+                if let Some(&c) = GROUPS[g].1.get((line / BIG_ROW) as usize) {
+                    (e.menu, e.page, e.row) = (Menu::List, FIXED_PAGES + c, 0);
+                }
+            }
+            Menu::List => {
+                let shown = (line / LIST_ROW) as usize;
+                let len = page_len(&mut e);
+                let i = first_row(e.row, len, ROWS) + shown;
+                if shown < ROWS && i < len {
+                    e.row = i;
+                    return Click::Pick;
+                }
+            }
         }
+        return Click::Panel;
     }
     let header = y < TOP && x < LIST_X + LIST_W;
     // The banner of what is being placed is no click for the world.
@@ -1575,7 +1673,7 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
 
     // The title block.
     d.panel(CAT_X, 30.0, LIST_X + LIST_W - CAT_X, 92.0);
-    d.text(CAT_X + 18.0, 42.0, 34.0, WHITE, tr("EDITOR MODE"));
+    d.text(CAT_X + 16.0, 44.0, 29.0, WHITE, tr("EDITOR MODE"));
     let (scene_open, scene_name) = {
         let mut sc = scenes();
         (sc.open, sc.current())
@@ -1592,7 +1690,7 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
         pointer.is_some_and(|p| p[0] >= x && p[0] < x + w && p[1] >= y && p[1] < y + h)
     };
     // The two tabs of the title block.
-    for (i, label) in ["Library", "Scenes", "Race"].into_iter().enumerate() {
+    for (i, label) in ["Add", "Saves", "Race"].into_iter().enumerate() {
         let x = TAB_X + i as f32 * (TAB_W + 8.0);
         let lit = match i {
             1 => scene_open,
@@ -1646,62 +1744,7 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
     } else if race_panel {
         draw_race(&mut d, pointer);
     } else {
-        // The categories.
-        d.panel(CAT_X, TOP, CAT_W, PANEL_H);
-        d.text(CAT_X + 14.0, TOP + 16.0, 17.0, SOFT, tr("CATEGORIES"));
-        for page in 0..page_count() {
-            let y = TOP + HEAD + page as f32 * CAT_ROW;
-            if y + CAT_ROW > TOP + PANEL_H {
-                break;
-            }
-            let lit = page == e.page;
-            if lit {
-                d.rect(CAT_X + 6.0, y, CAT_W - 12.0, CAT_ROW - 2.0, ROW_LIT);
-                d.rect(CAT_X + 6.0, y, 4.0, CAT_ROW - 2.0, PINK);
-            }
-            let colour = if lit {
-                WHITE
-            } else if page < FIXED_PAGES {
-                ORANGE
-            } else {
-                SOFT
-            };
-            d.text(CAT_X + 18.0, y + 5.0, 15.0, colour, clip(tr(page_name(page)), 27));
-        }
-
-        // The objects of the category.
-        let len = page_len(&mut e);
-        d.panel(LIST_X, TOP, LIST_W, PANEL_H);
-        let shown_row = if len == 0 { 0 } else { e.row + 1 };
-        d.text(LIST_X + 14.0, TOP + 16.0, 17.0, WHITE, clip(tr(page_name(e.page)), 26).to_uppercase());
-        d.text(LIST_X + LIST_W - 90.0, TOP + 16.0, 16.0, SOFT, format!("{shown_row} / {len}"));
-        let favs = favourites(&mut e).clone();
-        let first = first_row(e.row, len, ROWS);
-        let placing = e.view.ghost;
-        for (line, i) in (first..len.min(first + ROWS)).enumerate() {
-            let y = TOP + HEAD + line as f32 * LIST_ROW;
-            let lit = i == e.row;
-            if lit {
-                d.rect(LIST_X + 6.0, y, LIST_W - 12.0, LIST_ROW - 2.0, ROW_LIT);
-                d.rect(LIST_X + 6.0, y, 4.0, LIST_ROW - 2.0, PINK);
-            }
-            let Some(key) = page_key(&mut e, i) else { continue };
-            if placing == Some(key) {
-                d.rect(LIST_X + 6.0, y, 4.0, LIST_ROW - 2.0, TEAL);
-                d.text(LIST_X + LIST_W - 112.0, y + 8.0, 14.0, TEAL, tr("PLACING"));
-            }
-            if favs.contains(&key) {
-                d.round(LIST_X + LIST_W - 28.0, y + 10.0, 9.0, 9.0, 4.5, ORANGE);
-            }
-            d.text(LIST_X + 18.0, y + 6.0, 16.0, if lit { WHITE } else { SOFT }, clip(name_of(key), 34));
-        }
-        if len == 0 {
-            let why = match e.page {
-                FAVOURITES => tr("No favourite yet: B adds one."),
-                _ => tr("Nothing placed yet."),
-            };
-            d.text(LIST_X + 18.0, TOP + HEAD + 6.0, 16.0, SOFT, why);
-        }
+        draw_add(&mut d, &mut e, pointer);
     }
 
     // The inspector.
@@ -1710,8 +1753,13 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
     d.text(x + 16.0, TOP + 16.0, 17.0, SOFT, tr("SELECTION"));
     match e.view.selected {
         Some(s) => {
-            d.text(x + 16.0, TOP + 46.0, 20.0, WHITE, clip(name_of(s.key), 30));
-            let what = format!("#{}  ·  {}", s.number, clip(tr(category_of(s.key)), 30));
+            let name = match name_of(s.key) {
+                "?" if s.game => tr("Prop of the game"),
+                name => name,
+            };
+            d.text(x + 16.0, TOP + 46.0, 20.0, WHITE, clip(&pretty(name), 30));
+            let kind = if s.game { tr("Prop of the game") } else { tr(category_of(s.key)) };
+            let what = format!("#{}  ·  {}", s.number, clip(kind, 30));
             d.text(x + 16.0, TOP + 76.0, 15.0, PINK, what);
             if e.view.held {
                 d.text(x + INSPECT_W - 76.0, TOP + 16.0, 17.0, ORANGE, tr("HELD"));
@@ -1763,17 +1811,26 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
                 d.flag(x + 18.0, fy + 4.0, label, on);
             }
             let hint = if e.field.is_some() { "Enter: apply · Tab: next · Esc: cancel" } else { "Click a value to type it." };
-            d.text(x + 16.0, TOP + 262.0, 13.0, SOFT, clip(tr(hint), 52));
+            d.text(x + 16.0, TOP + 260.0, 13.0, SOFT, clip(tr(hint), 52));
+            let buttons = [(0, "Put on ground", true), (1, "Put back", s.game)];
+            for (i, label, shown) in buttons {
+                if !shown {
+                    continue;
+                }
+                let (bx, by, bw, bh) = action_rect(rx, i);
+                d.round(bx, by, bw, bh, 8.0, if near(bx, by, bw, bh) { [104, 88, 146, 220] } else { GLASS_SOFT });
+                d.text(bx + 12.0, by + 10.0, 16.0, WHITE, clip(tr(label), 17));
+            }
         }
         None => {
             d.text(x + 16.0, TOP + 46.0, 17.0, SOFT, tr("Nothing selected."));
-            d.text(x + 16.0, TOP + 76.0, 15.0, SOFT, tr("Click one of your objects."));
+            d.text(x + 16.0, TOP + 76.0, 15.0, SOFT, tr("Click an object in the world."));
         }
     }
     // The hierarchy: everything placed in the scene.
     let (hx, hy) = (rx, HIER_Y);
     d.panel(hx, hy, INSPECT_W, HIER_H);
-    d.text(hx + 16.0, hy + 16.0, 17.0, WHITE, tr("HIERARCHY"));
+    d.text(hx + 16.0, hy + 16.0, 17.0, WHITE, tr("MY OBJECTS"));
     d.text(
         hx + INSPECT_W - 112.0,
         hy + 16.0,
@@ -1818,7 +1875,7 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
     }
     if total == 0 {
         d.text(hx + 18.0, hy + HEAD + 6.0, 16.0, SOFT, tr("Nothing placed yet."));
-        d.text(hx + 18.0, hy + HEAD + 32.0, 14.0, SOFT, clip(tr("Pick a model on the left, then click in the world."), 40));
+        d.text(hx + 18.0, hy + HEAD + 32.0, 14.0, SOFT, clip(tr("Choose on the left, or click a prop."), 40));
     } else if total > HIER_ROWS {
         // A thin scroll bar.
         let track = HIER_ROWS as f32 * HIER_ROW;
@@ -1895,59 +1952,36 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
         d.text(wide / 2.0 - 100.0, 40.0, 18.0, TEAL, text);
     }
 
-    // The context bar.
+    // The bottom bar: one sentence that says what to do, a few keys.
     let bar_w = (wide - 48.0).min(1500.0);
     let bx = (wide - bar_w) / 2.0;
     d.panel(bx, BAR_Y, bar_w, 84.0);
     let fly = if zqsd { "ZQSD" } else { "WASD" };
-    let tools_keys = if zqsd { "A Z E" } else { "Q W E" };
-    let first: [(&str, &str); 7] = if e.view.held {
-        [
-            ("Click / Enter", "Put down"),
-            ("R / F", "Raise / lower"),
-            (fly, "Fly"),
-            ("Right mouse", "Look"),
-            ("P", "Step"),
-            ("U", "Undo"),
-            ("H", "All controls"),
-        ]
+    let say = if e.view.held {
+        "Aim where you want it, then click to put it down."
     } else if e.view.ghost.is_some() {
-        [
-            ("Click", "Place"),
-            ("Shift + click", "Place several"),
-            ("Wheel / R", "Turn"),
-            ("Right click", "Cancel"),
-            ("Right mouse", "Look"),
-            (fly, "Fly"),
-            ("H", "All controls"),
-        ]
+        "Click in the world to place it. Right click cancels."
+    } else if e.view.selected.is_some() {
+        "Drag the arrows to move it. Delete removes it."
     } else {
-        [
-            ("Right mouse", "Look and fly"),
-            (fly, "Fly"),
-            ("Click", "Select / pick"),
-            (tools_keys, "Tools"),
-            ("F", "Focus"),
-            ("V", "Handles"),
-            ("H", "All controls"),
-        ]
+        "Pick something on the left, or click a prop in the world."
     };
-    let second: [(&str, &str); 8] = [
-        ("Wheel", "Dolly"),
-        ("Ctrl", "Snap"),
-        ("P", "Step"),
-        ("Ctrl + D", "Duplicate"),
-        ("Del", "Delete"),
-        ("Ctrl + Z / Y", "Undo / redo"),
-        ("Ctrl + S / F8 / F9", "Save / scenes / race"),
+    d.text(bx + 18.0, BAR_Y + 14.0, 22.0, WHITE, tr(say));
+    let keys: [(&str, &str); 6] = [
+        ("Right mouse", "Look"),
+        (fly, "Fly"),
+        ("F", "Focus"),
+        ("Ctrl + Z", "Undo"),
+        ("Ctrl + S", "Save"),
         ("Backspace", "Quit"),
     ];
-    for (row, chips) in [&first[..], &second[..]].into_iter().enumerate() {
-        let mut x = bx + 18.0;
-        for &(key, label) in chips {
-            x += d.chip(x, BAR_Y + 14.0 + row as f32 * 34.0, key, label);
-        }
+    let mut x = bx + 18.0;
+    for (key, label) in keys {
+        x += d.chip(x, BAR_Y + 50.0, key, label);
     }
+    let (qx, qy, qw, qh) = help_rect(wide);
+    d.round(qx, qy, qw, qh, 10.0, if near(qx, qy, qw, qh) { [104, 88, 146, 220] } else { ROW_LIT });
+    d.text(qx + 16.0, qy + 11.0, 19.0, WHITE, format!("H  {}", tr("Help")));
 
     if let Some(key) = e.view.ghost {
         let w = 780.0;
@@ -1978,6 +2012,89 @@ pub fn hud(cmds: &mut Vec<Cmd>, wide: f32) {
 
     if HELP.load(Ordering::Relaxed) {
         help(&mut d, wide, zqsd);
+    }
+}
+
+/// The "Add" menu: big rows, one level at a time.
+fn draw_add(d: &mut Draw, e: &mut Editor, pointer: Option<[f32; 2]>) {
+    let near = |x: f32, y: f32, w: f32, h: f32| {
+        pointer.is_some_and(|p| p[0] >= x && p[0] < x + w && p[1] >= y && p[1] < y + h)
+    };
+    let width = LIST_X + LIST_W - CAT_X;
+    d.panel(CAT_X, TOP, width, PANEL_H);
+    let title = match e.menu {
+        Menu::Home => tr("WHAT DO YOU WANT TO ADD?"),
+        Menu::Group(g) => tr(GROUPS[g].0),
+        Menu::List if e.page < FIXED_PAGES => tr(HOME[e.page]),
+        Menu::List => tr(page_name(e.page)),
+    };
+    let title_x = if e.menu == Menu::Home {
+        CAT_X + 16.0
+    } else {
+        let (bx, by, bw, bh) = BACK;
+        d.round(bx, by, bw, bh, 8.0, if near(bx, by, bw, bh) { [104, 88, 146, 220] } else { GLASS_SOFT });
+        d.text(bx + 16.0, by + 7.0, 18.0, WHITE, tr("< Back"));
+        bx + bw + 16.0
+    };
+    d.text(title_x, TOP + 14.0, 19.0, WHITE, clip(title, 34));
+    let row = |d: &mut Draw, i: usize, label: &str, note: String, colour: [u8; 4]| {
+        let (x, y, w, h) = (CAT_X + 10.0, TOP + HEAD + i as f32 * BIG_ROW, width - 20.0, BIG_ROW - 8.0);
+        d.round(x, y, w, h, 10.0, if near(x, y, w, h) { [104, 88, 146, 220] } else { GLASS_SOFT });
+        d.round(x + 10.0, y + 12.0, 8.0, h - 24.0, 4.0, colour);
+        d.text(x + 32.0, y + 13.0, 22.0, WHITE, label);
+        d.text(x + w - 92.0, y + 17.0, 16.0, SOFT, note);
+        d.text(x + w - 30.0, y + 13.0, 22.0, SOFT, ">");
+    };
+    let count = |c: usize| data::OBJECT_CATEGORIES.get(c).map_or(0, |(_, o)| o.len());
+    match e.menu {
+        Menu::Home => {
+            for (i, label) in HOME.into_iter().enumerate() {
+                row(d, i, tr(label), String::new(), ORANGE);
+            }
+            for (i, (label, cats)) in GROUPS.iter().enumerate() {
+                let total: usize = cats.iter().map(|&c| count(c)).sum();
+                row(d, FIXED_PAGES + i, tr(label), format!("{total}"), TEAL);
+            }
+        }
+        Menu::Group(g) => {
+            for (i, &c) in GROUPS[g].1.iter().enumerate() {
+                let name = data::OBJECT_CATEGORIES.get(c).map_or("?", |(n, _)| n);
+                row(d, i, tr(name), format!("{}", count(c)), PINK);
+            }
+        }
+        Menu::List => {
+            let len = page_len(e);
+            let shown_row = if len == 0 { 0 } else { e.row + 1 };
+            d.text(LIST_X + LIST_W - 96.0, TOP + 16.0, 16.0, SOFT, format!("{shown_row} / {len}"));
+            let favs = favourites(e).clone();
+            let first = first_row(e.row, len, ROWS);
+            let placing = e.view.ghost;
+            for (line, i) in (first..len.min(first + ROWS)).enumerate() {
+                let (x, y) = (CAT_X + 10.0, TOP + HEAD + line as f32 * LIST_ROW);
+                let lit = i == e.row;
+                if lit {
+                    d.round(x, y, width - 20.0, LIST_ROW - 4.0, 8.0, ROW_LIT);
+                } else if near(x, y, width - 20.0, LIST_ROW - 4.0) {
+                    d.round(x, y, width - 20.0, LIST_ROW - 4.0, 8.0, [255, 255, 255, 22]);
+                }
+                let Some(key) = page_key(e, i) else { continue };
+                if placing == Some(key) {
+                    d.rect(x, y, 5.0, LIST_ROW - 4.0, TEAL);
+                    d.text(x + width - 140.0, y + 9.0, 15.0, TEAL, tr("PLACING"));
+                }
+                if favs.contains(&key) {
+                    d.round(x + width - 42.0, y + 13.0, 10.0, 10.0, 5.0, ORANGE);
+                }
+                d.text(x + 18.0, y + 8.0, 19.0, if lit { WHITE } else { SOFT }, clip(&pretty(name_of(key)), 44));
+            }
+            if len == 0 {
+                let why = match e.page {
+                    FAVOURITES => tr("No favourite yet: B adds one."),
+                    _ => tr("Nothing placed yet."),
+                };
+                d.text(CAT_X + 24.0, TOP + HEAD + 10.0, 18.0, SOFT, why);
+            }
+        }
     }
 }
 
@@ -2093,6 +2210,13 @@ fn draw_scenes(d: &mut Draw, pointer: Option<[f32; 2]>) {
 /// What the hierarchy calls a row: the model's name, a marker with its
 /// number.
 fn hier_label(row: &HierRow) -> String {
+    if row.game {
+        let name = match name_of(row.key) {
+            "?" => tr("Prop of the game"),
+            name => name,
+        };
+        return if row.hidden { format!("{} ({name})", tr("Removed")) } else { format!("* {name}") };
+    }
     use crate::race::Kind;
     match (crate::race::kind_of(row.key), row.tag) {
         (Some(Kind::Checkpoint), n) if n > 0 => format!("{} {n}", tr("Checkpoint")),
@@ -2327,7 +2451,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         *crate::scenes::TEST_ROOT.lock().unwrap() = Some(root);
-        let row = SceneRow { key: 5, pos: [0.0; 3], rot: [0.0; 3], frozen: true, collision: true };
+        let row = SceneRow { key: 5, pos: [0.0; 3], rot: [0.0; 3], frozen: true, collision: true, game: None };
         crate::scenes::write("Harbour", &[row, row, row]).unwrap();
         crate::scenes::write("Airport", &[row]).unwrap();
         {
@@ -2444,9 +2568,9 @@ mod tests {
         assert_eq!(current_key(), Some(race::CHECKPOINT_KEY));
         assert_eq!(name_of(race::CHECKPOINT_KEY), "Checkpoint");
         assert_eq!(category_of(race::SPAWN_KEY), "Race");
-        // Every page of the library fits in the category list.
-        let last = TOP + HEAD + (page_count() - 1) as f32 * CAT_ROW + CAT_ROW;
-        assert!(last <= TOP + PANEL_H, "the last category is cut: {last} > {}", TOP + PANEL_H);
+        // Every level of the "Add" menu fits.
+        let rows = (FIXED_PAGES + GROUPS.len()).max(GROUPS.iter().map(|g| g.1.len()).max().unwrap());
+        assert!(HEAD + rows as f32 * BIG_ROW <= PANEL_H);
         // The third tab opens the race panel, which takes the list's place.
         let wide = 1920.0;
         let race_tab = TAB_X + 2.0 * (TAB_W + 8.0) + 20.0;
@@ -2497,7 +2621,7 @@ mod tests {
         click(TAB_X + 20.0, TAB_Y + 10.0, wide);
         assert!(!race_open() && !panel_open());
         // A marker's hierarchy name.
-        let row = |key, tag| HierRow { uid: 1, key, selected: false, hidden: false, tag };
+        let row = |key, tag| HierRow { uid: 1, key, selected: false, hidden: false, game: false, tag };
         assert_eq!(hier_label(&row(race::CHECKPOINT_KEY, 3)), "Checkpoint 3");
         assert_eq!(hier_label(&row(race::SPAWN_KEY, 1)), "Spawn / TP point");
         assert_eq!(hier_label(&row(race::SPAWN_KEY, 2)), "Spawn / TP point (not used)");
@@ -2507,6 +2631,7 @@ mod tests {
         race::publish(race::Course::default());
         {
             let mut e = editor();
+            e.menu = Menu::List;
             e.page = FIXED_PAGES;
             e.row = 0;
         }
@@ -2523,6 +2648,38 @@ mod tests {
     }
 
     #[test]
+    fn the_add_menu_goes_down_and_back_up() {
+        let _serial = serial();
+        let (wide, x) = (1920.0, CAT_X + 100.0);
+        set_panel(false);
+        set_race_panel(false);
+        editor().menu = Menu::Home;
+        assert_eq!(current_key(), None, "nothing is picked from a menu");
+        // Every category is in exactly one group.
+        let mut all: Vec<usize> = GROUPS.iter().flat_map(|g| g.1.iter().copied()).collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..data::OBJECT_CATEGORIES.len()).collect::<Vec<_>>());
+        let big = |i: usize| TOP + HEAD + i as f32 * BIG_ROW + 10.0;
+        assert_eq!(click(x, big(FIXED_PAGES + 1), wide), Click::Panel);
+        assert_eq!(editor().menu, Menu::Group(1));
+        click(x, big(0), wide);
+        assert_eq!(editor().menu, Menu::List);
+        assert_eq!(editor().page, FIXED_PAGES + GROUPS[1].1[0]);
+        assert_eq!(click(x, TOP + HEAD + 4.0, wide), Click::Pick);
+        click(BACK.0 + 5.0, BACK.1 + 5.0, wide);
+        assert_eq!(editor().menu, Menu::Group(1));
+        click(BACK.0 + 5.0, BACK.1 + 5.0, wide);
+        assert_eq!(editor().menu, Menu::Home);
+        // The help button opens the help; a click anywhere closes it.
+        let (hx, hy, _, _) = help_rect(wide);
+        click(hx + 5.0, hy + 5.0, wide);
+        assert!(HELP.load(Ordering::Relaxed));
+        assert_eq!(click(960.0, 540.0, wide), Click::Panel);
+        assert!(!HELP.load(Ordering::Relaxed));
+        editor().menu = Menu::List;
+    }
+
+    #[test]
     fn a_click_off_the_panels_lands_in_the_world() {
         let _serial = serial();
         assert_eq!(click(960.0, 540.0, 1920.0), Click::World);
@@ -2535,6 +2692,7 @@ mod tests {
         let _serial = serial();
         {
             let mut e = editor();
+            e.menu = Menu::List;
             e.page = FIXED_PAGES;
             e.row = 0;
         }
@@ -2557,8 +2715,9 @@ mod tests {
                 rot: [0.0, 0.0, 90.0],
                 frozen: false,
                 collision: true,
+                game: false,
             }),
-            objects: vec![HierRow { uid: 1, key: 0x11, selected: true, hidden: false, tag: 0 }],
+            objects: vec![HierRow { uid: 1, key: 0x11, selected: true, hidden: false, game: false, tag: 0 }],
             ..View::default()
         }
     }
@@ -2666,7 +2825,7 @@ mod tests {
     fn scene_of(n: u32) -> View {
         View {
             objects: (1..=n)
-                .map(|uid| HierRow { uid, key: 0x10 + u64::from(uid), selected: uid == 2, hidden: false, tag: 0 })
+                .map(|uid| HierRow { uid, key: 0x10 + u64::from(uid), selected: uid == 2, hidden: false, game: false, tag: 0 })
                 .collect(),
             can_undo: true,
             ..View::default()
