@@ -299,6 +299,7 @@ Jason 和 Lucia 的完整体型编辑器，位于 `玩家 → 角色与金钱 �
 
 - `生成载具 → 模组载具`：找到模组车辆时出现，每辆一个按钮。`生成载具 → 输入模型名称` 可生成任意模型。
 - CptnTrainer 可与 [VISE](https://github.com/letilav0/VISE) 一起使用，但不再内置它：需要 VISE 的模组请单独安装 VISE。修改器只读取模组文件，从不停用模组。
+- VISE 自带菜单（`vise-menu.asi`）与 CptnTrainer 冲突，会被移到 `plugins\.disabled`；卸载时移回。
 
 ### 沙箱
 

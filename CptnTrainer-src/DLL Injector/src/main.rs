@@ -1687,6 +1687,7 @@ fn install_in(dir: &Path) -> Result<String, String> {
     }
     leave_vise_alone(dir);
     restore_switched_off(dir);
+    set_vise_menu_aside(dir);
     remember_install_dir(dir);
     let carriers = mods_carrying_exes(dir);
     log_line(&format!(
@@ -1785,6 +1786,45 @@ fn restore_switched_off(dir: &Path) {
     }
 }
 
+/// VISE's own menu is a second trainer and clashes with this one: it goes to
+/// `plugins/.disabled`, noted as moved by us. The DLL does the same at each
+/// start, for a VISE installed later.
+fn set_vise_menu_aside(dir: &Path) {
+    for game in [dir.to_path_buf(), dir.join("bin")] {
+        let from = game.join("plugins").join("vise-menu.asi");
+        if !from.is_file() {
+            continue;
+        }
+        let off = game.join("plugins").join(".disabled");
+        let moved = std::fs::create_dir_all(&off)
+            .and_then(|()| std::fs::write(off.join("vise-menu.asi.by-cptntrainer"), ""))
+            .and_then(|()| std::fs::rename(&from, off.join("vise-menu.asi")));
+        if let Err(e) = moved {
+            log_line(&format!("install: {}: vise-menu.asi could not be set aside: {e}", game.display()));
+        }
+    }
+}
+
+/// Brings back the VISE menu the trainer set aside, unless a newer one is
+/// already in its place.
+fn restore_vise_menu(dir: &Path) {
+    for game in [dir.to_path_buf(), dir.join("bin")] {
+        let plugins = game.join("plugins");
+        let note = plugins.join(".disabled").join("vise-menu.asi.by-cptntrainer");
+        if !note.is_file() {
+            continue;
+        }
+        let to = plugins.join("vise-menu.asi");
+        if !to.exists()
+            && let Err(e) = std::fs::rename(plugins.join(".disabled").join("vise-menu.asi"), &to)
+        {
+            log_line(&format!("uninstall: {}: vise-menu.asi could not be put back: {e}", game.display()));
+            continue;
+        }
+        let _ = std::fs::remove_file(note);
+    }
+}
+
 /// The uninstall: only the trainer's own files leave — other mods and
 /// the folders themselves stay — worked over every remembered folder,
 /// then the note goes. A foreign dll of any of the names is never
@@ -1821,6 +1861,7 @@ fn uninstall() -> Result<String, String> {
         gone |= removed;
         stuck |= left;
         restore_switched_off(dir);
+        restore_vise_menu(dir);
         let beside = ["winmm.dll", "version.dll"]
             .into_iter()
             .map(|name| (name, dir.join(name)));
@@ -1904,6 +1945,13 @@ mod vise_tests {
         restore_switched_off(&base);
         assert!(game.join("scripts").join("off.luau").exists());
         assert!(!game.join("CptnTrainer-disabled").exists());
+
+        let menu = game.join("plugins").join("vise-menu.asi");
+        write(menu.clone());
+        set_vise_menu_aside(&base);
+        assert!(!menu.exists());
+        restore_vise_menu(&base);
+        assert!(menu.is_file());
         let _ = std::fs::remove_dir_all(&base);
     }
 }
