@@ -23088,7 +23088,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
     // spawn.model.<name>: the title's own spawn with the name's key.
     if let Some(name) = id.strip_prefix("spawn.model.") {
         return Some(asked(
-            Request::Spawn(model_key(name)),
+            Request::Spawn(crate::installed::key_of(name)),
             format!("Asked the title's spawn for the model \"{name}\"."),
         ));
     }
