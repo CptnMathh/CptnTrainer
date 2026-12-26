@@ -61,7 +61,7 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 CptnTrainer is a standalone injector — a single `.exe` (about 110 MB) that carries the trainer inside it, loads it into a running game and opens a full menu directly inside the game.
 
 - No game files to modify.
-- No game folder touched.
+- Injecting changes no file of the game; **Install** adds files to the runner's folder only, and **Uninstall** removes them.
 - No traditional installation required.
 - Settings, saved positions and logs stored separately.
 - Full menu in **English, French, Spanish, Turkish, Simplified Chinese and Traditional Chinese**.
@@ -87,6 +87,10 @@ CptnTrainer is a standalone injector — a single `.exe` (about 110 MB) that car
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Settings live in `CptnTrainer-Setting.toml` — a structured, hand-editable TOML file with typed values and sections. Writes are atomic (a crash mid-save can never truncate it), a corrupted file is set aside as a backup instead of being lost, and flat `key=value` files from older versions migrate automatically on first launch — nothing is lost.
+
+### Install (load at every start, needed for mods)
+
+In the injector's **Install** tab, press Install and pick the runner's folder (the one holding its launcher, `larp.exe` or `vodka.exe`). Close the game first. After an update, press it again. Mods that change textures need this: injecting into a running game is too late for them. **Uninstall** removes what was added; your mods stay.
 
 ---
 
@@ -118,13 +122,13 @@ A reorganized menu designed around frequently used features:
 Navigation, every way you like:
 
 - **Keyboard** — arrow keys, Enter, Backspace and Delete.
-- **Gamepad** — D-pad and A/B, `Y` for favourites, `RB + A` to open/close.
+- **Gamepad** — D-pad and A/B, right-stick click for favourites, `RB + A` to open/close.
 - **Mouse** — full support: hover, click, wheel scrolling, sliders. Clicks meant for your other windows pass through normally — the trainer never traps your cursor.
 
 Built-in tools:
 
 - **Search** — `Ctrl+F` searches every cheat, vehicle, weapon and place from anywhere.
-- **Favourites** — star any row with `F3`, `F`, the pad's `Y` or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
+- **Favourites** — star any row with `H`, the pad's right-stick click or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
 - **Three layouts** — the classic list, the icon-rail style made for the pad, and the PC panel (columns, sliders, mouse-first).
 - **Deep customization** — colour themes, menu size, row density, opacity, banner, toggle style, and a picture-size slider (50–300%) with a live preview.
 - **High-definition pictures** — vehicles, weapons, NPC portraits and animals rendered from full-resolution sources, sharp even at large sizes.
@@ -286,18 +290,19 @@ Found in `Vehicle → Mod Shop` — the port of Kerosene's research, driven thro
 
 ### Spooner
 
-From the main menu — the port of Kyuhl's object creation (Kerosene's Spooner research), driven through the game's own async create tasks, exactly the way its peds and vehicles are already made here:
+**Editor Mode** (`World → Editor Mode`): a free camera and a mouse or pad to place and edit objects.
 
-- **4,760 objects by their names**, in the 19 categories read from a running game on this build (furniture, crates, roadworks, lights, signs, food, tools…), each confirmed a valid model. One press and the object lands where you look, on the ground.
-- **Adjust what you placed** — the last object moves a quarter meter a press along the world axes, turns fifteen degrees, freezes in place (nothing moves it then, not even you walking through it), deletes; **Clear** removes everything the spooner placed at once.
+- **4,760 objects**, browsed by large groups and sub-menus, with favourites and recently used.
+- **Props already in the world** can be selected, moved, turned, frozen, hidden and put back. Only objects with their own entity: buildings and fixed scenery cannot be picked.
+- **Scenes**: save, load, export and import, including your changes to the game's props.
+- **Race**: place a start and checkpoints, then drive the course.
+- Press `H` in the editor for every control.
 
-Their spooner flies a free camera and drags with the mouse; this one is the menu's own way — the objects are the same, made by the same create tasks, shown and kept the same way.
+### Mods
 
-### Editor Mode: the game's own props, and your mods
-
-- **Props already in the world** — click one in Editor Mode to move, turn, freeze or hide it; *Put back* returns it. Changes are saved in scenes (save, load, export, import). Only objects with their own entity can be picked: buildings and other static geometry cannot.
-- **Simpler menus** — *Add* goes by large groups and sub-menus; *Saves* and *Race* have their own tabs.
-- **Installed mods** — `Settings → Installed mods` lists scripts, plugins, textures, streamed files and added vehicles, switches each off or on for the next start, and says whether VISE applied the textures. `Spawn vehicle → Mod vehicles` spawns added vehicles, or any model you type.
+- `Spawn vehicle → Mod vehicles`: one button per vehicle mod found, and a row to type any model's name.
+- `Settings → Installed mods`: mods grouped by kind, each with its own page (spawn, enable or disable for the next start, open its folder).
+- VISE mods run without installing VISE: see [VISE mods](CptnTrainer-src/VISE-MODS.md).
 
 ### Sandbox
 
@@ -388,6 +393,18 @@ CptnTrainer builds on the work of:
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — the mod shop research and the object creation the Spooner is ported from.
 - **[Save Garage](https://github.com/NotHGM/save-garage) & [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — the verified special-vehicle preset data (GPL-3.0).
 - **[Palmshift](https://github.com/Piixell/Palmshift)** — the community-tuned vehicle performance ratings.
+
+## Build from source
+
+Run `CptnTrainer-src\BUILD ALL.cmd` on Windows (Rust MSVC, Git, Visual Studio C++ and CMake tools). Details in [CONTRIBUTING](CONTRIBUTING.md) and [ARCHITECTURE](ARCHITECTURE.md).
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## License
+
+[GNU AGPL v3 with additional attribution terms](LICENSE).
 
 ## Feedback
 
