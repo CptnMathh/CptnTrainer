@@ -126,6 +126,7 @@ macro_rules! lang {
 }
 
 lang!(tr_tr,
+    "Menu look" => "Menü görünümü",
     "Scripts" => "Betikler",
     "Plugins" => "Eklentiler",
     "Textures" => "Dokular",
@@ -1554,6 +1555,7 @@ lang!(tr_tr,
 );
 
 lang!(fr,
+    "Menu look" => "Apparence du menu",
     "Scripts" => "Scripts",
     "Plugins" => "Plugins",
     "Textures" => "Textures",
@@ -2944,6 +2946,7 @@ lang!(fr,
 );
 
 lang!(es,
+    "Menu look" => "Apariencia del menú",
     "Scripts" => "Scripts",
     "Plugins" => "Complementos",
     "Textures" => "Texturas",
@@ -4147,6 +4150,7 @@ lang!(es,
 );
 
 lang!(zh,
+    "Menu look" => "菜单外观",
     "Scripts" => "脚本",
     "Plugins" => "插件",
     "Textures" => "贴图",
@@ -5375,6 +5379,7 @@ lang!(zh,
 );
 
 lang!(zh_hant,
+    "Menu look" => "選單外觀",
     "Scripts" => "指令碼",
     "Plugins" => "外掛",
     "Textures" => "貼圖",

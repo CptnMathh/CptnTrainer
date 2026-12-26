@@ -2932,7 +2932,7 @@ pub fn pages() -> Vec<Page> {
             page("go.display", "Overlay", "The panels and the log.", DISPLAY),
             page(
                 "go.menu",
-                "Display",
+                "Menu look",
                 "The menu's size and place on the picture.",
                 MENU,
             ),
@@ -2976,7 +2976,7 @@ pub fn pages() -> Vec<Page> {
         ],
     };
     pages[MENU] = Page {
-        title: "Display",
+        title: "Menu look",
         items: vec![
             action(
                 "menu.favourites_clear",
@@ -3375,13 +3375,16 @@ fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
     // The mods installed beside the game: the list in Settings, the added
     // vehicles in the spawn menu.
     let installed = all.len();
-    all[SETTINGS].items.push(page(
+    // Before "About", which stays last.
+    let at = all[SETTINGS].items.iter().position(|i| i.id == "settings.about").unwrap_or(all[SETTINGS].items.len());
+    all[SETTINGS].items.insert(at, page(
         "go.installed",
         "Installed mods",
         "The mods found beside the game, each to switch on or off.",
         installed,
     ));
-    all[SPAWN].items.push(page(
+    // First of the spawn menu: the player's own vehicles.
+    all[SPAWN].items.insert(0, page(
         "go.spawn_mods",
         "Mod vehicles",
         "The vehicles your mods add, and a row to type any model's name.",
@@ -3972,7 +3975,7 @@ mod tests {
         assert_eq!(all[MODS + 1].title, "Mine");
         assert_eq!(all[MODS + 2].title, "Mod Shop");
         assert_eq!(all[MODS + 3].title, "Installed mods");
-        assert_eq!(all[SPAWN].items.last().unwrap().kind, Kind::Submenu(MODS + 4));
+        assert_eq!(all[SPAWN].items[0].kind, Kind::Submenu(MODS + 4));
         // Through the menu: Mods > Mine > Go reaches the mods' queue.
         let mut b = CptnTrainer::new(Box::new(NotYet));
         let mut m = Menu::new(all, 11);
