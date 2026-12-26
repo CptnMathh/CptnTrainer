@@ -126,6 +126,7 @@ macro_rules! lang {
 }
 
 lang!(tr_tr,
+    "The game does not know this model" => "Oyun bu modeli tanımıyor",
     "Back" => "Geri",
     "Back / open" => "Geri / aç",
     "Open / pick / place" => "Aç / seç / yerleştir",
@@ -1560,6 +1561,7 @@ lang!(tr_tr,
 );
 
 lang!(fr,
+    "The game does not know this model" => "Le jeu ne connaît pas ce modèle",
     "Back" => "Retour",
     "Back / open" => "Retour / ouvrir",
     "Open / pick / place" => "Ouvrir / choisir / poser",
@@ -2956,6 +2958,7 @@ lang!(fr,
 );
 
 lang!(es,
+    "The game does not know this model" => "El juego no conoce este modelo",
     "Back" => "Atrás",
     "Back / open" => "Atrás / abrir",
     "Open / pick / place" => "Abrir / elegir / colocar",
@@ -4165,6 +4168,7 @@ lang!(es,
 );
 
 lang!(zh,
+    "The game does not know this model" => "游戏无法识别此模型",
     "Back" => "返回",
     "Back / open" => "返回 / 打开",
     "Open / pick / place" => "打开 / 选择 / 放置",
@@ -5399,6 +5403,7 @@ lang!(zh,
 );
 
 lang!(zh_hant,
+    "The game does not know this model" => "遊戲無法識別此模型",
     "Back" => "返回",
     "Back / open" => "返回 / 開啟",
     "Open / pick / place" => "開啟 / 選擇 / 放置",
