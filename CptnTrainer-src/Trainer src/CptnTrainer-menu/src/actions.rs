@@ -253,7 +253,7 @@ impl GameActions for Player {
             let to = self
                 .saved
                 .or_else(saved_stored)
-                .ok_or("Nothing saved yet: use Save position first.")?;
+                .ok_or(crate::lang::tr("Nothing saved yet: use Save position first."))?;
             return (hook.teleport)(to, HOLD_MS).map(Some);
         }
         // teleport.city_<name>: the named place's coordinates.
@@ -312,7 +312,7 @@ impl GameActions for Player {
             }
             "teleport.forward" => {
                 let here = (hook.position)()?;
-                let [hx, hy] = (hook.heading)().ok_or("The player's heading is not known.")?;
+                let [hx, hy] = (hook.heading)().ok_or(crate::lang::tr("The player's heading is not known."))?;
                 let to = [here[0] + hx * HOP_M, here[1] + hy * HOP_M, here[2]];
                 (hook.teleport)(to, HOLD_MS / 3).map(Some)
             }

@@ -61,7 +61,7 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
 CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 110 MB).
 
 - Değiştirilecek oyun dosyası yok.
-- Enjeksiyon hiçbir oyun dosyasını değiştirmez; **Install** yalnızca runner klasörüne dosya ekler, **Uninstall** onları kaldırır.
+- Enjeksiyon hiçbir oyun dosyasını değiştirmez; **KUR** yalnızca runner klasörüne dosya ekler, **KALDIR** onları kaldırır.
 - Geleneksel bir kurulum gerekmez.
 - Ayarlar, kayıtlı konumlar ve günlükler ayrı saklanır.
 - Tam menü **İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince ve Geleneksel Çince** dillerinde.
@@ -90,7 +90,7 @@ CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan
 
 ### Kurulum (her açılışta yüklenir, modlar için gerekli)
 
-Injector'ın **Install** sekmesinde Install'a basın ve oyun kapalıyken runner klasörünü seçin (başlatıcısını, `larp.exe` veya `vodka.exe` içeren klasör). Güncellemeden sonra yeniden basın. Doku modları bunu gerektirir: çalışan oyuna enjeksiyon onlar için geç kalır. **Uninstall** eklenenleri kaldırır; modlarınız kalır.
+Injector'ın **Kurulum** sekmesinde **KUR**'a basın ve oyun kapalıyken runner klasörünü seçin (başlatıcısını, `larp.exe` veya `vodka.exe` içeren klasör). Güncellemeden sonra yeniden basın. Doku modları bunu gerektirir: çalışan oyuna enjeksiyon onlar için geç kalır. **Uninstall** eklenenleri kaldırır; modlarınız kalır.
 
 ---
 

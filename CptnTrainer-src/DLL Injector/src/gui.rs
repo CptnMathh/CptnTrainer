@@ -412,7 +412,31 @@ unsafe fn drain_update(hwnd: HWND) {
     };
     // `update_rx` stays set while a box is up, so a second click waits.
     let fr = matches!(lang::current(), Lang::Fr);
-    let t = |french: &str, english: &str| if fr { french.to_owned() } else { english.to_owned() };
+    let turkish = matches!(lang::current(), Lang::Tr);
+    let t = |french: &str, english: &str| {
+        if turkish {
+            // Turkish for the update boxes; any other text falls back to English.
+            match english {
+                "You already have the latest version." => "Zaten en son sürümü kullanıyorsun.",
+                "New version:" => "Yeni sürüm:",
+                "Download it and restart the injector?" => "İndirip injector'ı yeniden başlatalım mı?",
+                "No verifiable file in the release. Open its page?" => {
+                    "Sürümde doğrulanabilir dosya yok. Sayfası açılsın mı?"
+                }
+                "Updated, the injector restarts.\nIf you use Installation, press INSTALL again." => {
+                    "Güncellendi, injector yeniden başlıyor.\nKurulum kullanıyorsan KUR'a yeniden bas."
+                }
+                "Update failed:" => "Güncelleme başarısız:",
+                "Open the releases page?" => "Sürümler sayfası açılsın mı?",
+                _ => english,
+            }
+            .to_owned()
+        } else if fr {
+            french.to_owned()
+        } else {
+            english.to_owned()
+        }
+    };
     let open_page = || {
         let _ = std::process::Command::new("explorer.exe").arg(update::PAGE).spawn();
     };
