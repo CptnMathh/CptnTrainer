@@ -56,7 +56,7 @@ Puedes previsualizar todo el menú aquí; perdón, no da dinero en la vida real.
 CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
 
 - Ningún archivo del juego que modificar.
-- La carpeta del juego no se toca.
+- Inyectar no cambia ningún archivo del juego; **Install** añade archivos solo en la carpeta del runner y **Uninstall** los quita.
 - No se requiere instalación tradicional.
 - Ajustes, posiciones guardadas y logs almacenados aparte.
 - Menú completo en **inglés, francés, español, turco, chino simplificado y chino tradicional**.
@@ -82,6 +82,10 @@ CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que llev
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Los ajustes viven en `CptnTrainer-Setting.toml` — un archivo TOML estructurado, editable a mano, con valores tipados y secciones. Las escrituras son atómicas (un cierre en mitad del guardado jamás puede truncarlo), un archivo corrupto se aparta como copia de seguridad en lugar de perderse, y los archivos planos `clave=valor` de versiones antiguas migran automáticamente en el primer arranque — nada se pierde.
+
+### Instalación (se carga en cada arranque, necesaria para mods)
+
+En la pestaña **Install** del inyector, pulsa Install y elige la carpeta del runner (la que tiene su lanzador, `larp.exe` o `vodka.exe`), con el juego cerrado. Tras actualizar, repítelo. Los mods de texturas lo necesitan: inyectar con el juego en marcha llega tarde para ellos. **Uninstall** quita lo añadido; tus mods se quedan.
 
 ---
 
@@ -283,18 +287,19 @@ En `Vehículo → Taller de tuning` — el port de la investigación de Kerosene
 
 ### Spooner
 
-Desde el menú principal — el port de la creación de objetos de Kyuhl (la investigación Spooner de Kerosene), a través de las tareas de creación async del juego, exactamente como los peds y vehículos ya se crean aquí:
+**Modo Editor** (`Mundo → Modo Editor`): cámara libre, con ratón o mando, para colocar y editar objetos.
 
-- **4.760 objetos por sus nombres**, en las 19 categorías leídas de una partida en curso en este build (muebles, cajas, obras, luces, señales, comida, herramientas…), cada uno confirmado modelo válido. Una pulsación y el objeto cae donde miras, en el suelo.
-- **Ajusta lo que colocas** — el último objeto se mueve un cuarto de metro por pulsación en los ejes del mundo, gira quince grados, se congela en su sitio (nada lo mueve, ni tú atravesándolo), se borra; **Borrar todo** quita todo lo que el spooner colocó.
+- **4.760 objetos** en grandes grupos y submenús, con favoritos y recientes.
+- **Los objetos ya presentes** se pueden seleccionar, mover, girar, fijar, ocultar y restaurar. Solo objetos con entidad propia: ni edificios ni decorado fijo.
+- **Escenas**: guardar, cargar, exportar e importar, incluidos tus cambios a objetos del juego.
+- **Carrera**: coloca la salida y los puntos de control y corre.
+- Pulsa `H` en el editor para ver los controles.
 
-Su spooner vuela una cámara libre y arrastra con el ratón; este es a la manera del menú — los objetos son los mismos, hechos por las mismas tareas de creación, mostrados y guardados igual.
+### Mods
 
-### Modo Editor: los objetos del juego y tus mods
-
-- **Objetos ya presentes** — haz clic en uno en el modo Editor para moverlo, girarlo, fijarlo u ocultarlo; se puede restaurar. Los cambios se guardan en las escenas (guardar, cargar, exportar, importar). Solo se pueden elegir objetos con entidad propia: ni edificios ni decorado fijo.
-- **Menús más sencillos** — *Añadir* usa grandes grupos y submenús.
-- **Mods instalados** — en Ajustes se listan, se activan o desactivan para el próximo arranque y se comprueba si VISE aplicó las texturas. El menú de vehículos tiene una sección de vehículos de mods y permite escribir un modelo.
+- `Spawn de vehiculo → Vehículos de mods`: un botón por vehículo encontrado y una fila para escribir un modelo.
+- `Ajustes → Mods instalados`: agrupados por tipo, cada uno con su página (generar, activar o desactivar en el próximo arranque, abrir su carpeta).
+- Los mods de VISE funcionan sin instalar VISE: ver [VISE mods](CptnTrainer-src/VISE-MODS.md).
 
 ### Sandbox
 
@@ -385,6 +390,18 @@ CptnTrainer se apoya en el trabajo de:
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — la investigación del taller de tuning y la creación de objetos de la que se porta el Spooner.
 - **[Save Garage](https://github.com/NotHGM/save-garage) y [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — los datos verificados de presets de vehículos especiales (GPL-3.0).
 - **[Palmshift](https://github.com/Piixell/Palmshift)** — las valoraciones de rendimiento de vehículos ajustadas por la comunidad.
+
+## Compilar
+
+Ejecuta `CptnTrainer-src\BUILD ALL.cmd` en Windows (Rust MSVC, Git, herramientas C++ y CMake de Visual Studio). Detalles en [CONTRIBUTING](CONTRIBUTING.md) y [ARCHITECTURE](ARCHITECTURE.md).
+
+## Contribuir
+
+Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de abrir una pull request.
+
+## Licencia
+
+[GNU AGPL v3 con condiciones de atribución adicionales](LICENSE).
 
 ## Comentarios
 

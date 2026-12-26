@@ -61,7 +61,7 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
 CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 110 MB).
 
 - Değiştirilecek oyun dosyası yok.
-- Oyun klasörüne dokunulmaz.
+- Enjeksiyon hiçbir oyun dosyasını değiştirmez; **Install** yalnızca runner klasörüne dosya ekler, **Uninstall** onları kaldırır.
 - Geleneksel bir kurulum gerekmez.
 - Ayarlar, kayıtlı konumlar ve günlükler ayrı saklanır.
 - Tam menü **İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince ve Geleneksel Çince** dillerinde.
@@ -87,6 +87,10 @@ CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Ayarlar `CptnTrainer-Setting.toml` dosyasında tutulur — türlü değerleri ve bölümleri olan, elle düzenlenebilir, yapılandırılmış bir TOML dosyasıdır. Yazma işlemleri atomiktir (kayıt sırasında yaşanan bir çökme dosyayı asla kesip bozamaz), bozulmuş bir dosya kaybolmak yerine yedek olarak kenara alınır ve eski sürümlerin düz `key=value` dosyaları ilk açılışta otomatik olarak taşınır — hiçbir şey kaybolmaz.
+
+### Kurulum (her açılışta yüklenir, modlar için gerekli)
+
+Injector'ın **Install** sekmesinde Install'a basın ve oyun kapalıyken runner klasörünü seçin (başlatıcısını, `larp.exe` veya `vodka.exe` içeren klasör). Güncellemeden sonra yeniden basın. Doku modları bunu gerektirir: çalışan oyuna enjeksiyon onlar için geç kalır. **Uninstall** eklenenleri kaldırır; modlarınız kalır.
 
 ---
 
@@ -286,18 +290,19 @@ Ek seçenekler:
 
 ### Spooner
 
-Ana menüden — Kyuhl'un nesne yaratımının portu (Kerosene'in Spooner araştırması), oyunun kendi async yaratım görevleri üzerinden, tam olarak pedlerin ve araçların burada zaten yaratıldığı gibi:
+**Editör Modu** (`Dünya → Editör Modu`): nesne yerleştirip düzenlemek için fare veya gamepad ile serbest kamera.
 
-- **Adlarıyla 4.760 nesne**, bu build'de çalışan bir oyundan okunan 19 kategoride (mobilya, kasa, yol çalışması, ışık, tabela, yiyecek, alet…), her biri geçerli model olarak doğrulanmış. Bir basış ve nesne baktığınız yere, yere düşer.
-- **Yerleştirdiğinizi ayarlayın** — son nesne basış başına çeyrek metre dünya eksenlerinde kayar, on beş derece döner, yerinde donar (artık hiçbir şey kıpırdatamaz, içinden geçseniz bile), silinir; **Hepsini sil** spooner'ın yerleştirdiği her şeyi bir anda kaldırır.
+- **4.760 nesne**, büyük gruplar ve alt menülerle; favoriler ve son kullanılanlar.
+- **Dünyadaki nesneler** seçilebilir, taşınabilir, döndürülebilir, sabitlenebilir, gizlenebilir ve geri konabilir. Yalnızca kendi varlığı olanlar: binalar ve sabit dekor seçilemez.
+- **Sahneler**: kaydet, yükle, dışa ve içe aktar; oyun nesnelerindeki değişiklikler dahil.
+- **Yarış**: başlangıç ve kontrol noktaları koyup sürün.
+- Tüm kontroller için editörde `H`.
 
-Onların spooner'ı serbest kamera uçurur ve fareyle sürükler; bu, menünün kendi yolu — nesneler aynı, aynı yaratım görevleriyle yapılır, aynı şekilde gösterilir ve tutulur.
+### Modlar
 
-### Editör Modu: oyundaki nesneler ve modlarınız
-
-- **Dünyadaki nesneler** — Editör Modunda birine tıklayıp taşıyın, döndürün, sabitleyin veya gizleyin; eski haline döndürülebilir. Değişiklikler sahnelerle kaydedilir (kaydet, yükle, dışa/içe aktar). Yalnızca kendi varlığı olan nesneler seçilebilir: binalar ve sabit dekor seçilemez.
-- **Daha sade menüler** — *Ekle* büyük gruplar ve alt menülerle çalışır.
-- **Yüklü modlar** — Ayarlarda listelenir, sonraki açılış için açılıp kapatılır ve VISE'ın dokuları uygulayıp uygulamadığı görülür. Araç menüsünde mod araçları bölümü vardır; model adı da yazılabilir.
+- `Araç oluştur → Mod araçları`: bulunan her mod aracı için bir düğme ve model adı yazma satırı.
+- `Ayarlar → Yüklü modlar`: türe göre gruplu, her birinin kendi sayfası (oluştur, sonraki açılış için aç veya kapat, klasörünü aç).
+- VISE modları VISE kurmadan çalışır: [VISE mods](CptnTrainer-src/VISE-MODS.md).
 
 ### Kum Havuzu
 
@@ -388,6 +393,18 @@ CptnTrainer şunların çalışmalarına dayanır:
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — mod atölyesi araştırması ve Spooner'ın taşındığı nesne oluşturma.
 - **[Save Garage](https://github.com/NotHGM/save-garage) & [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — doğrulanmış özel araç preset verileri (GPL-3.0).
 - **[Palmshift](https://github.com/Piixell/Palmshift)** — toplulukça ayarlanmış araç performans dereceleri.
+
+## Derleme
+
+Windows'ta `CptnTrainer-src\BUILD ALL.cmd` çalıştırın (Rust MSVC, Git, Visual Studio C++ ve CMake araçları). Ayrıntılar: [CONTRIBUTING](CONTRIBUTING.md), [ARCHITECTURE](ARCHITECTURE.md).
+
+## Katkıda bulunma
+
+Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun.
+
+## Lisans
+
+[Ek atıf koşullarıyla GNU AGPL v3](LICENSE).
 
 ## Geri bildirim
 
