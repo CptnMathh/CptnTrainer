@@ -67,6 +67,33 @@ $guard = @'
 '@
 [IO.File]::WriteAllText($core, $entry.Replace($text, { param($m) $m.Value + $guard }))
 
+# A runner may bind the game's DirectStorage import again after the textures
+# plugin took it; it is then taken back, or the textures are never applied.
+$textures = Join-Path $source "plugins/vise-textures/src/runtime.cpp"
+$text = [IO.File]::ReadAllText($textures)
+$nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+function Edit-Textures($anchor, $replacement) {
+    $at = $script:text.IndexOf($anchor)
+    if ($at -lt 0) { throw "vise-textures: line not found: $anchor" }
+    $script:text = $script:text.Remove($at, $anchor.Length).Insert($at, $replacement)
+}
+Edit-Textures "bool g_before_game = false;" "bool g_before_game = false;${nl}std::mutex g_rebind;${nl}bool g_hooking = false;"
+Edit-Textures "std::call_once(g_early_once, [when] {" "std::call_once(g_early_once, [when] {${nl}        { const std::lock_guard<std::mutex> lock(g_rebind); g_hooking = true; }"
+Edit-Textures "for (int i = 0; i < 6000 && !g_early_done.load(std::memory_order_acquire); ++i) {" @'
+for (int i = 0; i < 6000 && !g_early_done.load(std::memory_order_acquire); ++i) {
+        {
+            const std::lock_guard<std::mutex> lock(g_rebind);
+            const auto bound = word_at(slot);
+            if (!g_hooking && bound != reinterpret_cast<std::uint64_t>(&first_get_factory) &&
+                readable_ptr(reinterpret_cast<const void*>(bound), 1, true)) {
+                g_real_factory.store(reinterpret_cast<GetFactoryRaw>(bound));
+                patch_slot(slot, reinterpret_cast<void*>(&first_get_factory));
+                log_line(format("the DirectStorage import was bound again, taken back at %.2f s", secs()));
+            }
+        }
+'@
+[IO.File]::WriteAllText($textures, $text)
+
 Invoke-Tool $cmake -S $source -B $build -A x64 -DVISE_BUILD_ADAPTERS=ON -DVISE_BUILD_PLUGINS=ON `
     -DVISE_BUILD_LUAU_PLUGIN=ON -DVISE_BUILD_MENU_PLUGIN=OFF -DVISE_BUILD_MNK_PLUGIN=OFF
 Invoke-Tool $cmake --build $build --config Release --parallel --target `

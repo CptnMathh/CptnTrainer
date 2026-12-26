@@ -11299,7 +11299,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             self.spooner_set_rot(obj, g.rot);
             let _ = self.native(SET_ENTITY_VISIBLE, &[obj[0], obj[1], 1]);
             let _ = self.native(SET_ENTITY_COLLISION, &[obj[0], obj[1], 1, 1, 0]);
-            let _ = self.native(FREEZE_ENTITY_POSITION, &[obj[0], obj[1], 0]);
+            // Left frozen: the map's fixed props would fall if let loose.
         }
     }
 
@@ -11307,7 +11307,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     unsafe fn game_adopt(&self, obj: [u64; 2]) -> bool {
         // SAFETY: forwarded from the tick's contract.
         unsafe {
-            if !self.native(DOES_ENTITY_EXIST, &[obj[0], obj[1]]).is_ok_and(|r| r[0] != 0)
+            if Self::placed_count() >= crate::spooner::MAX_OBJECTS
+                || !self.native(DOES_ENTITY_EXIST, &[obj[0], obj[1]]).is_ok_and(|r| r[0] != 0)
                 || !self.native(IS_ENTITY_AN_OBJECT, &[obj[0], obj[1]]).is_ok_and(|r| r[0] & 0xFF != 0)
             {
                 return false;
@@ -11317,8 +11318,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             else {
                 return false;
             };
-            // It stays where the editor puts it.
-            let _ = self.native(FREEZE_ENTITY_POSITION, &[obj[0], obj[1], 1]);
+            // Looking at it changes nothing: it is frozen at its first move
+            // (`undo_moved`), so that it stays where the editor puts it.
             SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).push(Placed {
                 obj,
                 frozen: true,
@@ -11416,8 +11417,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 continue;
             };
             if !Self::game_changed(&p, at, rot) {
-                // SAFETY: as above.
-                let _ = unsafe { self.native(FREEZE_ENTITY_POSITION, &[p.obj[0], p.obj[1], 0]) };
                 SPOONED_OBJECTS
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -13104,7 +13103,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// Where `obj` stands now, noted for the undo before it changes.
     unsafe fn undo_moved(&self, obj: [u64; 2]) {
         let Some(uid) = Self::uid_of(obj) else { return };
-        // SAFETY: forwarded from the tick's contract.
+        if Self::placed_by_uid(uid).is_some_and(|p| p.game.is_some() && p.frozen) {
+            // SAFETY: forwarded from the tick's contract.
+            let _ = unsafe { self.native(FREEZE_ENTITY_POSITION, &[obj[0], obj[1], 1]) };
+        }
+        // SAFETY: as above.
         let at = unsafe { self.spooner_pos(obj) };
         // SAFETY: as above.
         let rot = unsafe { self.spooner_rot(obj) };
@@ -13188,6 +13191,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// Deletes a placed object, one step to undo.
     unsafe fn editor_delete(&self, p: Placed) {
         if let Some(g) = p.game {
+            if g.removed {
+                crate::spooner::status("Removed from the world. U brings it back.");
+                return;
+            }
             push_undo(Undo::Removal { uid: p.uid, removed: g.removed });
             // SAFETY: forwarded from the tick's contract.
             unsafe {

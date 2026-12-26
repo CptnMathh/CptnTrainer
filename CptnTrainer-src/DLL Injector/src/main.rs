@@ -1669,19 +1669,32 @@ fn install_outdated(dir: &Path) -> bool {
         .and_then(|exe| std::fs::read(exe.parent()?.join(TRAINER_NAME)).ok());
     let carried = fnv(beside.as_deref().unwrap_or(EMBEDDED_DLL));
     let mods = dir.join(MODS_DIR).join(TRAINER_NAME);
-    [mods, dir.join("winmm.dll"), dir.join("version.dll")]
+    let bin = dir.join("bin");
+    let outdated = [mods, dir.join("winmm.dll"), dir.join("version.dll"), bin.join("winmm.dll"), bin.join("version.dll")]
         .iter()
         .filter(|p| p.is_file() && is_our_dll(p))
-        .any(|p| std::fs::read(p).is_ok_and(|bytes| fnv(&bytes) != carried))
+        .any(|p| std::fs::read(p).is_ok_and(|bytes| fnv(&bytes) != carried));
+    // An install from before the proxies went into `bin` is outdated too.
+    outdated
+        || (mods_ours(dir) && has_exe(&bin) && !bin.join("winmm.dll").is_file() && !bin.join("version.dll").is_file())
+}
+
+fn mods_ours(dir: &Path) -> bool {
+    let p = dir.join(MODS_DIR).join(TRAINER_NAME);
+    p.is_file() && is_our_dll(&p)
+}
+
+/// Whether `dir` holds an exe.
+fn has_exe(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+    })
 }
 
 fn install_in(dir: &Path) -> Result<String, String> {
-    let has_exe = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().any(|e| {
-            e.path().extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("exe")) == Some(true)
-        }))
-        .unwrap_or(false);
-    if !has_exe {
+    if !has_exe(dir) {
         return Err(crate::lang::tr().no_runner_exe.to_string());
     }
     let trainer_src = stage_dll().map_err(|e| e.to_string())?;
@@ -1718,6 +1731,16 @@ fn install_in(dir: &Path) -> Result<String, String> {
     // partial state needs undoing here.
     for name in ["winmm.dll", "version.dll"] {
         log_line(&drop_proxy(dir, &trainer_src, name));
+    }
+    // A runner that keeps the game's exe in `bin`: Windows only looks for
+    // the proxies beside that exe. Without them the trainer, and VISE with
+    // it, start too late for the mods that hook the game's first reads.
+    let bin = dir.join("bin");
+    if has_exe(&bin) {
+        sweep_aside(&bin);
+        for name in ["winmm.dll", "version.dll"] {
+            log_line(&format!("{} (bin)", drop_proxy(&bin, &trainer_src, name)));
+        }
     }
     remember_install_dir(dir);
     let carriers = mods_carrying_exes(dir);
@@ -1803,8 +1826,10 @@ fn uninstall() -> Result<String, String> {
             gone |= removed;
             stuck |= left;
         }
-        for name in ["winmm.dll", "version.dll"] {
-            let proxy = dir.join(name);
+        let beside = ["winmm.dll", "version.dll"]
+            .into_iter()
+            .flat_map(|name| [(name, dir.join(name)), (name, dir.join("bin").join(name))]);
+        for (name, proxy) in beside {
             if !proxy.is_file() {
                 continue;
             }
@@ -1830,6 +1855,7 @@ fn uninstall() -> Result<String, String> {
             }
         }
         sweep_aside(dir);
+        sweep_aside(&dir.join("bin"));
     }
     // Something stayed: the folder is remembered so a second press can
     // finish the job once the game is closed.
