@@ -297,9 +297,8 @@ Dans `Véhicule → Atelier tuning` — le port de la recherche Kerosene, pilot�
 
 ### Mods
 
-- `Spawn de vehicule → Véhicules des mods` : un bouton par véhicule de mod trouvé, et une ligne pour saisir un nom de modèle.
-- `Parametres → Mods installés` : mods classés par type, chacun avec sa page (faire apparaître, activer ou désactiver au prochain lancement, ouvrir son dossier).
-- Les mods VISE fonctionnent sans installer VISE : voir [VISE mods](CptnTrainer-src/VISE-MODS.md).
+- `Spawn de vehicule → Véhicules des mods` : présent quand des véhicules moddés sont trouvés, un bouton chacun. `Spawn de vehicule → Saisir un nom de modèle` fait apparaître n'importe quel modèle.
+- CptnTrainer fonctionne avec [VISE](https://github.com/letilav0/VISE) mais ne l'inclut pas : installez VISE à part pour les mods qui le demandent. Le trainer lit seulement les fichiers des mods et ne les désactive jamais.
 
 ### Sandbox
 

@@ -19,7 +19,8 @@ Private game data (`previews.bin`, `peds.txt`, `data/*.txt`, ...) is listed in
 `.gitignore` on purpose. Without it the build succeeds with a warning for each
 missing file, and the matching menu entries are empty.
 
-Installed mods are handled by `installed.rs` (files only, no game). Editor Mode
+`installed.rs` finds the modded vehicles (reads files only, no game); VISE is
+not part of the trainer. Editor Mode
 keeps edits of the map's own props apart from what it makes: a map prop is
 moved or hidden, never deleted, and an edit waits in `GAME_PENDING` until the
 world has streamed its prop in (`game/actions.rs`, "props of the map").

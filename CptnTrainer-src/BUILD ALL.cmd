@@ -16,11 +16,6 @@ setlocal
 set "ROOT=%~dp0"
 set "OUT=%ROOT%.."
 
-rem VISE first: the injector embeds what this leaves in vise-runtime.
-echo === VISE ===
-powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%build-vise.ps1"
-if errorlevel 1 goto :vise_fail
-
 echo === CptnTrainer.dll ===
 powershell -NoProfile -Command "Get-ChildItem -Recurse -Filter *.rs '%ROOT%Trainer src' | ForEach-Object { $_.LastWriteTime = Get-Date }"
 pushd "%ROOT%Trainer src"
@@ -49,12 +44,6 @@ echo Done: CptnTrainer.dll -^> %OUT%
 echo Done: CptnTrainer-Injector.exe -^> %OUT%
 pause
 exit /b 0
-
-:vise_fail
-echo.
-echo VISE FAILED: needs git, and the Visual Studio C++ and CMake tools.
-pause
-exit /b 1
 
 :fail
 popd 2>nul

@@ -300,9 +300,8 @@ Found in `Vehicle → Mod Shop` — the port of Kerosene's research, driven thro
 
 ### Mods
 
-- `Spawn vehicle → Mod vehicles`: one button per vehicle mod found, and a row to type any model's name.
-- `Settings → Installed mods`: mods grouped by kind, each with its own page (spawn, enable or disable for the next start, open its folder).
-- VISE mods run without installing VISE: see [VISE mods](CptnTrainer-src/VISE-MODS.md).
+- `Spawn vehicle → Mod vehicles`: appears when modded vehicles are found, one button each. `Spawn vehicle → Type a model name` spawns any model by name.
+- CptnTrainer works alongside [VISE](https://github.com/letilav0/VISE) but does not include it: install VISE on its own for mods that need it. The trainer only reads the mods' files and never switches them off.
 
 ### Sandbox
 
