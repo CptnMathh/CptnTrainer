@@ -293,6 +293,12 @@ From the main menu — the port of Kyuhl's object creation (Kerosene's Spooner r
 
 Their spooner flies a free camera and drags with the mouse; this one is the menu's own way — the objects are the same, made by the same create tasks, shown and kept the same way.
 
+### Editor Mode: the game's own props, and your mods
+
+- **Props already in the world** — click one in Editor Mode to move, turn, freeze or hide it; *Put back* returns it. Changes are saved in scenes (save, load, export, import). Only objects with their own entity can be picked: buildings and other static geometry cannot.
+- **Simpler menus** — *Add* goes by large groups and sub-menus; *Saves* and *Race* have their own tabs.
+- **Installed mods** — `Settings → Installed mods` lists scripts, plugins, textures, streamed files and added vehicles, switches each off or on for the next start, and says whether VISE applied the textures. `Spawn vehicle → Mod vehicles` spawns added vehicles, or any model you type.
+
 ### Sandbox
 
 Found in `Fun → Sandbox` — the physics toys, built on one core: the peds and vehicles around you are scanned on the game's own pools, and pushed with the game's own impulse native (mass-scaled, so one strength number moves a person and a truck alike).
