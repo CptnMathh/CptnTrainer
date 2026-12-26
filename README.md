@@ -122,7 +122,7 @@ A reorganized menu designed around frequently used features:
 Navigation, every way you like:
 
 - **Keyboard** — arrow keys, Enter, Backspace and Delete.
-- **Gamepad** — D-pad and A/B, `Y` for favourites, `RB + A` to open/close.
+- **Gamepad** — D-pad and A/B, right-stick click for favourites, `RB + A` to open/close.
 - **Mouse** — full support: hover, click, wheel scrolling, sliders. Clicks meant for your other windows pass through normally — the trainer never traps your cursor.
 
 Built-in tools:

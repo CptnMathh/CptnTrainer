@@ -117,7 +117,7 @@ Un menu réorganisé autour des fonctionnalités les plus utilisées :
 La navigation, comme vous l'aimez :
 
 - **Clavier** — flèches, Entrée, Retour arrière et Suppr.
-- **Manette** — croix directionnelle et A/B, `Y` pour les favoris, `RB + A` pour ouvrir/fermer.
+- **Manette** — croix directionnelle et A/B, clic du stick droit pour les favoris, `RB + A` pour ouvrir/fermer.
 - **Souris** — support complet : survol, clic, défilement à la molette, curseurs. Les clics destinés à vos autres fenêtres passent normalement — le trainer ne piège jamais votre curseur.
 
 Outils intégrés :

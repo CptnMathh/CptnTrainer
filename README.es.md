@@ -117,7 +117,7 @@ Un menú reorganizado en torno a las características más usadas:
 La navegación, como prefieras:
 
 - **Teclado** — flechas, Enter, Retroceso y Suprimir.
-- **Mando** — cruceta y A/B, `Y` para favoritos, `RB + A` para abrir/cerrar.
+- **Mando** — cruceta y A/B, pulsación del stick derecho para favoritos, `RB + A` para abrir/cerrar.
 - **Ratón** — soporte completo: pasar por encima, clic, desplazamiento con la rueda, deslizadores. Los clics destinados a tus otras ventanas pasan con normalidad — el trainer nunca atrapa tu cursor.
 
 Herramientas integradas:

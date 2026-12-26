@@ -122,7 +122,7 @@ Sık kullanılan özellikler etrafında yeniden düzenlenmiş bir menü:
 Gezinme, nasıl istersen öyle:
 
 - **Klavye** — ok tuşları, Enter, Backspace ve Delete.
-- **Kumanda** — D-pad ve A/B, favoriler için `Y`, açıp kapatmak için `RB + A`.
+- **Kumanda** — D-pad ve A/B, favoriler için sağ çubuk tıklaması, açıp kapatmak için `RB + A`.
 - **Fare** — tam destek: üzerine gelme, tıklama, tekerlekle kaydırma, kaydırıcılar. Diğer pencerelerinize yönelik tıklamalar normal şekilde geçer — trainer imlecinizi asla hapsetmez.
 
 Yerleşik araçlar:
