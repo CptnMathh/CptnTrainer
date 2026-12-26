@@ -4829,11 +4829,22 @@ fn stamp() -> String {
 /// A line for the console and the log file. `CPTNTRAINER_LOG=off` (the
 /// launcher's "no log at all") or the menu's Logs toggle off silences both.
 pub(super) fn log(line: &str) {
+    write_log(line, false);
+}
+
+/// A vehicle spawn's line, written with the Logs toggle off too: nothing
+/// else tells why a vehicle did not come. `CPTNTRAINER_LOG=off` still
+/// silences it.
+fn log_spawn(line: &str) {
+    write_log(line, true);
+}
+
+fn write_log(line: &str, always: bool) {
     use std::io::Write as _;
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *OFF.get_or_init(|| {
         std::env::var("CPTNTRAINER_LOG").is_ok_and(|v| v.eq_ignore_ascii_case("off"))
-    }) || !crate::settings::logs_on()
+    }) || !(always || crate::settings::logs_on())
     {
         return;
     }
@@ -17115,9 +17126,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // a typo) is said, not asked: the spawn would do nothing.
         // SAFETY: on the title's thread; IS_MODEL_VALID takes the key alone.
         if unsafe { self.native(IS_MODEL_VALID, &[key]) }.is_ok_and(|valid| valid[0] == 0) {
-            let line = crate::lang::tr("The game does not know this model");
-            crate::knobs::show_notice(line);
-            return Err(line.into());
+            let line = format!("vehicle {key:#018x}: the game does not know this model");
+            log_spawn(&line);
+            return Err(line);
         }
         let safe = self.spawn_needs_safe_settle(key);
         let call_at = spawn;
@@ -17134,6 +17145,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 })
             });
         let answer = unsafe { super::vehguard::guarded4(call_at, key, 0, 0, 0) };
+        log_spawn(&format!("vehicle {key:#018x} asked of the title's spawn, answered {answer:#x}"));
         {
             let mut cleans = SPAWN_CLEAN.lock().unwrap_or_else(|e| e.into_inner());
             cleans.clear();
@@ -20601,7 +20613,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )))
             })();
             match snapped {
-                Ok(Some(line)) => log(&format!("update {frame}: spawn settle: {line}")),
+                Ok(Some(line)) => log_spawn(&format!("update {frame}: spawn settle: {line}")),
                 Ok(None) => {}
                 Err(why) => {
                     // No vehicle found yet: a few more tries, then the
@@ -20612,10 +20624,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             .unwrap_or_else(|e| e.into_inner())
                             .push((frame + 8, tries - 1, ignore, answer, model, snap));
                     } else {
-                        // Said on screen: with the logs off nothing else
-                        // would tell the player.
-                        crate::knobs::show_notice(crate::lang::tr("The vehicle did not appear"));
-                        log(&format!("update {frame}: spawn settle: {why}"));
+                        log_spawn(&format!("update {frame}: spawn settle: vehicle {model:#018x}: {why}"));
                     }
                 }
             }
