@@ -359,7 +359,7 @@
 <div id="stage">
   <div id="menu">
     <div id="banner"><img id="bannerImg" alt=""><div class="scrim"></div>
-      <div class="ttl" id="ttlColor">CptnTrainer</div><div class="ver" id="verColor">v0.2.12</div>
+      <div class="ttl" id="ttlColor">CptnTrainer</div><div class="ver" id="verColor">v3.5.0</div>
     </div>
     <div id="hair"></div>
     <div id="rail"></div>
@@ -373,7 +373,7 @@
   </div>
 </div>
 <div id="fps">60 FPS<small>FG —</small></div>
-<div id="closed"><div class="box"><b>CptnTrainer</b> menu is closed<br><span style="font-size:13px">Press <b>F5</b>, <b>Insert</b> or click below to open</span></div>
+<div id="closed"><div class="box"><b>CptnTrainer</b> menu is closed<br><span style="font-size:13px">Press <b>F4</b>, <b>Insert</b> or click below to open</span></div>
   <div class="box" style="cursor:pointer" onclick="openMenu()">Open the menu</div></div>
 <div id="toast"></div>
 <button id="bugsBtn">&#9888; Known Issues</button>
@@ -381,26 +381,26 @@
   <div id="bugsCard">
     <button id="bugsClose" title="Close">&times;</button>
     <h2>Current Bugs &amp; Known Issues</h2>
-    <div class="sub">v0.2.12 — honest list, last updated with this build</div>
+    <div class="sub">v3.5.0 — known limits</div>
     <div class="bug"><span class="ico">&#9888;</span><div>
-      <b>Weapon Management</b>
-      <p>A notification should appear when a weapon cannot be granted because the previous one cannot be removed to make room — it sometimes fails to appear. Dropping a weapon manually and retrying works.</p>
+      <b>Game build</b>
+      <p>Some features are tied to one game build. On another build they switch off or may not work.</p>
     </div></div>
     <div class="bug"><span class="ico">&#9888;</span><div>
-      <b>Reveal Full Map</b>
-      <p>The map is now revealed in place, directly in the title’s fog-of-war data — no more teleport sweeps. On a save already partly revealed the remaining tiles are finished once; heavy weather can still hide the blur under clouds.</p>
+      <b>Mods</b>
+      <p>Texture mods need the injector's <b>Install</b>: injecting into a running game loads them too late.</p>
     </div></div>
     <div class="bug"><span class="ico">&#9888;</span><div>
-      <b>Vehicle Spawning</b>
-      <p>Spawning into a busy area asks the engine to stream the city and the vehicle in the same frames — the trainer now sets the vehicle down frozen and wakes its physics a moment later, which helps. Requests are still spaced ~2 s apart: respect the "wait a moment" notice.</p>
+      <b>Editor Mode</b>
+      <p>Buildings and fixed scenery cannot be picked: only objects with their own entity.</p>
     </div></div>
     <div class="bug"><span class="ico">&#9888;</span><div>
-      <b>Money / Bank</b>
-      <p>The cash cheat fills your pocket money but does <b>not</b> deposit into your bank account — go to an ATM to bank it.</p>
+      <b>Spawning</b>
+      <p>Requests are spaced a couple of seconds apart: respect the "wait a moment" notice.</p>
     </div></div>
     <div class="bug"><span class="ico">&#9888;</span><div>
-      <b>General Stability</b>
-      <p>A trainer hooks the game deeply — occasional crashes can happen on any feature. If the game dies, <code>CptnTrainer.log</code> names the last action; send it when reporting.</p>
+      <b>Stability</b>
+      <p>A trainer hooks the game deeply, so a crash can still happen. Send <code>CptnTrainer.log</code> when reporting.</p>
     </div></div>
     <div class="foot">Found a bug or have a workaround? Open an issue on GitHub with your log.</div>
   </div>
@@ -755,7 +755,7 @@ function renderPC(){
 
   document.getElementById("pc").innerHTML = `
     <div class="pcside">
-      <div class="pcbrand">CptnTrainer<span class="pcver">v0.2.12</span></div>
+      <div class="pcbrand">CptnTrainer<span class="pcver">v3.5.0</span></div>
       <div class="pcsep"></div>
       <div class="pccats">${catsHtml}</div>
     </div>
@@ -896,7 +896,7 @@ function stepItem(dir){ // dir +1/-1
 window.addEventListener("keydown", e=>{
   const tag = (e.target.tagName||"").toLowerCase();
   if (tag==="input"||tag==="textarea") return;
-  if (e.key==="F5"||e.key==="Insert"){ e.preventDefault(); document.body.classList.toggle("closed"); return; }
+  if (e.key==="F4"||e.key==="Insert"){ e.preventDefault(); document.body.classList.toggle("closed"); return; }
   if (document.body.classList.contains("closed")){
     if (e.key==="Enter"||e.key===" ") openMenu();
     return;
