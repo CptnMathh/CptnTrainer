@@ -300,9 +300,8 @@ Ek seçenekler:
 
 ### Modlar
 
-- `Araç oluştur → Mod araçları`: bulunan her mod aracı için bir düğme ve model adı yazma satırı.
-- `Ayarlar → Yüklü modlar`: türe göre gruplu, her birinin kendi sayfası (oluştur, sonraki açılış için aç veya kapat, klasörünü aç).
-- VISE modları VISE kurmadan çalışır: [VISE mods](CptnTrainer-src/VISE-MODS.md).
+- `Araç oluştur → Mod araçları`: mod aracı bulunduğunda görünür, her biri için bir düğme. `Araç oluştur → Model adı yaz` herhangi bir modeli oluşturur.
+- CptnTrainer [VISE](https://github.com/letilav0/VISE) ile birlikte çalışır ama onu içermez: gerektiren modlar için VISE'ı ayrıca kur. Trainer yalnızca mod dosyalarını okur, modları asla kapatmaz.
 
 ### Kum Havuzu
 

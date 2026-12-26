@@ -19,7 +19,7 @@ git clone https://github.com/CptnMathh/CptnTrainer.git
 CptnTrainer\CptnTrainer-src\"BUILD ALL.cmd"
 ```
 
-`BUILD ALL.cmd` builds [VISE](CptnTrainer-src/VISE-MODS.md), the trainer DLL, then the injector, and copies both binaries to the repository root.
+`BUILD ALL.cmd` builds the trainer DLL, then the injector, and copies both binaries to the repository root.
 
 Some game data is private and listed in `.gitignore`. Without it the build succeeds with a warning per missing file, and the matching menu lists are empty.
 

@@ -387,49 +387,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     h
 }
 
-include!(concat!(env!("OUT_DIR"), "/vise_files.rs"));
-
-/// Writes the embedded VISE files into `root`. Its `vise.ini` belongs to the
-/// player once written; the mods they add are never touched.
-fn write_vise(root: &Path) -> std::io::Result<()> {
-    if VISE_FILES.is_empty() {
-        return Ok(());
-    }
-    for folder in ["plugins", "scripts", "mods"] {
-        std::fs::create_dir_all(root.join(folder))?;
-    }
-    for &(name, bytes) in VISE_FILES {
-        let path = root.join(name);
-        if (name == "vise.ini" && path.exists()) || std::fs::read(&path).is_ok_and(|b| b == bytes) {
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&path, bytes)?;
-    }
-    Ok(())
-}
-
-/// VISE goes where the DLL looks for it: Program Files when elevated, the
-/// trainer's folder otherwise. A failure (files held by a running game) is
-/// reported and never stops the injection.
-fn deploy_vise() {
-    #[cfg(windows)]
-    let root = if is_elevated() {
-        program_files().map(|d| d.join("CptnTrainer").join("vise"))
-    } else {
-        Ok(log_path().with_file_name("vise"))
-    };
-    #[cfg(not(windows))]
-    let root: std::io::Result<PathBuf> = Ok(log_path().with_file_name("vise"));
-    if let Err(e) = root.and_then(|root| write_vise(&root)) {
-        println!("vise: files not updated ({e})");
-    }
-}
-
 fn stage_dll() -> std::io::Result<PathBuf> {
-    deploy_vise();
     // Elevated, the DLL ends up in an Administrator process: a file any
     // program of the user could have swapped must never be that DLL.
     #[cfg(windows)]
@@ -1670,18 +1628,13 @@ fn install_outdated(dir: &Path) -> bool {
     let carried = fnv(beside.as_deref().unwrap_or(EMBEDDED_DLL));
     let mods = dir.join(MODS_DIR).join(TRAINER_NAME);
     let bin = dir.join("bin");
-    let outdated = [mods, dir.join("winmm.dll"), dir.join("version.dll"), bin.join("winmm.dll"), bin.join("version.dll")]
+    let outdated = [mods, dir.join("winmm.dll"), dir.join("version.dll")]
         .iter()
         .filter(|p| p.is_file() && is_our_dll(p))
         .any(|p| std::fs::read(p).is_ok_and(|bytes| fnv(&bytes) != carried));
-    // An install from before the proxies went into `bin` is outdated too.
-    outdated
-        || (mods_ours(dir) && has_exe(&bin) && !bin.join("winmm.dll").is_file() && !bin.join("version.dll").is_file())
-}
-
-fn mods_ours(dir: &Path) -> bool {
-    let p = dir.join(MODS_DIR).join(TRAINER_NAME);
-    p.is_file() && is_our_dll(&p)
+    // Proxies in `bin` are left from an install that carried VISE: they clash
+    // with a VISE installed on its own, and an install takes them out.
+    outdated || ["winmm.dll", "version.dll"].iter().any(|n| bin.join(n).is_file() && is_our_dll(&bin.join(n)))
 }
 
 /// Whether `dir` holds an exe.
@@ -1732,16 +1685,8 @@ fn install_in(dir: &Path) -> Result<String, String> {
     for name in ["winmm.dll", "version.dll"] {
         log_line(&drop_proxy(dir, &trainer_src, name));
     }
-    // A runner that keeps the game's exe in `bin`: Windows only looks for
-    // the proxies beside that exe. Without them the trainer, and VISE with
-    // it, start too late for the mods that hook the game's first reads.
-    let bin = dir.join("bin");
-    if has_exe(&bin) {
-        sweep_aside(&bin);
-        for name in ["winmm.dll", "version.dll"] {
-            log_line(&format!("{} (bin)", drop_proxy(&bin, &trainer_src, name)));
-        }
-    }
+    leave_vise_alone(dir);
+    restore_switched_off(dir);
     remember_install_dir(dir);
     let carriers = mods_carrying_exes(dir);
     log_line(&format!(
@@ -1758,15 +1703,44 @@ fn install_in(dir: &Path) -> Result<String, String> {
     })
 }
 
-/// Removes the VISE files CptnTrainer listed in `cptntrainer-vise.txt`, then
-/// the list. Returns whether anything went and whether something is left.
+/// Takes out what an earlier trainer that carried VISE left in the game's
+/// folders: its proxies in `bin` and the VISE files it listed in
+/// `cptntrainer-vise.txt`. A VISE installed on its own (it brings
+/// `xinput1_4.dll`) is left exactly as it is; only our list goes then.
+/// Returns whether anything went and whether something is left.
+fn leave_vise_alone(dir: &Path) -> (bool, bool) {
+    let (mut gone, mut left) = (false, false);
+    let bin = dir.join("bin");
+    sweep_aside(&bin);
+    for name in ["winmm.dll", "version.dll"] {
+        let proxy = bin.join(name);
+        if proxy.is_file() && is_our_dll(&proxy) {
+            match take_out(&proxy) {
+                Ok(()) => gone = true,
+                Err(e) => {
+                    log_line(&format!("{}: {name} proxy could not be removed: {e}", bin.display()));
+                    left = true;
+                }
+            }
+        }
+    }
+    for game in [dir.to_path_buf(), bin] {
+        let (removed, stuck) = remove_vise(&game);
+        gone |= removed;
+        left |= stuck;
+    }
+    (gone, left)
+}
+
+/// Removes the VISE files listed in `cptntrainer-vise.txt`, then the list.
 fn remove_vise(game: &Path) -> (bool, bool) {
     let list = game.join("cptntrainer-vise.txt");
     let Ok(names) = std::fs::read_to_string(&list) else {
         return (false, false);
     };
     let (mut gone, mut left) = (false, false);
-    for name in names.lines() {
+    let own_vise = game.join("xinput1_4.dll").is_file();
+    for name in names.lines().filter(|_| !own_vise) {
         // The list sits in a folder anyone can write: nothing outside it.
         let inside = Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
         let path = game.join(name);
@@ -1776,7 +1750,7 @@ fn remove_vise(game: &Path) -> (bool, bool) {
         match std::fs::remove_file(&path) {
             Ok(()) => gone = true,
             Err(e) => {
-                log_line(&format!("uninstall: {}: cannot remove {name}: {e}", game.display()));
+                log_line(&format!("{}: cannot remove {name}: {e}", game.display()));
                 left = true;
             }
         }
@@ -1785,6 +1759,30 @@ fn remove_vise(game: &Path) -> (bool, bool) {
         let _ = std::fs::remove_file(&list);
     }
     (gone, left)
+}
+
+/// Puts back the mods an earlier trainer switched off, which it kept in
+/// `CptnTrainer-disabled`. A file that has a newer one in its place stays.
+fn restore_switched_off(dir: &Path) {
+    fn put_back(from: &Path, to: &Path) {
+        if !to.exists() {
+            if let Err(e) = std::fs::rename(from, to) {
+                log_line(&format!("mods: cannot put back {}: {e}", to.display()));
+            }
+        } else if from.is_dir() && to.is_dir() {
+            for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+                put_back(&entry.path(), &to.join(entry.file_name()));
+            }
+            // Goes only when everything in it went back.
+            let _ = std::fs::remove_dir(from);
+        }
+    }
+    for game in [dir.to_path_buf(), dir.join("bin")] {
+        let off = game.join("CptnTrainer-disabled");
+        if off.is_dir() {
+            put_back(&off, &game);
+        }
+    }
 }
 
 /// The uninstall: only the trainer's own files leave — other mods and
@@ -1819,16 +1817,13 @@ fn uninstall() -> Result<String, String> {
                 ));
             }
         }
-        // VISE copied beside the game exe by the DLL, at the root of the
-        // runner or in its `bin`. The player's mods stay.
-        for game in [dir.clone(), dir.join("bin")] {
-            let (removed, left) = remove_vise(&game);
-            gone |= removed;
-            stuck |= left;
-        }
+        let (removed, left) = leave_vise_alone(dir);
+        gone |= removed;
+        stuck |= left;
+        restore_switched_off(dir);
         let beside = ["winmm.dll", "version.dll"]
             .into_iter()
-            .flat_map(|name| [(name, dir.join(name)), (name, dir.join("bin").join(name))]);
+            .map(|name| (name, dir.join(name)));
         for (name, proxy) in beside {
             if !proxy.is_file() {
                 continue;
@@ -1855,7 +1850,6 @@ fn uninstall() -> Result<String, String> {
             }
         }
         sweep_aside(dir);
-        sweep_aside(&dir.join("bin"));
     }
     // Something stayed: the folder is remembered so a second press can
     // finish the job once the game is closed.
@@ -1881,20 +1875,35 @@ mod vise_tests {
     use super::*;
 
     #[test]
-    fn uninstall_removes_only_the_listed_files_inside_the_folder() {
+    fn only_what_the_trainer_wrote_leaves_and_switched_off_mods_come_back() {
         let base = std::env::temp_dir().join(format!("cptn-unvise-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let game = base.join("bin");
-        std::fs::create_dir_all(game.join("scripts")).unwrap();
-        for path in [game.join("vise_core.dll"), game.join("scripts").join("mine.luau"), base.join("outside")] {
-            std::fs::write(path, "x").unwrap();
-        }
+        let write = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        write(game.join("vise_core.dll"));
+        write(game.join("scripts").join("mine.luau"));
+        write(game.join("CptnTrainer-disabled").join("scripts").join("off.luau"));
+        write(base.join("outside"));
         std::fs::write(game.join("cptntrainer-vise.txt"), "vise_core.dll\n../outside").unwrap();
-        assert_eq!(remove_vise(&game), (true, false));
+        assert_eq!(leave_vise_alone(&base), (true, false));
         assert!(!game.join("vise_core.dll").exists());
         assert!(!game.join("cptntrainer-vise.txt").exists());
         assert!(game.join("scripts").join("mine.luau").exists());
         assert!(base.join("outside").exists());
+
+        // A VISE installed on its own stays whole.
+        write(game.join("vise_core.dll"));
+        write(game.join("xinput1_4.dll"));
+        std::fs::write(game.join("cptntrainer-vise.txt"), "vise_core.dll").unwrap();
+        leave_vise_alone(&base);
+        assert!(game.join("vise_core.dll").exists());
+
+        restore_switched_off(&base);
+        assert!(game.join("scripts").join("off.luau").exists());
+        assert!(!game.join("CptnTrainer-disabled").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }
