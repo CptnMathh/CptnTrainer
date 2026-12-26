@@ -299,6 +299,7 @@ En `Vehículo → Taller de tuning` — el port de la investigación de Kerosene
 
 - `Spawn de vehiculo → Vehículos de mods`: aparece cuando se encuentran vehículos de mods, un botón por cada uno. `Spawn de vehiculo → Escribir un nombre de modelo` genera cualquier modelo.
 - CptnTrainer funciona junto a [VISE](https://github.com/letilav0/VISE) pero no lo incluye: instala VISE aparte para los mods que lo necesiten. El trainer solo lee los archivos de los mods y nunca los desactiva.
+- El menú de VISE (`vise-menu.asi`) choca con CptnTrainer: se mueve a `plugins\.disabled` y la desinstalación lo restaura.
 
 ### Sandbox
 

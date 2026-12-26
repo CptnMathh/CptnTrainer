@@ -7,8 +7,9 @@
 // removed.
 
 //! The modded vehicles installed beside the game, for the spawn menu to
-//! offer. Read only: nothing here moves, writes or switches a mod off, and
-//! VISE and the launchers stay in charge of them. No game in here: files.
+//! offer. No mod is switched off, and VISE and the launchers stay in charge
+//! of them, but for one: VISE's own menu (`vise-menu.asi`), a second trainer
+//! that clashes with this one, is set aside. No game in here: files.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -34,6 +35,41 @@ fn roots() -> Vec<PathBuf> {
         roots.push(parent.to_path_buf());
     }
     roots
+}
+
+/// Moves VISE's menu into `plugins/.disabled`, where the launchers keep what
+/// they switched off, and notes that it was this trainer: an uninstall brings
+/// it back. A menu VISE has already loaded leaves at the game's next start.
+fn set_aside(roots: &[PathBuf]) -> Vec<std::io::Result<PathBuf>> {
+    let mut done = Vec::new();
+    for root in roots {
+        let plugins = root.join("plugins");
+        let from = plugins.join("vise-menu.asi");
+        if !from.is_file() {
+            continue;
+        }
+        let off = plugins.join(".disabled");
+        let to = off.join("vise-menu.asi");
+        done.push(
+            std::fs::create_dir_all(&off)
+                .and_then(|()| std::fs::write(off.join("vise-menu.asi.by-cptntrainer"), ""))
+                // Replaces the copy an earlier VISE install left there.
+                .and_then(|()| std::fs::rename(&from, &to))
+                .map(|()| to),
+        );
+    }
+    done
+}
+
+/// [`set_aside`] for this game, each outcome as a log line.
+pub fn set_vise_menu_aside() -> Vec<String> {
+    set_aside(&roots())
+        .into_iter()
+        .map(|r| match r {
+            Ok(to) => format!("vise-menu.asi set aside in {}", to.display()),
+            Err(e) => format!("vise-menu.asi could not be set aside: {e}"),
+        })
+        .collect()
 }
 
 /// The vehicles under `roots`: the added ones (`mods/stream/vehicles`), and
@@ -127,6 +163,23 @@ pub fn list() -> &'static [Vehicle] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_vise_menu_is_set_aside() {
+        let root = std::env::temp_dir().join(format!("cptn-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let plugins = root.join("plugins");
+        std::fs::create_dir_all(&plugins).unwrap();
+        for file in ["vise-menu.asi", "vise-luau.asi"] {
+            std::fs::write(plugins.join(file), "x").unwrap();
+        }
+        let roots = [root.clone()];
+        assert_eq!(set_aside(&roots).len(), 1);
+        assert!(!plugins.join("vise-menu.asi").exists() && plugins.join("vise-luau.asi").is_file());
+        assert!(plugins.join(".disabled/vise-menu.asi").is_file());
+        assert!(set_aside(&roots).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn added_and_dressed_vehicles_are_listed_and_nothing_moves() {
