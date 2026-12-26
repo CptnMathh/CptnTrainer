@@ -123,7 +123,7 @@ La navegación, como prefieras:
 Herramientas integradas:
 
 - **Búsqueda** — `Ctrl+F` busca cada truco, vehículo, arma y lugar desde cualquier parte.
-- **Favoritos** — marca cualquier fila con `F3`, `F`, el `Y` del mando o un clic del botón central: encabeza su página y llega a la página de Favoritos, conservado entre sesiones.
+- **Favoritos** — marca cualquier fila con `H`, la pulsación del stick derecho del mando o un clic del botón central: encabeza su página y llega a la página de Favoritos, conservado entre sesiones.
 - **Tres diseños** — la lista clásica, el estilo de riel de iconos hecho para el mando, y el panel de PC (columnas, deslizadores, pensado para el ratón).
 - **Personalización profunda** — temas de color, tamaño del menú, densidad de filas, opacidad, banner, estilo de interruptores y un deslizador de tamaño de imagen (50–300 %) con vista previa en vivo.
 - **Imágenes en alta definición** — vehículos, armas, retratos de NPC y animales renderizados desde fuentes de resolución completa, nítidos incluso en tamaños grandes.

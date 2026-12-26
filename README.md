@@ -128,7 +128,7 @@ Navigation, every way you like:
 Built-in tools:
 
 - **Search** — `Ctrl+F` searches every cheat, vehicle, weapon and place from anywhere.
-- **Favourites** — star any row with `F3`, `F`, the pad's `Y` or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
+- **Favourites** — star any row with `H`, the pad's right-stick click or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
 - **Three layouts** — the classic list, the icon-rail style made for the pad, and the PC panel (columns, sliders, mouse-first).
 - **Deep customization** — colour themes, menu size, row density, opacity, banner, toggle style, and a picture-size slider (50–300%) with a live preview.
 - **High-definition pictures** — vehicles, weapons, NPC portraits and animals rendered from full-resolution sources, sharp even at large sizes.

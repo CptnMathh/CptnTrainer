@@ -128,7 +128,7 @@ Gezinme, nasıl istersen öyle:
 Yerleşik araçlar:
 
 - **Arama** — `Ctrl+F` her yerden tüm hileleri, araçları, silahları ve yerleri arar.
-- **Favoriler** — herhangi bir satırı `F3`, `F`, kumandanın `Y` tuşu veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
+- **Favoriler** — herhangi bir satırı `H`, kumandanın sağ çubuk tıklaması veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
 - **Üç düzen** — klasik liste, kumanda için tasarlanmış simge çubuğu stili ve PC paneli (sütunlar, kaydırıcılar, önce fare).
 - **Derin özelleştirme** — renk temaları, menü boyutu, satır yoğunluğu, opaklık, banner, anahtar stili ve canlı önizlemeli bir resim boyutu kaydırıcısı (%50–300).
 - **Yüksek çözünürlüklü resimler** — araçlar, silahlar, NPC portreleri ve hayvanlar tam çözünürlüklü kaynaklardan çizilir, büyük boyutlarda bile keskin kalır.

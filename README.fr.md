@@ -123,7 +123,7 @@ La navigation, comme vous l'aimez :
 Outils intégrés :
 
 - **Recherche** — `Ctrl+F` cherche chaque cheat, véhicule, arme et lieu, où que vous soyez.
-- **Favoris** — étoilez n'importe quelle ligne avec `F3`, `F`, le `Y` de la manette ou un clic du bouton du milieu : elle passe en tête de sa page et rejoint la page Favoris, conservée entre les sessions.
+- **Favoris** — étoilez n'importe quelle ligne avec `H`, le clic du stick droit de la manette ou un clic du bouton du milieu : elle passe en tête de sa page et rejoint la page Favoris, conservée entre les sessions.
 - **Trois dispositions** — la liste classique, le style à rail d'icônes fait pour la manette, et le panneau PC (colonnes, curseurs, pensé pour la souris).
 - **Personnalisation poussée** — thèmes de couleur, taille du menu, densité des lignes, opacité, bannière, style des interrupteurs, et un curseur de taille des images (50–300 %) avec aperçu en direct.
 - **Images haute définition** — véhicules, armes, portraits de NPC et animaux rendus depuis des sources pleine résolution, nets même en grande taille.

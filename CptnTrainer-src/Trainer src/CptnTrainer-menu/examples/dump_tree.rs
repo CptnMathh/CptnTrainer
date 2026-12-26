@@ -27,7 +27,7 @@ fn esc(s: &str) -> String {
 }
 
 fn main() {
-    let pages = tree::pages();
+    let pages = tree::pages_with_mods();
     println!("const PAGES = [");
     for page in &pages {
         println!("  {{\"title\":\"{}\",\"items\":[", esc(page.title));
