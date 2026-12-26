@@ -589,6 +589,7 @@ const FAVORITES: &[&str] = &[
     "vesper.exe",
     "larp.exe",
     "vodka.exe",
+    "tequila.exe",
     "game_scarlett_master.exe",
 ];
 
@@ -597,6 +598,7 @@ const FAVORITES: &[&str] = &[
 const EXCLUDED: &[&str] = &[
     "explorer.exe",
     "vodka-launcher.exe",
+    "tequila-launcher.exe",
     "Youtube Music.exe",
     "textinputhost.exe",
     "discord.exe",
@@ -915,6 +917,7 @@ fn is_game_exe(exe: &str) -> bool {
     exe == "victory.exe"
         || exe == "vodka.exe"
         || exe == "larp.exe"
+        || exe == "tequila.exe"
         || exe.contains("scarlett")
         || exe.contains("darner")
 }
@@ -1895,6 +1898,31 @@ mod vise_tests {
         assert!(!game.join("cptntrainer-vise.txt").exists());
         assert!(game.join("scripts").join("mine.luau").exists());
         assert!(base.join("outside").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn recognizes_tequila_game_and_excludes_tequila_launcher() {
+        assert!(favorite("tequila.exe"));
+        assert!(favorite("TEQUILA.EXE"));
+        assert!(is_game_exe("tequila.exe"));
+        assert!(is_game_exe("Tequila.exe"));
+        assert!(!excluded("tequila.exe"));
+
+        assert!(!favorite("tequila-launcher.exe"));
+        assert!(!is_game_exe("tequila-launcher.exe"));
+        assert!(excluded("tequila-launcher.exe"));
+        assert!(excluded("Tequila-Launcher.exe"));
+    }
+
+    #[test]
+    fn mods_carrying_exes_includes_tequila_and_skips_launcher() {
+        let base = std::env::temp_dir().join(format!("cptn-mods-tequila-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("tequila.exe"), b"stub\0LARP_MODS_DIR\0").unwrap();
+        std::fs::write(base.join("tequila-launcher.exe"), b"stub\0LARP_MODS_DIR\0").unwrap();
+        assert_eq!(mods_carrying_exes(&base), vec!["tequila.exe".to_string()]);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -971,7 +971,7 @@ fn inject_selected(app: &mut App) {
     // explicit confirmation: a misclick here writes into whatever the
     // row really is — the browser, the chat, the launcher — and the
     // trainer would run inside it.
-    if !crate::FAVORITES.iter().any(|f| exe.eq_ignore_ascii_case(f)) {
+    if !crate::favorite(&exe) {
         let text = tr().confirm_inject_fmt.replace("{c}", &exe);
         let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let wide_title: Vec<u16> = tr()
