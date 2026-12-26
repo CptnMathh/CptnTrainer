@@ -4829,11 +4829,22 @@ fn stamp() -> String {
 /// A line for the console and the log file. `CPTNTRAINER_LOG=off` (the
 /// launcher's "no log at all") or the menu's Logs toggle off silences both.
 pub(super) fn log(line: &str) {
+    write_log(line, false);
+}
+
+/// A vehicle spawn's line, written with the Logs toggle off too: nothing
+/// else tells why a vehicle did not come. `CPTNTRAINER_LOG=off` still
+/// silences it.
+fn log_spawn(line: &str) {
+    write_log(line, true);
+}
+
+fn write_log(line: &str, always: bool) {
     use std::io::Write as _;
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *OFF.get_or_init(|| {
         std::env::var("CPTNTRAINER_LOG").is_ok_and(|v| v.eq_ignore_ascii_case("off"))
-    }) || !crate::settings::logs_on()
+    }) || !(always || crate::settings::logs_on())
     {
         return;
     }
@@ -16699,7 +16710,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let near = unsafe {
             self.native(
                 GET_CLOSEST_VEHICLE,
-                &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 0],
+                &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 70],
             )
         }?;
         if near[0] != 0 {
@@ -17111,33 +17122,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 return Err(why);
             }
         };
+        // A name the title does not know (a mod the launcher did not load,
+        // a typo) is said, not asked: the spawn would do nothing.
+        // SAFETY: on the title's thread; IS_MODEL_VALID takes the key alone.
+        if unsafe { self.native(IS_MODEL_VALID, &[key]) }.is_ok_and(|valid| valid[0] == 0) {
+            let line = format!("vehicle {key:#018x}: the game does not know this model");
+            log_spawn(&line);
+            return Err(line);
+        }
         let safe = self.spawn_needs_safe_settle(key);
-        let ignore = (|| -> Option<u64> {
-            if safe {
-                return None;
-            }
-            let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok()?;
-            if me[0] == 0 {
-                return None;
-            }
-            let here = unsafe { self.native(GET_ENTITY_COORDS, &[me[0], me[1], 1]) }.ok()?;
-            let (x, y, z) = (
-                f32::from_bits(here[0] as u32),
-                f32::from_bits((here[0] >> 32) as u32),
-                f32::from_bits(here[1] as u32),
-            );
-            let [xb, yb, zb] = [x, y, z].map(f32::to_bits);
-            let pos = [u64::from(xb) | u64::from(yb) << 32, u64::from(zb)];
-            unsafe {
-                self.native(
-                    GET_CLOSEST_VEHICLE,
-                    &[pos[0], pos[1], 150.0f32.to_bits() as u64, key, 0],
-                )
-            }
-            .ok()
-            .map(|v| v[0])
-            .filter(|&h| h != 0)
-        })();
         let call_at = spawn;
         let snap = self
             .vehicle_pool()
@@ -17152,6 +17145,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 })
             });
         let answer = unsafe { super::vehguard::guarded4(call_at, key, 0, 0, 0) };
+        log_spawn(&format!("vehicle {key:#018x} asked of the title's spawn, answered {answer:#x}"));
         {
             let mut cleans = SPAWN_CLEAN.lock().unwrap_or_else(|e| e.into_inner());
             cleans.clear();
@@ -17163,7 +17157,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let mut safe_pending = SAFE_SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
             safe_pending.clear();
             if !safe {
-                pending.push((frame + 8, 40, ignore.unwrap_or(0), answer, key, snap));
+                pending.push((frame + 8, 40, 0, answer, key, snap));
             } else {
                 let cheat_before =
                     mem::read_u32(self.base + CHEAT_SPAWNED_ID_RVA).unwrap_or(0);
@@ -20461,7 +20455,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 let veh = unsafe {
                     self.native(
                         GET_CLOSEST_VEHICLE,
-                        &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 0],
+                        &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 70],
                     )
                 }?;
                 if veh[0] == 0 {
@@ -20540,67 +20534,48 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         }
                     }
                 }
-                if veh.is_none() {
+                // The pool diff: the vehicle the call made is in a slot
+                // that was free before it, and its model is read from
+                // memory. It sees the slot the moment it fills, before
+                // the title has finished standing the entity up, so a
+                // fresh find waits a few frames: teleporting a half-made
+                // entity is what crashes the game.
+                if veh.is_none()
+                    && let Some(s) = snap.as_ref()
+                {
+                    log(&format!("update {frame}: spawn settle: pool diff search"));
+                    if let Some((v0, v1)) = self.spawn_pool_find(s, model, ignore, px, py, pz) {
+                        if frame < s.born + 16 {
+                            return Err("the fresh spawn is still settling".into());
+                        }
+                        veh = Some((v0, v1, "the pool diff"));
+                    }
+                }
+                // Without a snapshot of the pool: the closest vehicle,
+                // its model proven. The model is never given to the
+                // search itself: asked for a model with no flags, it crashed the title.
+                if veh.is_none() && snap.is_none() {
                     let [xb, yb, zb] = [px, py, pz].map(f32::to_bits);
                     let pos = [u64::from(xb) | u64::from(yb) << 32, u64::from(zb)];
                     // SAFETY: as above; GET_CLOSEST_VEHICLE's place two
-                    // slots, a radius, a model hash and flags. The model's
-                    // key filters the search first (its Hash64 is the
-                    // same murmur key the spawn cheats use); when that
-                    // finds nothing — a hash-domain miss — the closest of
-                    // any model is tried and proven by GET_ENTITY_MODEL,
-                    // so traffic can still never be taken for the spawn.
-                    for (filter, which) in
-                        [(model, "the closest"), (0, "the closest, model proven")]
-                    {
-                        log(&format!(
-                            "update {frame}: spawn settle: closest search ({which})"
-                        ));
-                        // SAFETY: as above.
-                        let near = unsafe {
-                            self.native(
-                                GET_CLOSEST_VEHICLE,
-                                &[pos[0], pos[1], 150.0f32.to_bits() as u64, filter, 0],
-                            )
-                        }?;
-                        if near[0] == 0 || near[0] == ignore {
-                            continue;
-                        }
-                        log(&format!(
-                            "update {frame}: spawn settle: closest gave {:#x} {:#x}, proving model",
-                            near[0], near[1]
-                        ));
+                    // slots, a radius, no model and flags.
+                    let near = unsafe {
+                        self.native(
+                            GET_CLOSEST_VEHICLE,
+                            &[pos[0], pos[1], 150.0f32.to_bits() as u64, 0, 70],
+                        )
+                    }?;
+                    if near[0] != 0 && near[0] != ignore {
                         // SAFETY: as above; GET_ENTITY_MODEL's reference
                         // two slots, answering the model's key.
                         let proven = unsafe { self.native(ENTITY_MODEL, &[near[0], near[1]]) }?;
-                        if proven[0] != model {
-                            continue;
-                        }
-                        veh = Some((near[0], near[1], which));
-                        break;
-                    }
-                    // The pool diff, last resort: the vehicle the call
-                    // made is the slot that was free before it — found
-                    // at any distance, past identical models the
-                    // closest search cannot tell apart. It sees the
-                    // slot the moment it fills — before the title has
-                    // finished standing the entity up — so a fresh
-                    // find waits a few frames: teleporting a
-                    // half-made entity is what crashes the game.
-                    if veh.is_none()
-                        && let Some(s) = snap.as_ref()
-                    {
-                        log(&format!("update {frame}: spawn settle: pool diff search"));
-                        if let Some((v0, v1)) = self.spawn_pool_find(s, model, ignore, px, py, pz) {
-                            if frame < s.born + 16 {
-                                return Err("the fresh spawn is still settling".into());
-                            }
-                            veh = Some((v0, v1, "the pool diff"));
+                        if proven[0] == model {
+                            veh = Some((near[0], near[1], "the closest, model proven"));
                         }
                     }
-                    if veh.is_none() {
-                        return Err("no vehicle of the model near the player yet".into());
-                    }
+                }
+                if veh.is_none() {
+                    return Err("no vehicle of the model near the player yet".into());
                 }
                 let (v0, v1, which) = veh.unwrap();
                 log(&format!(
@@ -20638,7 +20613,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )))
             })();
             match snapped {
-                Ok(Some(line)) => log(&format!("update {frame}: spawn settle: {line}")),
+                Ok(Some(line)) => log_spawn(&format!("update {frame}: spawn settle: {line}")),
                 Ok(None) => {}
                 Err(why) => {
                     // No vehicle found yet: a few more tries, then the
@@ -20649,7 +20624,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             .unwrap_or_else(|e| e.into_inner())
                             .push((frame + 8, tries - 1, ignore, answer, model, snap));
                     } else {
-                        log(&format!("update {frame}: spawn settle: {why}"));
+                        log_spawn(&format!("update {frame}: spawn settle: vehicle {model:#018x}: {why}"));
                     }
                 }
             }
