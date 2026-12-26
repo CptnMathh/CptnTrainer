@@ -1,9 +1,3 @@
- @echo off
-title CptnTrainer Logs
+@echo off
 cd /d "%~dp0"
-
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File "%~dp0LogsViewers.ps1"
-
-echo.
-echo PowerShell has stopped.
-pause
+start "" powershell.exe -NoLogo -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "%~dp0LogsViewers.ps1"
