@@ -202,6 +202,8 @@ struct App {
     /// While set and fresh, `refresh` leaves the status line alone —
     /// an injection's outcome is not wiped by the 5 s auto-refresh.
     status_hold: Option<std::time::Instant>,
+    /// The last injection was refused for lack of rights: offer the restart.
+    ask_elevation: bool,
     // The Installation page's state.
     dir: Option<std::path::PathBuf>,
     carriers: Vec<String>,
@@ -276,6 +278,7 @@ pub fn run() {
             injected: None,
             rx: None,
             status_hold: None,
+            ask_elevation: false,
             dir: None,
             carriers: Vec::new(),
             outdated: false,
@@ -340,7 +343,7 @@ pub fn run() {
 /// Picks up a finished injection's answer, if one is waiting: the UI
 /// never blocks on the remote thread's wait. Answers whether the
 /// status changed (a redraw is due).
-fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
+fn drain_result(app: &mut App) -> bool {
     let Some(rx) = &app.rx else { return false };
     let Ok((exe, result)) = rx.try_recv() else { return false };
     app.rx = None;
@@ -360,9 +363,29 @@ fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
                 .replace("{e}", &e);
             app.tone = Tone::Err;
             log_line(&format!("injector: injection failed: {e}"));
+            if e.contains(ADMIN_HINT) {
+                app.ask_elevation = true;
+            }
         }
     }
     true
+}
+
+/// Offers the restart as Administrator. The box pumps messages, which
+/// re-enter the window procedure: no `&mut App` may be alive here.
+unsafe fn offer_elevation(hwnd: HWND) {
+    let answer = MessageBoxW(
+        hwnd,
+        wide(tr().elevate_ask).as_ptr(),
+        wide("CptnTrainer").as_ptr(),
+        MB_YESNO | MB_ICONWARNING,
+    );
+    if answer == IDYES {
+        match crate::relaunch_as_admin() {
+            Ok(()) => std::process::exit(0),
+            Err(e) => log_line(&format!("injector: relaunch as admin failed: {e}")),
+        }
+    }
 }
 
 /// A message box over the window; `true` on Yes (or OK).
@@ -389,7 +412,31 @@ unsafe fn drain_update(hwnd: HWND) {
     };
     // `update_rx` stays set while a box is up, so a second click waits.
     let fr = matches!(lang::current(), Lang::Fr);
-    let t = |french: &str, english: &str| if fr { french.to_owned() } else { english.to_owned() };
+    let turkish = matches!(lang::current(), Lang::Tr);
+    let t = |french: &str, english: &str| {
+        if turkish {
+            // Turkish for the update boxes; any other text falls back to English.
+            match english {
+                "You already have the latest version." => "Zaten en son sürümü kullanıyorsun.",
+                "New version:" => "Yeni sürüm:",
+                "Download it and restart the injector?" => "İndirip injector'ı yeniden başlatalım mı?",
+                "No verifiable file in the release. Open its page?" => {
+                    "Sürümde doğrulanabilir dosya yok. Sayfası açılsın mı?"
+                }
+                "Updated, the injector restarts.\nIf you use Installation, press INSTALL again." => {
+                    "Güncellendi, injector yeniden başlıyor.\nKurulum kullanıyorsan KUR'a yeniden bas."
+                }
+                "Update failed:" => "Güncelleme başarısız:",
+                "Open the releases page?" => "Sürümler sayfası açılsın mı?",
+                _ => english,
+            }
+            .to_owned()
+        } else if fr {
+            french.to_owned()
+        } else {
+            english.to_owned()
+        }
+    };
     let open_page = || {
         let _ = std::process::Command::new("explorer.exe").arg(update::PAGE).spawn();
     };
@@ -645,9 +692,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 return 0;
             }
             let app = &mut *ptr;
-            let got = drain_result(hwnd, app) | drain_install(app);
+            let got = drain_result(app) | drain_install(app);
+            let ask = std::mem::take(&mut app.ask_elevation);
             if got {
                 InvalidateRect(hwnd, null_mut(), 0);
+            }
+            if ask {
+                offer_elevation(hwnd);
             }
             0
         }
@@ -658,7 +709,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             0
         }
         WM_TIMER => {
-            drain_result(hwnd, app);
+            drain_result(app);
             refresh(app);
             InvalidateRect(hwnd, null_mut(), 0);
             0
@@ -944,7 +995,7 @@ fn inject_selected(app: &mut App) {
     // explicit confirmation: a misclick here writes into whatever the
     // row really is — the browser, the chat, the launcher — and the
     // trainer would run inside it.
-    if !crate::FAVORITES.iter().any(|f| exe.eq_ignore_ascii_case(f)) {
+    if !crate::favorite(&exe) {
         let text = tr().confirm_inject_fmt.replace("{c}", &exe);
         let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let wide_title: Vec<u16> = tr()

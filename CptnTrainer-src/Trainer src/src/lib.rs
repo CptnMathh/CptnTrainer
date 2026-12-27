@@ -135,6 +135,10 @@ pub unsafe extern "system" fn DllMain(
                     return;
                 }
                 GUARD.store(held as usize, std::sync::atomic::Ordering::Relaxed);
+                // Before VISE loads its plugins, when this comes early enough.
+                for line in cptn_trainer_menu::installed::set_vise_menu_aside() {
+                    overlay::log(&line);
+                }
                 overlay::run();
                 // The unload path never comes back here (it exits the
                 // thread with the module, closing the guard just before).

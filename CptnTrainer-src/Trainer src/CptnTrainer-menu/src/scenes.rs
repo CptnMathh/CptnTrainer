@@ -44,15 +44,31 @@ pub struct SceneRow {
     pub rot: [f32; 3],
     pub frozen: bool,
     pub collision: bool,
+    /// An edit of a prop the map already has, not an object to make.
+    pub game: Option<GameProp>,
+}
+
+/// Where a prop of the game stood before it was edited (that is how it is
+/// found again), and whether it was taken out of the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GameProp {
+    pub pos: [f32; 3],
+    pub rot: [f32; 3],
+    pub removed: bool,
 }
 
 /// `key x y z yaw frozen pitch roll collision` — the first six as the
-/// earliest builds wrote them, so their scenes still load.
+/// earliest builds wrote them, so their scenes still load. An edited prop
+/// of the game is the same line with `@` in front, then `removed` and its
+/// first place and turn: earlier builds skip it instead of copying it.
 pub fn scene_text(rows: &[SceneRow]) -> String {
     let mut text = format!("# CptnTrainer scene v1\n# objects {}\n", rows.len());
     for r in rows {
+        if r.game.is_some() {
+            text.push('@');
+        }
         text.push_str(&format!(
-            "{:x} {} {} {} {} {} {} {} {}\n",
+            "{:x} {} {} {} {} {} {} {} {}",
             r.key,
             r.pos[0],
             r.pos[1],
@@ -63,6 +79,19 @@ pub fn scene_text(rows: &[SceneRow]) -> String {
             r.rot[1],
             u8::from(r.collision)
         ));
+        if let Some(g) = r.game {
+            text.push_str(&format!(
+                " {} {} {} {} {} {} {}",
+                u8::from(g.removed),
+                g.pos[0],
+                g.pos[1],
+                g.pos[2],
+                g.rot[0],
+                g.rot[1],
+                g.rot[2]
+            ));
+        }
+        text.push('\n');
     }
     text
 }
@@ -72,7 +101,12 @@ pub fn parse_scene(text: &str) -> Vec<SceneRow> {
     text.lines()
         .filter_map(|line| {
             let mut w = line.split_whitespace();
-            let key = u64::from_str_radix(w.next()?, 16).ok()?;
+            let first = w.next()?;
+            let (of_game, first) = match first.strip_prefix('@') {
+                Some(rest) => (true, rest),
+                None => (false, first),
+            };
+            let key = u64::from_str_radix(first, 16).ok()?;
             let numbers: Vec<f32> = w
                 .map(|v| v.parse::<f32>().ok().filter(|v| v.is_finite()))
                 .collect::<Option<_>>()?;
@@ -86,12 +120,21 @@ pub fn parse_scene(text: &str) -> Vec<SceneRow> {
             if key == 0 {
                 return None;
             }
+            let game = if of_game {
+                let [_, _, _, removed, ox, oy, oz, op, or, ow, ..] = rest else {
+                    return None;
+                };
+                Some(GameProp { pos: [*ox, *oy, *oz], rot: [*op, *or, *ow], removed: *removed != 0.0 })
+            } else {
+                None
+            };
             Some(SceneRow {
                 key,
                 pos: [*x, *y, *z],
                 rot: [pitch, roll, *yaw],
                 frozen: *frozen != 0.0,
                 collision,
+                game,
             })
         })
         .take(ROWS_MAX)
@@ -504,8 +547,22 @@ mod tests {
                 rot: [0.25, -0.5, 0.5],
                 frozen: i % 2 == 0,
                 collision: i % 3 != 0,
+                game: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn an_edit_of_a_map_prop_survives_a_save_and_is_not_a_new_object() {
+        let prop = GameProp { pos: [1.0, 2.0, 3.0], rot: [0.0, 0.0, 0.5], removed: true };
+        let row = SceneRow { key: 0xabc, pos: [4.0, 5.0, 6.0], rot: [0.1, 0.2, 0.3], frozen: true, collision: false, game: Some(prop) };
+        let made = SceneRow { game: None, ..row };
+        let text = scene_text(&[row, made]);
+        assert_eq!(parse_scene(&text), vec![row, made]);
+        // Marked, so that earlier builds skip it rather than copy the prop.
+        assert_eq!(text.lines().filter(|l| l.starts_with('@')).count(), 1);
+        // A damaged edit is skipped, never read as an object to make.
+        assert_eq!(parse_scene("@abc 1 2 3 0 1 0 0 1\n"), Vec::new());
     }
 
     #[test]
@@ -513,7 +570,7 @@ mod tests {
         // Keys above the signed range, with collision off as markers are.
         let rows: Vec<SceneRow> = [0xC0DE_5A70_0000_0001u64, 0xC0DE_5A70_0000_0002]
             .into_iter()
-            .map(|key| SceneRow { key, pos: [1.5, -2.0, 30.25], rot: [0.0, 0.0, 1.57], frozen: true, collision: false })
+            .map(|key| SceneRow { key, pos: [1.5, -2.0, 30.25], rot: [0.0, 0.0, 1.57], frozen: true, collision: false, game: None })
             .collect();
         let back = parse_scene(&scene_text(&rows));
         assert_eq!(back.len(), 2);

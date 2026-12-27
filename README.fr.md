@@ -56,7 +56,7 @@ Vous pouvez prévisualiser tout le menu ici — désolé, ça ne donne pas d'arg
 CptnTrainer est un injecteur autonome — un seul `.exe` (environ 110 Mo) qui embarque le trainer, le charge dans un jeu en cours d'exécution et ouvre un menu complet directement dans le jeu.
 
 - Aucun fichier du jeu à modifier.
-- Le dossier du jeu n'est pas touché.
+- L'injection ne modifie aucun fichier du jeu ; **Install** ajoute des fichiers dans le dossier du runner uniquement, et **Uninstall** les retire.
 - Aucune installation traditionnelle requise.
 - Réglages, positions sauvegardées et logs stockés séparément.
 - Menu complet en **anglais, français, espagnol, turc, chinois simplifié et chinois traditionnel**.
@@ -82,6 +82,10 @@ CptnTrainer est un injecteur autonome — un seul `.exe` (environ 110 Mo) qui em
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Les réglages vivent dans `CptnTrainer-Setting.toml` — un fichier TOML structuré, éditable à la main, avec valeurs typées et sections. Les écritures sont atomiques (un crash en pleine sauvegarde ne peut jamais le tronquer), un fichier corrompu est mis de côté comme sauvegarde au lieu d'être perdu, et les fichiers plats `clé=valeur` des anciennes versions migrent automatiquement au premier lancement — rien n'est perdu.
+
+### Installation (chargement à chaque lancement, nécessaire aux mods)
+
+Dans l'onglet **Install** de l'injecteur, cliquez sur Install et choisissez le dossier du runner (celui qui contient son lanceur, `larp.exe` ou `vodka.exe`), jeu fermé. Après une mise à jour, recommencez. Les mods de textures en ont besoin : injecter dans un jeu déjà lancé est trop tard pour eux. **Uninstall** retire ce qui a été ajouté ; vos mods restent.
 
 ---
 
@@ -113,13 +117,13 @@ Un menu réorganisé autour des fonctionnalités les plus utilisées :
 La navigation, comme vous l'aimez :
 
 - **Clavier** — flèches, Entrée, Retour arrière et Suppr.
-- **Manette** — croix directionnelle et A/B, `Y` pour les favoris, `RB + A` pour ouvrir/fermer.
+- **Manette** — croix directionnelle et A/B, clic du stick droit pour les favoris, `RB + A` pour ouvrir/fermer.
 - **Souris** — support complet : survol, clic, défilement à la molette, curseurs. Les clics destinés à vos autres fenêtres passent normalement — le trainer ne piège jamais votre curseur.
 
 Outils intégrés :
 
 - **Recherche** — `Ctrl+F` cherche chaque cheat, véhicule, arme et lieu, où que vous soyez.
-- **Favoris** — étoilez n'importe quelle ligne avec `F3`, `F`, le `Y` de la manette ou un clic du bouton du milieu : elle passe en tête de sa page et rejoint la page Favoris, conservée entre les sessions.
+- **Favoris** — étoilez n'importe quelle ligne avec `H`, le clic du stick droit de la manette ou un clic du bouton du milieu : elle passe en tête de sa page et rejoint la page Favoris, conservée entre les sessions.
 - **Trois dispositions** — la liste classique, le style à rail d'icônes fait pour la manette, et le panneau PC (colonnes, curseurs, pensé pour la souris).
 - **Personnalisation poussée** — thèmes de couleur, taille du menu, densité des lignes, opacité, bannière, style des interrupteurs, et un curseur de taille des images (50–300 %) avec aperçu en direct.
 - **Images haute définition** — véhicules, armes, portraits de NPC et animaux rendus depuis des sources pleine résolution, nets même en grande taille.
@@ -283,12 +287,19 @@ Dans `Véhicule → Atelier tuning` — le port de la recherche Kerosene, pilot�
 
 ### Spooner
 
-Depuis le menu principal — le port de la création d'objets de Kyuhl (la recherche Spooner de Kerosene), piloté par les tâches de création async du jeu, exactement comme les peds et véhicules sont déjà créés ici :
+**Mode Éditeur** (`Monde → Mode Éditeur`) : une caméra libre, à la souris ou à la manette, pour placer et modifier des objets.
 
-- **4 760 objets par leurs noms**, dans les 19 catégories lues depuis une partie en cours sur ce build (meubles, caisses, travaux, lumières, panneaux, nourriture, outils…), chacun confirmé modèle valide. Une pression et l'objet tombe où vous regardez, au sol.
-- **Ajustez ce que vous posez** — le dernier objet se déplace d'un quart de mètre par pression le long des axes du monde, tourne de quinze degrés, se fige sur place (plus rien ne le bouge, pas même vous en le traversant), se supprime ; **Tout enlever** supprime tout ce que le spooner a posé.
+- **4 760 objets**, rangés en grands groupes et sous-menus, avec favoris et récents.
+- **Les objets déjà présents** peuvent être sélectionnés, déplacés, tournés, figés, masqués et remis en place. Seuls les objets ayant leur propre entité : ni bâtiments ni décor fixe.
+- **Scènes** : sauvegarde, chargement, export et import, y compris vos changements sur les objets du jeu.
+- **Course** : placez un départ et des points de passage, puis roulez.
+- `H` dans l'éditeur affiche toutes les commandes.
 
-Leur spooner vole une caméra libre et drag à la souris ; celui-ci est à la manière du menu — les objets sont les mêmes, faits par les mêmes tâches de création, montrés et gardés de la même façon.
+### Mods
+
+- `Spawn de vehicule → Véhicules des mods` : présent quand des véhicules moddés sont trouvés, un bouton chacun. `Spawn de vehicule → Saisir un nom de modèle` fait apparaître n'importe quel modèle.
+- CptnTrainer fonctionne avec [VISE](https://github.com/letilav0/VISE) mais ne l'inclut pas : installez VISE à part pour les mods qui le demandent. Le trainer lit seulement les fichiers des mods et ne les désactive jamais.
+- Le menu de VISE (`vise-menu.asi`) entre en conflit avec CptnTrainer : il est déplacé dans `plugins\.disabled`, et la désinstallation le remet.
 
 ### Sandbox
 
@@ -379,6 +390,18 @@ CptnTrainer s'appuie sur le travail de :
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — la recherche de l'atelier tuning et la création d'objets dont le Spooner est porté.
 - **[Save Garage](https://github.com/NotHGM/save-garage) & [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — les données vérifiées des presets de véhicules spéciaux (GPL-3.0).
 - **[Palmshift](https://github.com/Piixell/Palmshift)** — les notes de performance des véhicules ajustées par la communauté.
+
+## Compiler
+
+Lancez `CptnTrainer-src\BUILD ALL.cmd` sous Windows (Rust MSVC, Git, outils C++ et CMake de Visual Studio). Détails dans [CONTRIBUTING](CONTRIBUTING.md) et [ARCHITECTURE](ARCHITECTURE.md).
+
+## Contribuer
+
+Lisez [CONTRIBUTING.md](CONTRIBUTING.md) avant d'ouvrir une pull request.
+
+## Licence
+
+[GNU AGPL v3 avec conditions d'attribution supplémentaires](LICENSE).
 
 ## Retours
 

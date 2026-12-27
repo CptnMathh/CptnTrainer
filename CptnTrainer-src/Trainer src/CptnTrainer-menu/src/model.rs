@@ -132,7 +132,7 @@ pub trait Backend {
     }
     /// Item `id` was given the typed `name`.
     fn rename(&mut self, _id: Id, _name: &str) -> Result<Option<String>, String> {
-        Err("this row takes no name".into())
+        Err(crate::lang::tr("this row takes no name").into())
     }
 }
 
@@ -448,9 +448,9 @@ impl Menu {
         self.fav_changed = true;
         self.message = Some((
             if added {
-                "Added to favourites: it leads its page and is in the main menu's Favourites.".into()
+                crate::lang::tr("Added to favourites: it leads its page and is in the main menu's Favourites.").into()
             } else {
-                "Removed from favourites.".into()
+                crate::lang::tr("Removed from favourites.").into()
             },
             false,
         ));
@@ -679,7 +679,7 @@ impl Menu {
                 }
                 Input::Back => {
                     self.entry = None;
-                    self.message = Some(("Rename cancelled.".into(), false));
+                    self.message = Some((crate::lang::tr("Rename cancelled.").into(), false));
                 }
                 _ => return false,
             }
@@ -829,14 +829,17 @@ impl Menu {
                         }
                         self.fav_changed = true;
                         self.message = Some((
-                            "Favourites cleared: every page is back in its own order.".into(),
+                            crate::lang::tr("Favourites cleared: every page is back in its own order.").into(),
                             false,
                         ));
                     }
                     // Enter opens the rename window on the dedicated
                     // rename rows only: a saved slot's own row executes
                     // (the teleport, the character), F2 renames it.
-                    Kind::Action if item.id.ends_with("slot_rename") && backend.renamable(item.id) => {
+                    Kind::Action
+                        if (item.id.ends_with("slot_rename") || item.id.ends_with(".type_name"))
+                            && backend.renamable(item.id)
+                     => {
                         self.rename_open(item.id, &item.label);
                     }
                     Kind::Action => self.apply(&item, Value::None, backend),
@@ -1263,7 +1266,7 @@ impl Menu {
                 ..
             }) => {
                 self.entry = None;
-                self.message = Some(("Rename cancelled.".into(), false));
+                self.message = Some((crate::lang::tr("Rename cancelled.").into(), false));
                 true
             }
             Some(_) => {
@@ -1495,7 +1498,7 @@ impl Menu {
         };
         let (footer, footer_warns) = match &self.entry {
             Some(Entry { kind: EntryKind::Rename(_), label, .. }) if self.message.is_none() => (
-                format!("Type the name for \"{label}\": Enter keeps it, Esc or B cancels, an empty name clears it."),
+                crate::lang::trf("Type the name for \"{label}\": Enter keeps it, Esc or B cancels, an empty name clears it.", &[("label", label.to_string())]),
                 false,
             ),
             _ => (footer, footer_warns),
@@ -1588,8 +1591,8 @@ impl Menu {
                     ..
                 }),
                 _,
-            ) => format!("RENAME: {text}_"),
-            (Some(e), true) => format!("SEARCH: {}_", e.text),
+            ) => crate::lang::trf("RENAME: {text}_", &[("text", text.to_string())]),
+            (Some(e), true) => crate::lang::trf("SEARCH: {}_", &[("", e.text.to_string())]),
             _ => page.title.to_uppercase(),
         };
         View {
@@ -1597,7 +1600,7 @@ impl Menu {
             counter: if count == 0 {
                 "0 / 0".into()
             } else if searching {
-                format!("{} / {count} found", c.selected + 1)
+                crate::lang::trf("{} / {count} found", &[("", (c.selected + 1).to_string()), ("count", count.to_string())])
             } else {
                 format!("{} / {}", c.selected + 1, count)
             },

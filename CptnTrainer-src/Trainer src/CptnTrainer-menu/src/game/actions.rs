@@ -54,6 +54,7 @@ use super::metaped::{self, MetaPed};
 use super::bodyshape::{self, BodyShape};
 use super::wallet::{BANK_CAP, CASH_CAP, Wallet};
 use crate::model::Value;
+use crate::scenes::GameProp;
 /// Times `$e` into cost region `$r`: the details panel's per-feature
 /// breakdown. Two clock reads a frame a site — tens of nanoseconds
 /// against the natives they surround.
@@ -1124,6 +1125,8 @@ struct ObjSpec {
     /// The object's identity in the scene: kept when an undo makes it
     /// again, 0 for a new one.
     uid: u32,
+    /// Set for a prop of the map: never made or deleted, only edited.
+    game: Option<GameProp>,
 }
 
 /// The identities of the scene's objects.
@@ -1144,6 +1147,8 @@ enum Undo {
     Deleted(ObjSpec),
     /// An object was moved or turned: revert to this place.
     Moved { uid: u32, pos: [f32; 3], rot: [f32; 3] },
+    /// A map prop was taken out of the world or brought back.
+    Removal { uid: u32, removed: bool },
     /// Frozen or solid was changed: revert to these.
     Flags { uid: u32, frozen: bool, collision: bool },
     /// Everything was deleted.
@@ -1254,7 +1259,15 @@ struct Placed {
     uid: u32,
     /// Hidden from the hierarchy's eye; still there, still solid.
     hidden: bool,
+    /// Set for a prop of the map (see `ObjSpec::game`).
+    game: Option<GameProp>,
+    /// Where a prop of the map was last seen: what is kept when the world
+    /// streams it out.
+    at: [f32; 3],
 }
+
+/// Edits of map props waiting for the world to have them around.
+static GAME_PENDING: Mutex<Vec<ObjSpec>> = Mutex::new(Vec::new());
 
 /// Objects waiting to be made: a scene being loaded, a clear undone.
 static LOAD_QUEUE: Mutex<std::collections::VecDeque<ObjSpec>> =
@@ -3355,6 +3368,10 @@ const ENTITY_MODEL: u64 = 0x6DEF_2C9A_2589_560C;
 /// ENTITY::DOES_ENTITY_EXIST: an entity's reference (two slots); the
 /// spawn settle tries the spawn call's answer as the fresh vehicle.
 const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
+/// ENTITY::IS_ENTITY_AN_OBJECT and OBJECT::GET_CLOSEST_OBJECT_OF_TYPE:
+/// the editor's way to a prop of the map.
+const IS_ENTITY_AN_OBJECT: u64 = 0x5C8A_0210_F5D8_5AB9;
+const GET_CLOSEST_OBJECT_OF_TYPE: u64 = 0xB6C9_BC96_1EBC_05DD;
 /// ENTITY::GET_ENTITY_FORWARD_VECTOR: the entity's way, a Vector3 —
 /// where "in front of the player" is for the spawn settle.
 const GET_ENTITY_FORWARD_VECTOR: u64 = 0xA44F_6468_DBED_263F;
@@ -4812,11 +4829,22 @@ fn stamp() -> String {
 /// A line for the console and the log file. `CPTNTRAINER_LOG=off` (the
 /// launcher's "no log at all") or the menu's Logs toggle off silences both.
 pub(super) fn log(line: &str) {
+    write_log(line, false);
+}
+
+/// A vehicle spawn's line, written with the Logs toggle off too: nothing
+/// else tells why a vehicle did not come. `CPTNTRAINER_LOG=off` still
+/// silences it.
+fn log_spawn(line: &str) {
+    write_log(line, true);
+}
+
+fn write_log(line: &str, always: bool) {
     use std::io::Write as _;
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *OFF.get_or_init(|| {
         std::env::var("CPTNTRAINER_LOG").is_ok_and(|v| v.eq_ignore_ascii_case("off"))
-    }) || !crate::settings::logs_on()
+    }) || !(always || crate::settings::logs_on())
     {
         return;
     }
@@ -10782,7 +10810,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
 
     fn post_object_spawn(&self, key: u64, pos: [f32; 3], frame: u64, kind: u8) {
         let spec =
-            ObjSpec { key, pos, rot: [0.0; 3], frozen: false, collision: true, record: false, uid: 0 };
+            ObjSpec { key, pos, rot: [0.0; 3], frozen: false, collision: true, record: false, uid: 0, game: None };
         self.post_object_spawn_spec(spec, frame, kind);
     }
 
@@ -11065,6 +11093,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             rot: spec.rot,
             uid,
             hidden: false,
+            game: None,
+            at: spec.pos,
         });
         // A new object, or one the history brought back: selected.
         if spec.record || spec.uid != 0 {
@@ -11094,6 +11124,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             || crate::race::active()
             || !OBJ_SPAWN_JOBS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
             || !LOAD_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+            || (frame.is_multiple_of(60)
+                && !GAME_PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_empty())
             || (frame.is_multiple_of(120)
                 && !SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
         if !pending || !scriptthread::open() {
@@ -11129,19 +11161,277 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             self.race_tick();
             self.load_tick(frame);
             // What the world dropped on its own leaves the list, a few
-            // times a second.
+            // times a second; an edit of a map prop waits for it to return.
             if frame.is_multiple_of(120) {
-                let mut list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner());
-                let before = list.len();
-                list.retain(|p| {
+                let list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let mut gone = Vec::new();
+                let mut seen = Vec::new();
+                for p in &list {
                     let o = p.obj;
-                    self.native(DOES_ENTITY_EXIST, &[o[0], o[1]])
-                        .map(|r| r[0] != 0)
-                        .unwrap_or(false)
-                });
-                if list.len() != before {
+                    let mut there = self
+                        .native(DOES_ENTITY_EXIST, &[o[0], o[1]])
+                        .is_ok_and(|r| r[0] != 0);
+                    if there && p.game.is_some() {
+                        // The handle may have been given to something else.
+                        there = self.model_of_entity(o) == Some(p.key);
+                        if there && let Some(at) = self.spooner_pos(o) {
+                            seen.push((p.uid, at));
+                        }
+                    }
+                    if !there {
+                        gone.push(*p);
+                    }
+                }
+                let mut list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner());
+                for (uid, at) in seen {
+                    if let Some(p) = list.iter_mut().find(|p| p.uid == uid) {
+                        p.at = at;
+                    }
+                }
+                if !gone.is_empty() {
+                    list.retain(|p| !gone.iter().any(|g| g.uid == p.uid));
                     log("spooner: the world removed some placed objects");
                 }
+                drop(list);
+                for p in gone {
+                    if p.game.is_some() && Self::game_changed(&p, p.at, p.rot) {
+                        Self::game_wait(Self::stored_spec(&p));
+                    }
+                }
+            }
+            if frame.is_multiple_of(60) {
+                self.game_resolve();
+            }
+        }
+    }
+
+    // ---- props of the map ----
+
+    unsafe fn model_of_entity(&self, obj: [u64; 2]) -> Option<u64> {
+        // SAFETY: forwarded from the tick's contract.
+        let r = unsafe { self.native(ENTITY_MODEL, &[obj[0], obj[1]]) }.ok()?;
+        (r[0] != 0).then_some(r[0])
+    }
+
+    /// The spec of a map prop from what was last seen of it.
+    fn stored_spec(p: &Placed) -> ObjSpec {
+        ObjSpec {
+            key: p.key,
+            pos: p.at,
+            rot: p.rot,
+            frozen: p.frozen,
+            collision: p.collision,
+            record: false,
+            uid: p.uid,
+            game: p.game,
+        }
+    }
+
+    /// Whether a map prop is no longer as the map has it: what is saved.
+    fn game_changed(p: &Placed, at: [f32; 3], rot: [f32; 3]) -> bool {
+        let Some(g) = p.game else { return false };
+        let turned = |a: f32, b: f32| {
+            let d = (a - b).rem_euclid(std::f32::consts::TAU);
+            d.min(std::f32::consts::TAU - d) > 0.005
+        };
+        g.removed
+            || !p.collision
+            || (0..3).any(|i| (at[i] - g.pos[i]).abs() > 0.02 || turned(rot[i], g.rot[i]))
+    }
+
+    /// Keeps an edit until its prop is in the world (one per prop).
+    fn game_wait(spec: ObjSpec) {
+        let mut pending = GAME_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        pending.retain(|s| !Self::same_prop(s.key, s.game, spec.key, spec.game));
+        pending.push(spec);
+    }
+
+    fn same_prop(a: u64, ga: Option<GameProp>, b: u64, gb: Option<GameProp>) -> bool {
+        match (ga, gb) {
+            (Some(ga), Some(gb)) => a == b && (0..3).all(|i| (ga.pos[i] - gb.pos[i]).abs() < 0.05),
+            _ => false,
+        }
+    }
+
+    /// The map's object of this model at this place, if it is streamed in.
+    unsafe fn find_map_prop(&self, key: u64, at: [f32; 3]) -> Option<[u64; 2]> {
+        let xy = u64::from(at[0].to_bits()) | (u64::from(at[1].to_bits()) << 32);
+        let mine = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for mission in [0u64, 1] {
+            // SAFETY: forwarded from the tick's contract.
+            let Ok(r) = (unsafe {
+                self.native(
+                    GET_CLOSEST_OBJECT_OF_TYPE,
+                    &[xy, u64::from(at[2].to_bits()), u64::from(0.6f32.to_bits()), key, 0, mission],
+                )
+            }) else {
+                return None;
+            };
+            let obj = [r[0], r[1]];
+            if obj != [0, 0]
+                && !mine.iter().any(|p| p.obj == obj)
+                // SAFETY: as above.
+                && unsafe { self.native(DOES_ENTITY_EXIST, &[obj[0], obj[1]]) }.is_ok_and(|r| r[0] != 0)
+            {
+                return Some(obj);
+            }
+        }
+        None
+    }
+
+    /// Puts an edit on a map prop that is in the world.
+    unsafe fn game_apply(&self, obj: [u64; 2], spec: ObjSpec) {
+        let removed = spec.game.is_some_and(|g| g.removed);
+        // SAFETY: forwarded from the tick's contract.
+        unsafe {
+            let _ = self.native(FREEZE_ENTITY_POSITION, &[obj[0], obj[1], 1]);
+            self.spooner_move_to(obj, spec.pos);
+            self.spooner_set_rot(obj, spec.rot);
+            let solid = u64::from(spec.collision && !removed);
+            let _ = self.native(SET_ENTITY_COLLISION, &[obj[0], obj[1], solid, solid, 0]);
+            let _ = self.native(SET_ENTITY_VISIBLE, &[obj[0], obj[1], u64::from(!removed)]);
+            let _ = self.native(
+                FREEZE_ENTITY_POSITION,
+                &[obj[0], obj[1], u64::from(spec.frozen || removed || !spec.collision)],
+            );
+        }
+    }
+
+    /// A map prop as the map had it.
+    unsafe fn game_restore(&self, p: &Placed) {
+        let Some(g) = p.game else { return };
+        let obj = p.obj;
+        // SAFETY: forwarded from the tick's contract.
+        unsafe {
+            if !self.native(DOES_ENTITY_EXIST, &[obj[0], obj[1]]).is_ok_and(|r| r[0] != 0) {
+                return;
+            }
+            self.spooner_move_to(obj, g.pos);
+            self.spooner_set_rot(obj, g.rot);
+            let _ = self.native(SET_ENTITY_VISIBLE, &[obj[0], obj[1], 1]);
+            let _ = self.native(SET_ENTITY_COLLISION, &[obj[0], obj[1], 1, 1, 0]);
+            // Left frozen: the map's fixed props would fall if let loose.
+        }
+    }
+
+    /// Takes a map prop into the editor, as it stands.
+    unsafe fn game_adopt(&self, obj: [u64; 2]) -> bool {
+        // SAFETY: forwarded from the tick's contract.
+        unsafe {
+            if Self::placed_count() >= crate::spooner::MAX_OBJECTS
+                || !self.native(DOES_ENTITY_EXIST, &[obj[0], obj[1]]).is_ok_and(|r| r[0] != 0)
+                || !self.native(IS_ENTITY_AN_OBJECT, &[obj[0], obj[1]]).is_ok_and(|r| r[0] & 0xFF != 0)
+            {
+                return false;
+            }
+            let (Some(key), Some(pos), Some(rot)) =
+                (self.model_of_entity(obj), self.spooner_pos(obj), self.spooner_rot(obj))
+            else {
+                return false;
+            };
+            // Looking at it changes nothing: it is frozen at its first move
+            // (`undo_moved`), so that it stays where the editor puts it.
+            SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).push(Placed {
+                obj,
+                frozen: true,
+                collision: true,
+                key,
+                rot,
+                uid: new_uid(),
+                hidden: false,
+                game: Some(GameProp { pos, rot, removed: false }),
+                at: pos,
+            });
+        }
+        true
+    }
+
+    /// Applies the edits whose prop has come into the world.
+    unsafe fn game_resolve(&self) {
+        let pending = GAME_PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // A few each time: the search is the game's work.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let start = NEXT.fetch_add(8, Ordering::Relaxed);
+        for i in 0..pending.len().min(8) {
+            let spec = pending[(start + i) % pending.len()];
+            let Some(g) = spec.game else { continue };
+            // SAFETY: forwarded from the tick's contract.
+            let found = unsafe { self.find_map_prop(spec.key, g.pos) };
+            let Some(obj) = found else { continue };
+            // SAFETY: as above.
+            unsafe { self.game_apply(obj, spec) };
+            GAME_PENDING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|s| !Self::same_prop(s.key, s.game, spec.key, spec.game));
+            SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).push(Placed {
+                obj,
+                frozen: spec.frozen,
+                collision: spec.collision,
+                key: spec.key,
+                rot: spec.rot,
+                uid: if spec.uid != 0 { spec.uid } else { new_uid() },
+                hidden: g.removed,
+                game: spec.game,
+                at: spec.pos,
+            });
+        }
+    }
+
+    /// Takes a map prop out of the world, or brings it back: what Delete
+    /// and the eye of the list do to one. Nothing of the map is deleted.
+    unsafe fn game_set_removed(&self, p: Placed, removed: bool) {
+        let Some(mut g) = p.game else { return };
+        g.removed = removed;
+        let mut spec = Self::stored_spec(&p);
+        // SAFETY: forwarded from the tick's contract.
+        unsafe {
+            if let Some(at) = self.spooner_pos(p.obj) {
+                spec.pos = at;
+            }
+            if let Some(rot) = self.spooner_rot(p.obj) {
+                spec.rot = rot;
+            }
+            spec.game = Some(g);
+            self.game_apply(p.obj, spec);
+        }
+        Self::editor_edit(p.obj, |p| {
+            p.game = Some(g);
+            p.hidden = removed;
+        });
+    }
+
+    /// The map prop back as it was, and out of the editor's list.
+    unsafe fn game_put_back(&self, p: Placed) {
+        // SAFETY: forwarded from the tick's contract.
+        unsafe {
+            if let Some(spec) = self.spec_of(p) {
+                push_undo(Undo::Deleted(spec));
+            }
+            self.editor_remove(p.obj);
+        }
+        crate::spooner::status("Put back as it was. U brings your change back.");
+    }
+
+    /// A map prop that was only looked at leaves the list once another
+    /// thing is selected.
+    unsafe fn game_forget_unchanged(&self) {
+        let selected = *SELECTED.lock().unwrap_or_else(|e| e.into_inner());
+        let held = GRABBED.lock().unwrap_or_else(|e| e.into_inner()).map(|g| g.0);
+        let list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for p in list {
+            if p.game.is_none() || selected == Some(p.obj) || held == Some(p.obj) {
+                continue;
+            }
+            // SAFETY: forwarded from the tick's contract.
+            let (Some(at), Some(rot)) = (unsafe { self.spooner_pos(p.obj) }, unsafe { self.spooner_rot(p.obj) }) else {
+                continue;
+            };
+            if !Self::game_changed(&p, at, rot) {
+                SPOONED_OBJECTS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|q| q.obj != p.obj);
             }
         }
     }
@@ -11219,20 +11509,34 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
-    /// The scene's objects, as they stand.
+    /// The scene's objects, as they stand: what was made, and the map
+    /// props that were changed (those waiting for the world too).
     fn scene_rows(&self) -> Vec<crate::spooner::SceneRow> {
+        let row = |s: ObjSpec| crate::spooner::SceneRow {
+            key: s.key,
+            pos: s.pos,
+            rot: s.rot,
+            frozen: s.frozen,
+            collision: s.collision,
+            game: s.game,
+        };
         let list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        list.iter()
-            // SAFETY: called from the editor's tick, inside the script thread.
-            .filter_map(|p| unsafe { self.spec_of(*p) })
-            .map(|s| crate::spooner::SceneRow {
-                key: s.key,
-                pos: s.pos,
-                rot: s.rot,
-                frozen: s.frozen,
-                collision: s.collision,
+        let mut rows: Vec<_> = list
+            .iter()
+            .filter_map(|p| {
+                // SAFETY: called from the editor's tick, inside the script thread.
+                let s = unsafe { self.spec_of(*p) };
+                match s {
+                    Some(s) if p.game.is_none() || Self::game_changed(p, s.pos, s.rot) => Some(row(s)),
+                    None if Self::game_changed(p, p.at, p.rot) => Some(row(Self::stored_spec(p))),
+                    _ => None,
+                }
             })
-            .collect()
+            .collect();
+        rows.extend(GAME_PENDING.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|s| row(*s)));
+        // Objects still being made by a load are part of the scene too.
+        rows.extend(LOAD_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|s| row(*s)));
+        rows
     }
 
     /// Saves the world as the scene `name`. Never an empty world over a
@@ -11265,7 +11569,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// Leaving a scene: what stands is saved under its name, so nothing
     /// is lost to a click (the file it replaces is kept in Backup).
     fn scene_autosave(&self) {
-        if Self::placed_count() > 0 {
+        if !self.scene_rows().is_empty() {
             let name = crate::spooner::current_scene();
             if self.scene_save(&name) {
                 log(&format!("scenes: autosaved {name}"));
@@ -11281,6 +11585,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             self.editor_drop();
             self.ghost_cancel(false);
             LOAD_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            GAME_PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let all = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
             for p in all {
                 self.editor_remove(p.obj);
@@ -11291,21 +11596,38 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         *SELECTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// Queues a scene's objects to be made, as many as there is room for.
+    /// Queues a scene's objects to be made, as many as there is room for;
+    /// its edits of map props are applied as the world has them.
     fn scene_queue(&self, rows: Vec<crate::spooner::SceneRow>) -> usize {
-        let room = crate::spooner::MAX_OBJECTS.saturating_sub(Self::placed_count());
-        let mut queue = LOAD_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-        let before = queue.len();
-        queue.extend(rows.into_iter().take(room).map(|r| ObjSpec {
-            key: r.key,
-            pos: r.pos,
-            rot: r.rot,
-            frozen: r.frozen,
-            collision: r.collision,
-            record: false,
-            uid: 0,
-        }));
-        queue.len() - before
+        let mut room = crate::spooner::MAX_OBJECTS.saturating_sub(Self::placed_count());
+        let mut queued = 0;
+        let have = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for r in rows {
+            if room == 0 {
+                break;
+            }
+            let spec = ObjSpec {
+                key: r.key,
+                pos: r.pos,
+                rot: r.rot,
+                frozen: r.frozen,
+                collision: r.collision,
+                record: false,
+                uid: 0,
+                game: r.game,
+            };
+            if spec.game.is_some() {
+                if have.iter().any(|p| Self::same_prop(p.key, p.game, spec.key, spec.game)) {
+                    continue;
+                }
+                Self::game_wait(spec);
+            } else {
+                LOAD_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(spec);
+            }
+            room -= 1;
+            queued += 1;
+        }
+        queued
     }
 
     /// What the scenes panel, a scene key or a typed name asks.
@@ -11575,8 +11897,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if down(0x28) { sp::step_object(1); }
             if down(0x21) { sp::step_object(-10); }
             if down(0x22) { sp::step_object(10); }
-            if down(0x25) { sp::step_category(-1); }
-            if down(0x27) { sp::step_category(1); }
+            if down(0x25) { sp::step_side(-1); }
+            if down(0x27) { sp::step_side(1); }
             if down(b'B') { sp::toggle_favourite(); }
             if down(0x24) { sp::show_favourites(); }
             if down(b'H') { sp::toggle_help(); }
@@ -11608,6 +11930,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 if held {
                     self.editor_drop();
                     sp::status("Object put down.");
+                } else if sp::menu_enter() {
                 } else if ghost {
                     self.ghost_place(shift);
                 } else {
@@ -11633,7 +11956,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     Some(obj) => {
                         *SELECTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(obj);
                     }
-                    None => sp::status("Nothing of yours under the pointer."),
+                    None => sp::status("Nothing to select here."),
                 }
             }
             // ---- the history and the copy ----
@@ -11706,14 +12029,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     }
                 }
                 if down(b'N') && !held_now {
-                    match self.spooner_pos(obj).and_then(|at| Some((at, self.ground_under(at)?))) {
-                        Some((at, z)) => {
-                            self.undo_moved(obj);
-                            self.spooner_move_to(obj, [at[0], at[1], z]);
-                            sp::status("Set on the ground.");
-                        }
-                        None => sp::status("No ground found under it."),
-                    }
+                    self.editor_ground(obj);
                 }
                 if down(b'X') && !held_now {
                     self.toggle_frozen(p);
@@ -11749,6 +12065,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     let all = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let specs: Vec<ObjSpec> = all.iter().filter_map(|p| self.spec_of(*p)).collect();
                     LOAD_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    GAME_PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     for p in all {
                         self.editor_remove(p.obj);
                     }
@@ -11803,10 +12120,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             if down(0x08) {
                 if Self::ghost_wanted().is_some() {
                     self.ghost_cancel(true);
-                } else {
+                } else if !sp::menu_step_back() {
                     sp::set_editor(false);
                 }
             }
+            self.game_forget_unchanged();
             // ---- what the HUD shows ----
             let list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let selected = *SELECTED.lock().unwrap_or_else(|e| e.into_inner());
@@ -11829,6 +12147,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         rot: rot.map(|r| r.to_degrees().rem_euclid(360.0)),
                         frozen: p.frozen,
                         collision: p.collision,
+                        game: p.game.is_some(),
                     })
                 });
             let held = GRABBED.lock().unwrap_or_else(|e| e.into_inner()).is_some();
@@ -11848,6 +12167,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     key: p.key,
                     selected: selected == Some(p.obj),
                     hidden: p.hidden,
+                    game: p.game.is_some(),
                     tag,
                 })
                 .collect();
@@ -12063,9 +12383,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// one by its centre.
     unsafe fn editor_pick(&self, cam: &Cam, fx: f32, fy: f32) -> Option<[u64; 2]> {
         let list = SPOONED_OBJECTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if list.is_empty() {
-            return None;
-        }
         let dir = cam.ray(fx, fy);
         let to = [
             cam.eye[0] + dir[0] * 150.0,
@@ -12073,7 +12390,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             cam.eye[2] + dir[2] * 150.0,
         ];
         // SAFETY: forwarded from the tick's contract.
-        if let Some((_, entity)) = unsafe { self.sbx_probe(cam.eye, to) }
+        let probed = unsafe { self.sbx_probe(cam.eye, to) }.map(|h| h.1);
+        if let Some(entity) = probed
             && list.iter().any(|p| p.obj == entity)
         {
             return Some(entity);
@@ -12085,9 +12403,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let Some(at) = (unsafe { self.spooner_pos(p.obj) }) else { continue };
             let Some(f) = cam.project(at) else { continue };
             let d = ((f[0] - fx) * wide).hypot((f[1] - fy) * 1080.0);
-            if d < 48.0 && best.is_none_or(|(bd, _)| d < bd) {
+            if !p.hidden && d < 48.0 && best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, p.obj));
             }
+        }
+        // What the line hits wins over a near miss: a prop of the map.
+        if let Some(entity) = probed
+            && entity != [0, 0]
+            // SAFETY: as above.
+            && unsafe { self.game_adopt(entity) }
+        {
+            return Some(entity);
         }
         best.map(|b| b.1)
     }
@@ -12569,6 +12895,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 rot,
                 uid,
                 hidden: false,
+                game: None,
+                at: [0.0; 3],
             });
         }
         *SELECTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(obj);
@@ -12657,6 +12985,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             collision: false,
                             record: false,
                             uid: 0,
+                            game: None,
                         };
                         {
                             let mut g = GHOST.lock().unwrap_or_else(|e| e.into_inner());
@@ -12778,6 +13107,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 collision: p.collision,
                 record: false,
                 uid: p.uid,
+                game: p.game,
             })
         }
     }
@@ -12785,7 +13115,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// Where `obj` stands now, noted for the undo before it changes.
     unsafe fn undo_moved(&self, obj: [u64; 2]) {
         let Some(uid) = Self::uid_of(obj) else { return };
-        // SAFETY: forwarded from the tick's contract.
+        if Self::placed_by_uid(uid).is_some_and(|p| p.game.is_some() && p.frozen) {
+            // SAFETY: forwarded from the tick's contract.
+            let _ = unsafe { self.native(FREEZE_ENTITY_POSITION, &[obj[0], obj[1], 1]) };
+        }
+        // SAFETY: as above.
         let at = unsafe { self.spooner_pos(obj) };
         // SAFETY: as above.
         let rot = unsafe { self.spooner_rot(obj) };
@@ -12846,8 +13180,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             *selected = None;
         }
         drop(selected);
-        // SAFETY: forwarded from the tick's contract.
-        unsafe { self.spooner_delete(obj) };
+        let record = SPOONED_OBJECTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|p| p.obj == obj)
+            .copied();
+        // SAFETY: forwarded from the tick's contract. A prop of the map is
+        // put back, never deleted.
+        unsafe {
+            match record {
+                Some(p) if p.game.is_some() => self.game_restore(&p),
+                _ => self.spooner_delete(obj),
+            }
+        }
         SPOONED_OBJECTS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -12856,6 +13202,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
 
     /// Deletes a placed object, one step to undo.
     unsafe fn editor_delete(&self, p: Placed) {
+        if let Some(g) = p.game {
+            if g.removed {
+                crate::spooner::status("Removed from the world. U brings it back.");
+                return;
+            }
+            push_undo(Undo::Removal { uid: p.uid, removed: g.removed });
+            // SAFETY: forwarded from the tick's contract.
+            unsafe {
+                self.editor_drop();
+                self.game_set_removed(p, true);
+            }
+            crate::spooner::status("Removed from the world. U brings it back.");
+            return;
+        }
         // SAFETY: forwarded from the tick's contract.
         unsafe {
             if let Some(spec) = self.spec_of(p) {
@@ -12882,6 +13242,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             spec.pos[1] += 0.5;
             spec.uid = 0;
             spec.record = true;
+            // The copy is an object of the editor's own.
+            spec.game = None;
             self.post_object_spawn_spec(spec, frame, 0);
             crate::spooner::status("Duplicating...");
         }
@@ -12890,12 +13252,38 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// Shows or hides an object: the eye of the hierarchy.
     unsafe fn editor_hide(&self, uid: u32) {
         let Some(p) = Self::placed_by_uid(uid) else { return };
+        if let Some(g) = p.game {
+            push_undo(Undo::Removal { uid, removed: g.removed });
+            // SAFETY: forwarded from the tick's contract.
+            unsafe { self.game_set_removed(p, !g.removed) };
+            return;
+        }
         let hidden = !p.hidden;
         // SAFETY: forwarded from the tick's contract.
         unsafe {
             let _ = self.native(SET_ENTITY_VISIBLE, &[p.obj[0], p.obj[1], u64::from(!hidden)]);
         }
         Self::editor_edit(p.obj, |p| p.hidden = hidden);
+    }
+
+    /// Sets an object on the ground under it (N, or its button).
+    unsafe fn editor_ground(&self, obj: [u64; 2]) {
+        use crate::spooner as sp;
+        if GRABBED.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            sp::status("Put the object down first.");
+            return;
+        }
+        // SAFETY: forwarded from the tick's contract.
+        unsafe {
+            match self.spooner_pos(obj).and_then(|at| Some((at, self.ground_under(at)?))) {
+                Some((at, z)) => {
+                    self.undo_moved(obj);
+                    self.spooner_move_to(obj, [at[0], at[1], z]);
+                    sp::status("Set on the ground.");
+                }
+                None => sp::status("No ground found under it."),
+            }
+        }
     }
 
     /// A click on the hierarchy.
@@ -12940,6 +13328,17 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 A::DeleteSelected => match Self::selected_record() {
                     Some(p) => self.editor_delete(p),
                     None => crate::spooner::status("Nothing selected."),
+                },
+                A::Ground => match Self::selected_record() {
+                    Some(p) => self.editor_ground(p.obj),
+                    None => crate::spooner::status("Nothing selected."),
+                },
+                A::PutBack => match Self::selected_record() {
+                    Some(p) if p.game.is_some() => {
+                        self.editor_drop();
+                        self.game_put_back(p);
+                    }
+                    _ => crate::spooner::status("Nothing selected."),
                 },
                 A::Undo => self.editor_history(frame, true),
                 A::Redo => self.editor_history(frame, false),
@@ -13021,7 +13420,12 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         spec.uid = new_uid();
                     }
                     let uid = spec.uid;
-                    self.post_object_spawn_spec(spec, frame, 0);
+                    if spec.game.is_some() {
+                        Self::game_wait(spec);
+                        self.game_resolve();
+                    } else {
+                        self.post_object_spawn_spec(spec, frame, 0);
+                    }
                     Applied::Done(Undo::Placed(uid), Change::Made)
                 }
                 Undo::Moved { uid, pos, rot } => {
@@ -13036,6 +13440,14 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     Self::editor_edit(p.obj, |p| p.rot = rot);
                     *SELECTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.obj);
                     Applied::Done(Undo::Moved { uid, pos: now_pos, rot: now_rot }, Change::Edited)
+                }
+                Undo::Removal { uid, removed } => {
+                    let Some(p) = Self::placed_by_uid(uid) else { return Applied::Stale };
+                    let Some(g) = p.game else { return Applied::Stale };
+                    self.editor_drop();
+                    self.game_set_removed(p, removed);
+                    *SELECTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.obj);
+                    Applied::Done(Undo::Removal { uid, removed: g.removed }, Change::Edited)
                 }
                 Undo::Flags { uid, frozen, collision } => {
                     let Some(p) = Self::placed_by_uid(uid) else { return Applied::Stale };
@@ -13073,12 +13485,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         }
                         spec.record = false;
                         uids.push(spec.uid);
-                        queue.push_back(spec);
+                        if spec.game.is_some() {
+                            Self::game_wait(spec);
+                        } else {
+                            queue.push_back(spec);
+                        }
                     }
                     Applied::Done(Undo::Removed(uids), Change::Made)
                 }
                 Undo::Removed(uids) => {
                     // What is still waiting to be made is not made.
+                    GAME_PENDING
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .retain(|s| !uids.contains(&s.uid));
                     LOAD_QUEUE
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -16290,7 +16710,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let near = unsafe {
             self.native(
                 GET_CLOSEST_VEHICLE,
-                &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 0],
+                &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 70],
             )
         }?;
         if near[0] != 0 {
@@ -16702,33 +17122,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 return Err(why);
             }
         };
+        // A name the title does not know (a mod the launcher did not load,
+        // a typo) is said, not asked: the spawn would do nothing.
+        // SAFETY: on the title's thread; IS_MODEL_VALID takes the key alone.
+        if unsafe { self.native(IS_MODEL_VALID, &[key]) }.is_ok_and(|valid| valid[0] == 0) {
+            let line = format!("vehicle {key:#018x}: the game does not know this model");
+            log_spawn(&line);
+            return Err(line);
+        }
         let safe = self.spawn_needs_safe_settle(key);
-        let ignore = (|| -> Option<u64> {
-            if safe {
-                return None;
-            }
-            let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok()?;
-            if me[0] == 0 {
-                return None;
-            }
-            let here = unsafe { self.native(GET_ENTITY_COORDS, &[me[0], me[1], 1]) }.ok()?;
-            let (x, y, z) = (
-                f32::from_bits(here[0] as u32),
-                f32::from_bits((here[0] >> 32) as u32),
-                f32::from_bits(here[1] as u32),
-            );
-            let [xb, yb, zb] = [x, y, z].map(f32::to_bits);
-            let pos = [u64::from(xb) | u64::from(yb) << 32, u64::from(zb)];
-            unsafe {
-                self.native(
-                    GET_CLOSEST_VEHICLE,
-                    &[pos[0], pos[1], 150.0f32.to_bits() as u64, key, 0],
-                )
-            }
-            .ok()
-            .map(|v| v[0])
-            .filter(|&h| h != 0)
-        })();
         let call_at = spawn;
         let snap = self
             .vehicle_pool()
@@ -16743,6 +17145,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 })
             });
         let answer = unsafe { super::vehguard::guarded4(call_at, key, 0, 0, 0) };
+        log_spawn(&format!("vehicle {key:#018x} asked of the title's spawn, answered {answer:#x}"));
         {
             let mut cleans = SPAWN_CLEAN.lock().unwrap_or_else(|e| e.into_inner());
             cleans.clear();
@@ -16754,7 +17157,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             let mut safe_pending = SAFE_SPAWN_SETTLE.lock().unwrap_or_else(|e| e.into_inner());
             safe_pending.clear();
             if !safe {
-                pending.push((frame + 8, 40, ignore.unwrap_or(0), answer, key, snap));
+                pending.push((frame + 8, 40, 0, answer, key, snap));
             } else {
                 let cheat_before =
                     mem::read_u32(self.base + CHEAT_SPAWNED_ID_RVA).unwrap_or(0);
@@ -20052,7 +20455,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 let veh = unsafe {
                     self.native(
                         GET_CLOSEST_VEHICLE,
-                        &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 0],
+                        &[pos[0], pos[1], 40.0f32.to_bits() as u64, 0, 70],
                     )
                 }?;
                 if veh[0] == 0 {
@@ -20131,67 +20534,48 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                         }
                     }
                 }
-                if veh.is_none() {
+                // The pool diff: the vehicle the call made is in a slot
+                // that was free before it, and its model is read from
+                // memory. It sees the slot the moment it fills, before
+                // the title has finished standing the entity up, so a
+                // fresh find waits a few frames: teleporting a half-made
+                // entity is what crashes the game.
+                if veh.is_none()
+                    && let Some(s) = snap.as_ref()
+                {
+                    log(&format!("update {frame}: spawn settle: pool diff search"));
+                    if let Some((v0, v1)) = self.spawn_pool_find(s, model, ignore, px, py, pz) {
+                        if frame < s.born + 16 {
+                            return Err("the fresh spawn is still settling".into());
+                        }
+                        veh = Some((v0, v1, "the pool diff"));
+                    }
+                }
+                // Without a snapshot of the pool: the closest vehicle,
+                // its model proven. The model is never given to the
+                // search itself: asked for a model with no flags, it crashed the title.
+                if veh.is_none() && snap.is_none() {
                     let [xb, yb, zb] = [px, py, pz].map(f32::to_bits);
                     let pos = [u64::from(xb) | u64::from(yb) << 32, u64::from(zb)];
                     // SAFETY: as above; GET_CLOSEST_VEHICLE's place two
-                    // slots, a radius, a model hash and flags. The model's
-                    // key filters the search first (its Hash64 is the
-                    // same murmur key the spawn cheats use); when that
-                    // finds nothing — a hash-domain miss — the closest of
-                    // any model is tried and proven by GET_ENTITY_MODEL,
-                    // so traffic can still never be taken for the spawn.
-                    for (filter, which) in
-                        [(model, "the closest"), (0, "the closest, model proven")]
-                    {
-                        log(&format!(
-                            "update {frame}: spawn settle: closest search ({which})"
-                        ));
-                        // SAFETY: as above.
-                        let near = unsafe {
-                            self.native(
-                                GET_CLOSEST_VEHICLE,
-                                &[pos[0], pos[1], 150.0f32.to_bits() as u64, filter, 0],
-                            )
-                        }?;
-                        if near[0] == 0 || near[0] == ignore {
-                            continue;
-                        }
-                        log(&format!(
-                            "update {frame}: spawn settle: closest gave {:#x} {:#x}, proving model",
-                            near[0], near[1]
-                        ));
+                    // slots, a radius, no model and flags.
+                    let near = unsafe {
+                        self.native(
+                            GET_CLOSEST_VEHICLE,
+                            &[pos[0], pos[1], 150.0f32.to_bits() as u64, 0, 70],
+                        )
+                    }?;
+                    if near[0] != 0 && near[0] != ignore {
                         // SAFETY: as above; GET_ENTITY_MODEL's reference
                         // two slots, answering the model's key.
                         let proven = unsafe { self.native(ENTITY_MODEL, &[near[0], near[1]]) }?;
-                        if proven[0] != model {
-                            continue;
-                        }
-                        veh = Some((near[0], near[1], which));
-                        break;
-                    }
-                    // The pool diff, last resort: the vehicle the call
-                    // made is the slot that was free before it — found
-                    // at any distance, past identical models the
-                    // closest search cannot tell apart. It sees the
-                    // slot the moment it fills — before the title has
-                    // finished standing the entity up — so a fresh
-                    // find waits a few frames: teleporting a
-                    // half-made entity is what crashes the game.
-                    if veh.is_none()
-                        && let Some(s) = snap.as_ref()
-                    {
-                        log(&format!("update {frame}: spawn settle: pool diff search"));
-                        if let Some((v0, v1)) = self.spawn_pool_find(s, model, ignore, px, py, pz) {
-                            if frame < s.born + 16 {
-                                return Err("the fresh spawn is still settling".into());
-                            }
-                            veh = Some((v0, v1, "the pool diff"));
+                        if proven[0] == model {
+                            veh = Some((near[0], near[1], "the closest, model proven"));
                         }
                     }
-                    if veh.is_none() {
-                        return Err("no vehicle of the model near the player yet".into());
-                    }
+                }
+                if veh.is_none() {
+                    return Err("no vehicle of the model near the player yet".into());
                 }
                 let (v0, v1, which) = veh.unwrap();
                 log(&format!(
@@ -20229,7 +20613,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 )))
             })();
             match snapped {
-                Ok(Some(line)) => log(&format!("update {frame}: spawn settle: {line}")),
+                Ok(Some(line)) => log_spawn(&format!("update {frame}: spawn settle: {line}")),
                 Ok(None) => {}
                 Err(why) => {
                     // No vehicle found yet: a few more tries, then the
@@ -20240,7 +20624,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                             .unwrap_or_else(|e| e.into_inner())
                             .push((frame + 8, tries - 1, ignore, answer, model, snap));
                     } else {
-                        log(&format!("update {frame}: spawn settle: {why}"));
+                        log_spawn(&format!("update {frame}: spawn settle: vehicle {model:#018x}: {why}"));
                     }
                 }
             }
@@ -22680,7 +23064,7 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
     // spawn.model.<name>: the title's own spawn with the name's key.
     if let Some(name) = id.strip_prefix("spawn.model.") {
         return Some(asked(
-            Request::Spawn(model_key(name)),
+            Request::Spawn(crate::installed::key_of(name)),
             format!("Asked the title's spawn for the model \"{name}\"."),
         ));
     }
@@ -24328,11 +24712,14 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
     // the sticky flag the dormant overlay wakes on, and the watch ends.
     // A scan that gave no player-ped place makes the watch blind for
     // good: better a degraded wake than a trainer that sleeps forever.
-    let watched = std::thread::Builder::new()
-        .name("CptnTrainer-world-watch".into())
-        .spawn(|| {
+    // Tracked, so the unload waits for it: app's flag is the one that ends
+    // it there, this side's own comes only after that wait.
+    let watched = crate::app::spawn_tracked("CptnTrainer-world-watch", || {
             loop {
-                if quit_requested() || WORLD_REACHED.load(Ordering::Relaxed) {
+                if quit_requested()
+                    || crate::app::quit_requested()
+                    || WORLD_REACHED.load(Ordering::Relaxed)
+                {
                     return;
                 }
                 if let Some(game) = GAME.get() {
@@ -24349,8 +24736,8 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
-        });
-    if watched.is_err() {
+    });
+    if !watched {
         // No watch will ever answer: better the degraded wake than a
         // trainer asleep for good.
         log("world: the watch could not start — the trainer wakes blind");
@@ -24600,7 +24987,7 @@ fn pad_editor_map(fresh: u16, repeating: u16, down: u16, held_object: bool) -> V
 /// Sends the player to a race spot without waiting for the game: the
 /// teleport takes a few frames, and the HUD must not stop for them.
 pub fn race_go(spot: crate::race::Spot) {
-    std::thread::spawn(move || {
+    crate::app::spawn_tracked("CptnTrainer-race-go", move || {
         if let Err(e) = go_to_spot(spot) {
             crate::spooner::note(e);
         }

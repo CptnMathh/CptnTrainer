@@ -37,11 +37,11 @@
 
 use std::sync::OnceLock;
 
-const CARD_DATA: &str = include_str!("../data/card.txt");
-const WAND_DATA: &str = include_str!("../data/wand.txt");
-const UNIQUE_DATA: &str = include_str!("../data/uniquevehicle.txt");
-const SHOP_DATA: &str = include_str!("../data/easyvicecityshop.txt");
-const EASTER_DATA: &str = include_str!("../data/eastereggs.txt");
+const CARD_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/card.txt"));
+const WAND_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/wand.txt"));
+const UNIQUE_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/uniquevehicle.txt"));
+const SHOP_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/easyvicecityshop.txt"));
+const EASTER_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/eastereggs.txt"));
 
 /// One spot: its name and place (x, y, z), in file order.
 #[derive(Clone, Debug)]

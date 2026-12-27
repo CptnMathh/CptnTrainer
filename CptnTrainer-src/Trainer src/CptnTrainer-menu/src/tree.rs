@@ -2932,7 +2932,7 @@ pub fn pages() -> Vec<Page> {
             page("go.display", "Overlay", "The panels and the log.", DISPLAY),
             page(
                 "go.menu",
-                "Display",
+                "Menu look",
                 "The menu's size and place on the picture.",
                 MENU,
             ),
@@ -2976,7 +2976,7 @@ pub fn pages() -> Vec<Page> {
         ],
     };
     pages[MENU] = Page {
-        title: "Display",
+        title: "Menu look",
         items: vec![
             action(
                 "menu.favourites_clear",
@@ -3238,6 +3238,33 @@ pub fn pages_with_mods() -> Vec<Page> {
     all
 }
 
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// The spawn menu's page of the modded vehicles found.
+fn vehicle_page(found: &[crate::installed::Vehicle]) -> Page {
+    let tr = crate::lang::tr;
+    let items = found
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut about = format!("{}: {}", tr("Model"), v.model);
+            if let Some(game) = v.replaces {
+                about.push_str(&format!(" · {}: {game}", tr("Replaces")));
+            }
+            action(leak(format!("spawn.mod.{i}")), leak(v.name.clone()), leak(about))
+        })
+        .collect();
+    Page { title: "Mod vehicles", items }
+}
+
+/// The spawn of the mod vehicle a row's id names.
+fn mod_spawn(id: &str) -> Option<&'static str> {
+    let v = crate::installed::list().get(id.strip_prefix("spawn.mod.")?.parse::<usize>().ok()?)?;
+    Some(leak(format!("spawn.model.{}", v.model)))
+}
+
 fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
     if on {
         all[MAIN].items.push(page(
@@ -3260,6 +3287,24 @@ fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
         vshop_first,
     ));
     all.extend(crate::vehshop::pages(vshop_first));
+    // First of the spawn menu: any model by its name, and the modded
+    // vehicles when there are some.
+    all[SPAWN].items.insert(0, action(
+        "spawn.type_name",
+        "Type a model name",
+        "Enter, type the model's name, Enter again: it is spawned.",
+    ));
+    let found = crate::installed::list();
+    if !found.is_empty() {
+        let at = all.len();
+        all[SPAWN].items.insert(0, page(
+            "go.spawn_mods",
+            "Mod vehicles",
+            "The vehicles your mods add or change.",
+            at,
+        ));
+        all.push(vehicle_page(found));
+    }
     // The Editor Mode leads the World page: the one place objects are
     // made from.
     let label = if crate::spooner::editor_on() { "Editor Mode - turn off" } else { "Editor Mode" };
@@ -3399,6 +3444,8 @@ impl Backend for CptnTrainer {
             id if id.starts_with("mod.") => crate::mods::value(id),
             id if id.starts_with("vshop.") => crate::vehshop::value(id),
             "world.speed" => Value::Number(knobs::clock::rate()),
+            "spawn.type_name" => Value::None,
+            id if id.starts_with("spawn.mod.") => Value::None,
             id if id.starts_with("go.")
                 || id == "misc.screenshot"
                 || id == "settings.about"
@@ -3505,7 +3552,7 @@ impl Backend for CptnTrainer {
                 let folder = knobs::screenshot_folder();
                 let path = folder.join(format!("CptnTrainer-{}.png", stamp()));
                 knobs::ask_screenshot(path.clone());
-                return Ok(Some(format!("Saving {}", path.display())));
+                return Ok(Some(crate::lang::trf("Saving {}", &[("", path.display().to_string())])));
             }
             ("settings.about", _) => {
                 return Ok(Some(format!(
@@ -3523,7 +3570,11 @@ impl Backend for CptnTrainer {
                 crate::set_trainer(false);
                 crate::knobs::ask_uninject();
                 crate::settings::save_current();
-                return Ok(Some("Trainer actions off; removing the injection…".into()));
+                return Ok(Some(crate::lang::tr("Trainer actions off; removing the injection…").into()));
+            }
+            (id, value) if id.starts_with("spawn.mod.") => {
+                let spawn = mod_spawn(id).ok_or_else(|| crate::lang::tr("This mod is gone.").to_string())?;
+                return self.game.apply(spawn, value);
             }
             (id, value) if id.starts_with("vshop.") => return crate::vehshop::apply(id, value),
             ("spooner.editor", _) => return Ok(Some(crate::spooner::toggle_from_menu())),
@@ -3562,6 +3613,10 @@ impl Backend for CptnTrainer {
     fn available(&self, id: Id) -> Result<(), String> {
         match id {
             id if id.starts_with("go.") => Ok(()),
+            // Ready when the title's spawn is.
+            id if id == "spawn.type_name" || id.starts_with("spawn.mod.") => {
+                self.game.available("spawn.model.adder")
+            }
             "menu.scale"
             | "menu.pad_input"
             | "menu.language"
@@ -3586,7 +3641,7 @@ impl Backend for CptnTrainer {
                 if crate::knobs::uninject_there() {
                     Ok(())
                 } else {
-                    Err("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.".into())
+                    Err(crate::lang::tr("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.").into())
                 }
             }
             id if id.starts_with("mod.") => Ok(()),
@@ -3613,6 +3668,9 @@ impl Backend for CptnTrainer {
     }
 
     fn renamable(&self, id: Id) -> bool {
+        if id == "spawn.type_name" {
+            return true;
+        }
         #[cfg(windows)]
         return crate::game::renamable(id);
         #[cfg(not(windows))]
@@ -3623,12 +3681,19 @@ impl Backend for CptnTrainer {
     }
 
     fn rename(&mut self, id: Id, name: &str) -> Result<Option<String>, String> {
+        if id == "spawn.type_name" {
+            if name.is_empty() {
+                return Err(crate::lang::tr("Type a model's name first.").into());
+            }
+            let spawn = Box::leak(format!("spawn.model.{}", name.to_ascii_lowercase()).into_boxed_str());
+            return self.game.apply(spawn, Value::None);
+        }
         #[cfg(windows)]
         return crate::game::rename_slot(id, name);
         #[cfg(not(windows))]
         {
             let _ = (id, name);
-            Err("no slots here".into())
+            Err(crate::lang::tr("no slots here").into())
         }
     }
 }
@@ -3640,7 +3705,7 @@ fn open_for_user(path: &std::path::Path) -> Result<Option<String>, String> {
         .arg(path)
         .spawn()
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    Ok(Some(format!("Opened {}", path.display())))
+    Ok(Some(crate::lang::trf("Opened {}", &[("", path.display().to_string())])))
 }
 
 /// The local time as `YYYYMMDD-HHMMSS-mmm`, from the system clock (UTC: the
@@ -3675,6 +3740,13 @@ mod tests {
     use super::*;
     use crate::actions::NotYet;
     use crate::model::{Input, Menu};
+
+    #[test]
+    fn each_mod_vehicle_has_its_row() {
+        let found = [crate::installed::Vehicle { name: "bike".into(), model: "tnr700".into(), replaces: None }];
+        let page = vehicle_page(&found);
+        assert_eq!((page.items.len(), page.items[0].id, page.items[0].label), (1, "spawn.mod.0", "bike"));
+    }
 
     #[test]
     fn every_submenu_points_at_a_page_and_ids_are_unique() {
@@ -3773,6 +3845,8 @@ mod tests {
         assert_eq!(all[MODS].title, "Mods");
         assert_eq!(all[MODS + 1].title, "Mine");
         assert_eq!(all[MODS + 2].title, "Mod Shop");
+        // No modded vehicle beside the tests: no page for them.
+        assert_eq!(all[SPAWN].items[0].id, "spawn.type_name");
         // Through the menu: Mods > Mine > Go reaches the mods' queue.
         let mut b = CptnTrainer::new(Box::new(NotYet));
         let mut m = Menu::new(all, 11);

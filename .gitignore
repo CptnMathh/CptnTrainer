@@ -225,3 +225,7 @@ nul
 # never pushed — each fork registers its own)
 **/discord-app.id
 AUDIT-3.4.1.md
+
+# VISE, built by CptnTrainer-src/build-vise.ps1
+/CptnTrainer-src/target-vise/
+/CptnTrainer-src/vise-runtime/

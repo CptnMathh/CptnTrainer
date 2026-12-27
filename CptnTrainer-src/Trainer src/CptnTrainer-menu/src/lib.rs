@@ -50,6 +50,7 @@ pub mod knobs;
 pub mod lang;
 pub mod model;
 pub mod mods;
+pub mod installed;
 pub mod crashguard;
 pub mod vehshop;
 pub mod spooner;

@@ -44,9 +44,14 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
   - [Araç](#araç)
   - [Işınlanma](#işınlanma)
   - [Dünya](#dünya)
+  - [Mod Atölyesi](#mod-atölyesi)
+  - [Spooner](#spooner)
+  - [Kum Havuzu](#kum-havuzu)
+  - [Emotes](#emotes)
   - [Overlay panelleri](#overlay-panelleri)
   - [Injector](#injector)
 - [Durum](#durum)
+- [Katkıda Bulunanlar](#katkıda-bulunanlar)
 - [Geri bildirim](#geri-bildirim)
 
 ---
@@ -56,7 +61,7 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
 CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 110 MB).
 
 - Değiştirilecek oyun dosyası yok.
-- Oyun klasörüne dokunulmaz.
+- Enjeksiyon hiçbir oyun dosyasını değiştirmez; **KUR** yalnızca runner klasörüne dosya ekler, **KALDIR** onları kaldırır.
 - Geleneksel bir kurulum gerekmez.
 - Ayarlar, kayıtlı konumlar ve günlükler ayrı saklanır.
 - Tam menü **İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince ve Geleneksel Çince** dillerinde.
@@ -82,6 +87,10 @@ CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Ayarlar `CptnTrainer-Setting.toml` dosyasında tutulur — türlü değerleri ve bölümleri olan, elle düzenlenebilir, yapılandırılmış bir TOML dosyasıdır. Yazma işlemleri atomiktir (kayıt sırasında yaşanan bir çökme dosyayı asla kesip bozamaz), bozulmuş bir dosya kaybolmak yerine yedek olarak kenara alınır ve eski sürümlerin düz `key=value` dosyaları ilk açılışta otomatik olarak taşınır — hiçbir şey kaybolmaz.
+
+### Kurulum (her açılışta yüklenir, modlar için gerekli)
+
+Injector'ın **Kurulum** sekmesinde **KUR**'a basın ve oyun kapalıyken runner klasörünü seçin (başlatıcısını, `larp.exe` veya `vodka.exe` içeren klasör). Güncellemeden sonra yeniden basın. Doku modları bunu gerektirir: çalışan oyuna enjeksiyon onlar için geç kalır. **Uninstall** eklenenleri kaldırır; modlarınız kalır.
 
 ---
 
@@ -113,13 +122,13 @@ Sık kullanılan özellikler etrafında yeniden düzenlenmiş bir menü:
 Gezinme, nasıl istersen öyle:
 
 - **Klavye** — ok tuşları, Enter, Backspace ve Delete.
-- **Kumanda** — D-pad ve A/B, favoriler için `Y`, açıp kapatmak için `RB + A`.
+- **Kumanda** — D-pad ve A/B, favoriler için sağ çubuk tıklaması, açıp kapatmak için `RB + A`.
 - **Fare** — tam destek: üzerine gelme, tıklama, tekerlekle kaydırma, kaydırıcılar. Diğer pencerelerinize yönelik tıklamalar normal şekilde geçer — trainer imlecinizi asla hapsetmez.
 
 Yerleşik araçlar:
 
 - **Arama** — `Ctrl+F` her yerden tüm hileleri, araçları, silahları ve yerleri arar.
-- **Favoriler** — herhangi bir satırı `F3`, `F`, kumandanın `Y` tuşu veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
+- **Favoriler** — herhangi bir satırı `H`, kumandanın sağ çubuk tıklaması veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
 - **Üç düzen** — klasik liste, kumanda için tasarlanmış simge çubuğu stili ve PC paneli (sütunlar, kaydırıcılar, önce fare).
 - **Derin özelleştirme** — renk temaları, menü boyutu, satır yoğunluğu, opaklık, banner, anahtar stili ve canlı önizlemeli bir resim boyutu kaydırıcısı (%50–300).
 - **Yüksek çözünürlüklü resimler** — araçlar, silahlar, NPC portreleri ve hayvanlar tam çözünürlüklü kaynaklardan çizilir, büyük boyutlarda bile keskin kalır.
@@ -255,11 +264,9 @@ Ek seçenekler:
 
 - **ESP** — yaya ve araçları duvarların ardından, çeşitli modlar ve menzillerle görün.
 - **Bölgeyi temizle** — çevrenizdeki trafiği, yayaları veya her şeyi kaldırın.
-- Günün saati ve dünya hızı.
-- Hava durumu kontrolü.
+- **Günün saati ve dünya hızı** — saat; ayrıca dünyanın temposu kaplumbağa hızından x2'ye kadar ya da tam duraklatma.
 - **Menü açıkken ağır çekim** — silah tekerleği tarzı: siz gezinirken dünya yarı ya da çeyrek hızda akar ya da durur (Kapalı / Yarı / Çeyrek / Duraklatılmış).
-- **Eksiksiz hava durumu** — oyunun sahip olduğu 166 hava tipinin tamamı: 33 ana tip artı klasik liste, dört mevsim varyantları ve görev havaları; her biri oyunun tuttuğu şekilde zorlanır (bir dakika sonra kaybolmaz). **Yağmur, rüzgar ve kar tipten bağımsız kontrol edilir** — sıfırdan şiddetliye altı yağmur seviyesi, altı rüzgar hızı, tipiye kadar beş kar seviyesi — artı isteğe bağlı **yıldırım**, **Bu havayı tut** (kendi gökyüzünü dayatan bir görev geri itilir), tam **dondurma** ve döngüyü oyuna geri veren **normale dön**.
-- **Dünya hızı x2'ye kadar ya da tam duraklatma** — dünyanın zamanı, kaplumbağadan iki katına, ya da tamamen durmuş.
+- **Eksiksiz hava durumu** — oyunun sahip olduğu 166 hava tipinin tamamı: 33 ana tip artı klasik liste, dört mevsim varyantları ve görev havaları; her biri oyunun tuttuğu şekilde zorlanır (bir dakika sonra kaybolmaz). **Yağmur, rüzgâr ve kar tipten bağımsız kontrol edilir** — sıfırdan şiddetliye altı yağmur seviyesi, altı rüzgâr hızı, tipiye kadar beş kar seviyesi — artı isteğe bağlı **yıldırım**, **Bu havayı tut** (kendi gökyüzünü dayatan bir görev geri itilir), tam **dondurma** ve döngüyü oyuna geri veren **normale dön**.
 - Trafiği ve yayaları devre dışı bırakma.
 - **Trafik ve yaya yoğunlukları, kaydırıcılarla** — boş sokaklardan kalabalığın iki katına, yedi adımda (Yok / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), sadece açık kapalı yerine.
 - **Trafiği dondur / yayaları dondur** — çevrenizdeki her araç (ya da yaya) olduğu yere sabitlenir; kendi aracınız, yolcuları ve korumalarınız asla donmaz, kapalı her şeyi serbest bırakır.
@@ -283,12 +290,19 @@ Ek seçenekler:
 
 ### Spooner
 
-Ana menüden — Kyuhl'un nesne yaratımının portu (Kerosene'in Spooner araştırması), oyunun kendi async yaratım görevleri üzerinden, tam olarak pedlerin ve araçların burada zaten yaratıldığı gibi:
+**Editör Modu** (`Dünya → Editör Modu`): nesne yerleştirip düzenlemek için fare veya gamepad ile serbest kamera.
 
-- **Adlarıyla 4.760 nesne**, bu build'de çalışan bir oyundan okunan 19 kategoride (mobilya, kasa, yol çalışması, ışık, tabela, yiyecek, alet…), her biri geçerli model olarak doğrulanmış. Bir basış ve nesne baktığınız yere, yere düşer.
-- **Yerleştirdiğinizi ayarlayın** — son nesne basış başına çeyrek metre dünya eksenlerinde kayar, on beş derece döner, yerinde donar (artık hiçbir şey kıpırdatamaz, içinden geçseniz bile), silinir; **Hepsini sil** spooner'ın yerleştirdiği her şeyi bir anda kaldırır.
+- **4.760 nesne**, büyük gruplar ve alt menülerle; favoriler ve son kullanılanlar.
+- **Dünyadaki nesneler** seçilebilir, taşınabilir, döndürülebilir, sabitlenebilir, gizlenebilir ve geri konabilir. Yalnızca kendi varlığı olanlar: binalar ve sabit dekor seçilemez.
+- **Sahneler**: kaydet, yükle, dışa ve içe aktar; oyun nesnelerindeki değişiklikler dahil.
+- **Yarış**: başlangıç ve kontrol noktaları koyup sürün.
+- Tüm kontroller için editörde `H`.
 
-Onların spooner'ı serbest kamera uçurur ve fareyle sürükler; bu, menünün kendi yolu — nesneler aynı, aynı yaratım görevleriyle yapılır, aynı şekilde gösterilir ve tutulur.
+### Modlar
+
+- `Araç oluştur → Mod araçları`: mod aracı bulunduğunda görünür, her biri için bir düğme. `Araç oluştur → Model adı yaz` herhangi bir modeli oluşturur.
+- CptnTrainer [VISE](https://github.com/letilav0/VISE) ile birlikte çalışır ama onu içermez: gerektiren modlar için VISE'ı ayrıca kur. Trainer yalnızca mod dosyalarını okur, modları asla kapatmaz.
+- VISE'ın menüsü (`vise-menu.asi`) CptnTrainer ile çakışır: `plugins\.disabled` klasörüne taşınır, kaldırınca geri konur.
 
 ### Kum Havuzu
 
@@ -379,6 +393,18 @@ CptnTrainer şunların çalışmalarına dayanır:
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — mod atölyesi araştırması ve Spooner'ın taşındığı nesne oluşturma.
 - **[Save Garage](https://github.com/NotHGM/save-garage) & [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — doğrulanmış özel araç preset verileri (GPL-3.0).
 - **[Palmshift](https://github.com/Piixell/Palmshift)** — toplulukça ayarlanmış araç performans dereceleri.
+
+## Derleme
+
+Windows'ta `CptnTrainer-src\BUILD ALL.cmd` çalıştırın (Rust MSVC, Git, Visual Studio C++ ve CMake araçları). Ayrıntılar: [CONTRIBUTING](CONTRIBUTING.md), [ARCHITECTURE](ARCHITECTURE.md).
+
+## Katkıda bulunma
+
+Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun.
+
+## Lisans
+
+[Ek atıf koşullarıyla GNU AGPL v3](LICENSE).
 
 ## Geri bildirim
 

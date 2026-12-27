@@ -44,6 +44,7 @@ pause
 exit /b 0
 
 :fail
+popd 2>nul
 echo.
 echo BUILD FAILED
 pause

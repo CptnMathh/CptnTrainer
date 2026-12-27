@@ -56,7 +56,7 @@ Puedes previsualizar todo el menú aquí; perdón, no da dinero en la vida real.
 CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
 
 - Ningún archivo del juego que modificar.
-- La carpeta del juego no se toca.
+- Inyectar no cambia ningún archivo del juego; **Install** añade archivos solo en la carpeta del runner y **Uninstall** los quita.
 - No se requiere instalación tradicional.
 - Ajustes, posiciones guardadas y logs almacenados aparte.
 - Menú completo en **inglés, francés, español, turco, chino simplificado y chino tradicional**.
@@ -82,6 +82,10 @@ CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que llev
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Los ajustes viven en `CptnTrainer-Setting.toml` — un archivo TOML estructurado, editable a mano, con valores tipados y secciones. Las escrituras son atómicas (un cierre en mitad del guardado jamás puede truncarlo), un archivo corrupto se aparta como copia de seguridad en lugar de perderse, y los archivos planos `clave=valor` de versiones antiguas migran automáticamente en el primer arranque — nada se pierde.
+
+### Instalación (se carga en cada arranque, necesaria para mods)
+
+En la pestaña **Install** del inyector, pulsa Install y elige la carpeta del runner (la que tiene su lanzador, `larp.exe` o `vodka.exe`), con el juego cerrado. Tras actualizar, repítelo. Los mods de texturas lo necesitan: inyectar con el juego en marcha llega tarde para ellos. **Uninstall** quita lo añadido; tus mods se quedan.
 
 ---
 
@@ -113,13 +117,13 @@ Un menú reorganizado en torno a las características más usadas:
 La navegación, como prefieras:
 
 - **Teclado** — flechas, Enter, Retroceso y Suprimir.
-- **Mando** — cruceta y A/B, `Y` para favoritos, `RB + A` para abrir/cerrar.
+- **Mando** — cruceta y A/B, pulsación del stick derecho para favoritos, `RB + A` para abrir/cerrar.
 - **Ratón** — soporte completo: pasar por encima, clic, desplazamiento con la rueda, deslizadores. Los clics destinados a tus otras ventanas pasan con normalidad — el trainer nunca atrapa tu cursor.
 
 Herramientas integradas:
 
 - **Búsqueda** — `Ctrl+F` busca cada truco, vehículo, arma y lugar desde cualquier parte.
-- **Favoritos** — marca cualquier fila con `F3`, `F`, el `Y` del mando o un clic del botón central: encabeza su página y llega a la página de Favoritos, conservado entre sesiones.
+- **Favoritos** — marca cualquier fila con `H`, la pulsación del stick derecho del mando o un clic del botón central: encabeza su página y llega a la página de Favoritos, conservado entre sesiones.
 - **Tres diseños** — la lista clásica, el estilo de riel de iconos hecho para el mando, y el panel de PC (columnas, deslizadores, pensado para el ratón).
 - **Personalización profunda** — temas de color, tamaño del menú, densidad de filas, opacidad, banner, estilo de interruptores y un deslizador de tamaño de imagen (50–300 %) con vista previa en vivo.
 - **Imágenes en alta definición** — vehículos, armas, retratos de NPC y animales renderizados desde fuentes de resolución completa, nítidos incluso en tamaños grandes.
@@ -283,12 +287,19 @@ En `Vehículo → Taller de tuning` — el port de la investigación de Kerosene
 
 ### Spooner
 
-Desde el menú principal — el port de la creación de objetos de Kyuhl (la investigación Spooner de Kerosene), a través de las tareas de creación async del juego, exactamente como los peds y vehículos ya se crean aquí:
+**Modo Editor** (`Mundo → Modo Editor`): cámara libre, con ratón o mando, para colocar y editar objetos.
 
-- **4.760 objetos por sus nombres**, en las 19 categorías leídas de una partida en curso en este build (muebles, cajas, obras, luces, señales, comida, herramientas…), cada uno confirmado modelo válido. Una pulsación y el objeto cae donde miras, en el suelo.
-- **Ajusta lo que colocas** — el último objeto se mueve un cuarto de metro por pulsación en los ejes del mundo, gira quince grados, se congela en su sitio (nada lo mueve, ni tú atravesándolo), se borra; **Borrar todo** quita todo lo que el spooner colocó.
+- **4.760 objetos** en grandes grupos y submenús, con favoritos y recientes.
+- **Los objetos ya presentes** se pueden seleccionar, mover, girar, fijar, ocultar y restaurar. Solo objetos con entidad propia: ni edificios ni decorado fijo.
+- **Escenas**: guardar, cargar, exportar e importar, incluidos tus cambios a objetos del juego.
+- **Carrera**: coloca la salida y los puntos de control y corre.
+- Pulsa `H` en el editor para ver los controles.
 
-Su spooner vuela una cámara libre y arrastra con el ratón; este es a la manera del menú — los objetos son los mismos, hechos por las mismas tareas de creación, mostrados y guardados igual.
+### Mods
+
+- `Spawn de vehiculo → Vehículos de mods`: aparece cuando se encuentran vehículos de mods, un botón por cada uno. `Spawn de vehiculo → Escribir un nombre de modelo` genera cualquier modelo.
+- CptnTrainer funciona junto a [VISE](https://github.com/letilav0/VISE) pero no lo incluye: instala VISE aparte para los mods que lo necesiten. El trainer solo lee los archivos de los mods y nunca los desactiva.
+- El menú de VISE (`vise-menu.asi`) choca con CptnTrainer: se mueve a `plugins\.disabled` y la desinstalación lo restaura.
 
 ### Sandbox
 
@@ -379,6 +390,18 @@ CptnTrainer se apoya en el trabajo de:
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — la investigación del taller de tuning y la creación de objetos de la que se porta el Spooner.
 - **[Save Garage](https://github.com/NotHGM/save-garage) y [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — los datos verificados de presets de vehículos especiales (GPL-3.0).
 - **[Palmshift](https://github.com/Piixell/Palmshift)** — las valoraciones de rendimiento de vehículos ajustadas por la comunidad.
+
+## Compilar
+
+Ejecuta `CptnTrainer-src\BUILD ALL.cmd` en Windows (Rust MSVC, Git, herramientas C++ y CMake de Visual Studio). Detalles en [CONTRIBUTING](CONTRIBUTING.md) y [ARCHITECTURE](ARCHITECTURE.md).
+
+## Contribuir
+
+Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de abrir una pull request.
+
+## Licencia
+
+[GNU AGPL v3 con condiciones de atribución adicionales](LICENSE).
 
 ## Comentarios
 
