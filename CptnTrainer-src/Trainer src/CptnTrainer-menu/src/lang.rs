@@ -1536,6 +1536,10 @@ lang!(tr_tr,
     "Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove." => "Yalnızca enjekte edilen sürümde (CptnTrainer.dll); bağımsız çalışma zamanında kaldırılacak bir şey yok.",
     "Search: {}_" => "Ara: {}_",
     "Search: {}" => "Ara: {}",
+    "EMOTES LOCKER" => "EMOTE LOCKER",
+    "STOP EMOTE" => "EMOTE'U DURDUR",
+    "Nothing saved yet: use Save position first." => "Henüz kayıtlı konum yok: önce konumu kaydet.",
+    "The player's heading is not known." => "Oyuncunun yönü bilinmiyor.",
 );
 
 lang!(fr,

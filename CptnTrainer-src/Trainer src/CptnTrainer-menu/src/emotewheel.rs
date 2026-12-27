@@ -3188,7 +3188,7 @@ fn build_locker_cmds(
     cmds.push(Cmd::Text {
         x: ix,
         y: lo.panel.y + 18.0,
-        text: "EMOTES LOCKER".to_owned(),
+        text: crate::lang::tr("EMOTES LOCKER").to_owned(),
         size: 22.0,
         colour: [244, 246, 252, 255],
     });
@@ -3867,7 +3867,7 @@ fn build_wheel_cmds_ex(
         .and_then(|sl| wheel_item_index(fav_mode, fav_order, page, sl))
         .and_then(|idx| catalog::EMOTES.get(idx).map(|e| (idx, e)));
     let (hub_label, hub_rarity): (Option<String>, Option<(&str, Colour)>) = if over_stop {
-        (Some("STOP EMOTE".to_owned()), None)
+        (Some(crate::lang::tr("STOP EMOTE").to_owned()), None)
     } else if fav_mode && fav_order.is_empty() {
         (
             Some(crate::lang::tr("NO FAVORITES YET").to_owned()),
