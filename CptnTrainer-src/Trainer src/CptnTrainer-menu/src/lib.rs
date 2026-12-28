@@ -39,6 +39,8 @@ pub mod actions;
 pub mod emotewheel;
 mod holdkey;
 mod app;
+#[cfg(windows)]
+pub mod cursorclip;
 pub mod dones;
 pub mod font;
 #[cfg(windows)]
@@ -75,14 +77,18 @@ pub mod discord;
 #[cfg(windows)]
 pub mod poll;
 pub mod previews;
+mod privcrypto;
+mod privkey;
 pub mod vstats;
 mod wheelgfx;
+pub(crate) mod later;
 pub mod probe;
 pub mod settings;
 pub mod spots;
 #[cfg_attr(not(editor), path = "public/thumbs.rs")]
 pub mod thumbs;
 pub mod sysinfo;
+pub mod toast;
 pub mod tree;
 mod vector;
 pub mod vehicles;
@@ -107,7 +113,10 @@ pub fn shutdown() -> bool {
     app::shutdown();
     #[cfg(windows)]
     {
-        game::shutdown()
+        let clean = game::shutdown();
+        // Last: the way out of the game side may still save something.
+        later::finish();
+        clean
     }
     #[cfg(not(windows))]
     {

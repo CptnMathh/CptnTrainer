@@ -37,11 +37,21 @@
 
 use std::sync::OnceLock;
 
-const CARD_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/card.txt"));
-const WAND_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/wand.txt"));
-const UNIQUE_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/uniquevehicle.txt"));
-const SHOP_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/easyvicecityshop.txt"));
-const EASTER_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/eastereggs.txt"));
+fn card_data() -> &'static str {
+    crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/card.txt.enc")))
+}
+fn wand_data() -> &'static str {
+    crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/wand.txt.enc")))
+}
+fn unique_data() -> &'static str {
+    crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/uniquevehicle.txt.enc")))
+}
+fn shop_data() -> &'static str {
+    crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/easyvicecityshop.txt.enc")))
+}
+fn easter_data() -> &'static str {
+    crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/eastereggs.txt.enc")))
+}
 
 /// One spot: its name and place (x, y, z), in file order.
 #[derive(Clone, Debug)]
@@ -88,11 +98,11 @@ fn list(which: &str) -> &'static [Spot] {
     static LISTS: OnceLock<std::collections::HashMap<&'static str, Vec<Spot>>> = OnceLock::new();
     let lists = LISTS.get_or_init(|| {
         [
-            ("card", parse(CARD_DATA)),
-            ("wand", parse(WAND_DATA)),
-            ("unique", parse(UNIQUE_DATA)),
-            ("shop", parse(SHOP_DATA)),
-            ("easter", parse(EASTER_DATA)),
+            ("card", parse(card_data())),
+            ("wand", parse(wand_data())),
+            ("unique", parse(unique_data())),
+            ("shop", parse(shop_data())),
+            ("easter", parse(easter_data())),
         ]
         .into_iter()
         .collect()

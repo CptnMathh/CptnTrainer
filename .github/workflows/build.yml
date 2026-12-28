@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,3 +27,16 @@ jobs:
       - name: Menu tests
         working-directory: CptnTrainer-src/Trainer src/CptnTrainer-menu
         run: cargo test
+      - name: Stage the release binaries
+        run: |
+          mkdir release
+          copy "CptnTrainer-src\Trainer src\target\release\CptnTrainer.dll" release\
+          copy "CptnTrainer-src\DLL Injector\target\release\CptnTrainer-Injector.exe" release\
+          if (Test-Path "CptnTrainer-src\DLL Injector\target\release\CptnTrainer_Injector.pdb") {
+            copy "CptnTrainer-src\DLL Injector\target\release\CptnTrainer_Injector.pdb" release\
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-binaries
+          path: release/
+          retention-days: 14

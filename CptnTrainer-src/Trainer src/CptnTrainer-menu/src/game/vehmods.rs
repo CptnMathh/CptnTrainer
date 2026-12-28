@@ -15,8 +15,8 @@
 //! its slots and fit parts, because the fitting natives are unreliable
 //! from a plugin.
 //!
-//! Every call goes through the vehguard — the vectored-exception
-//! equivalent of their `__try/__except` — and every function's first
+//! Every call goes through the vehguard — the same
+//! `__try/__except` as theirs — and every function's first
 //! twenty bytes are checked against the reference build before it is
 //! ever called: the same discipline as the bank deposit. A signature
 //! that does not match means the game is not the build the research
@@ -428,13 +428,16 @@ mod tests {
 
     /// The signatures are the reference binary's own bytes — the test
     /// opens the real executable the way the deposit's test does, so a
-    /// mistyped byte is caught here, never in the game. Ignored unless
-    /// the binary is where the development machine keeps it.
+    /// mistyped byte is caught here, never in the game. Ignored: it
+    /// needs that executable, named by `CPTNTRAINER_TEST_GAME`.
     #[test]
     #[ignore]
     fn the_mod_shop_signatures_match_the_real_build() {
-        let path = r"E:\GTA 6\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe";
-        let data = std::fs::read(path).expect("the reference binary");
+        let Ok(path) = std::env::var("CPTNTRAINER_TEST_GAME") else {
+            eprintln!("CPTNTRAINER_TEST_GAME is not set: nothing checked");
+            return;
+        };
+        let data = std::fs::read(&path).expect("the reference binary");
         // The PE section walk, minimal: enough to map rvs.
         let pe = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
         let nsec = u16::from_le_bytes(data[pe + 6..pe + 8].try_into().unwrap()) as usize;

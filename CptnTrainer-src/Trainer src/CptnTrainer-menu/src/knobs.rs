@@ -40,6 +40,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 /// An `f32` in an atomic.
 pub struct F32(AtomicU32);
@@ -66,6 +67,8 @@ pub const SHOT: u32 = 2;
 pub const LUA_DRAW: u32 = 4;
 /// [`work`]: a picture of an object or a menu entry is asked for.
 pub const THUMB: u32 = 8;
+/// [`work`]: the message corner (`crate::toast`) has something to draw.
+pub const NOTE_DRAW: u32 = 16;
 
 /// What a present has to do for the menu: 0 while it is closed and no
 /// screenshot is asked for, so that such a present pays this one load.
@@ -505,32 +508,20 @@ fn take_visual(doc: &crate::settings::Settings, visual: usize) {
     MENU_SIDE.store(side.to_bits(), Ordering::Relaxed);
 }
 
-/// A transient note the game side posts for the HUD (an async action's
-/// outcome, like a weapon grant that ended): shown for a few seconds.
-static NOTICE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
-
-/// Shows `text` as a HUD note for a few seconds.
+/// Tells the player `text` in the message corner (an async action's outcome,
+/// like a weapon grant that ended). See [`crate::toast`].
 pub fn show_notice(text: impl Into<String>) {
-    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((std::time::Instant::now(), text.into()));
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Info, text);
 }
 
-/// Drops the HUD note now — a grant that looked refused but ended up
-/// succeeding must not leave its warning on screen.
-pub fn clear_notice() {
-    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+/// [`show_notice`] for what was refused or failed: a red card.
+pub fn show_error(text: impl Into<String>) {
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Error, text);
 }
 
-/// The note to show now, if it is still fresh.
-pub fn notice() -> Option<String> {
-    let mut slot = NOTICE.lock().unwrap_or_else(|e| e.into_inner());
-    match slot.as_ref() {
-        Some((at, text)) if at.elapsed() < std::time::Duration::from_secs(6) => Some(text.clone()),
-        _ => {
-            *slot = None;
-            None
-        }
-    }
+/// [`show_notice`] for something still on its way.
+pub fn show_wait(text: impl Into<String>) {
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Wait, text);
 }
 
 /// A screenshot of the next frame, to be saved at this path.
@@ -751,6 +742,16 @@ mod tests {
     }
 
     #[test]
+    fn a_fast_mouse_does_not_cut_the_handback_short() {
+        use super::*;
+        // Many moves at once, as a 1000 Hz mouse makes them.
+        assert!(!handback_over(500, Duration::from_millis(12), false));
+        assert!(handback_over(500, Duration::from_millis(300), false));
+        assert!(!handback_over(3, Duration::from_secs(5), false));
+        assert!(!handback_over(500, Duration::from_secs(5), true));
+    }
+
+    #[test]
     fn a_key_kept_from_the_title_is_remembered_as_such() {
         use super::*;
         // Codes no key uses: the view is shared with the other tests.
@@ -874,10 +875,7 @@ pub const LAYOUT_NOVA: usize = 3;
 #[cfg(not(visuals))]
 pub const LAYOUT_NOVA: usize = 255;
 
-/// The visual of a first run.
-#[cfg(visuals)]
-pub const DEFAULT_LAYOUT: usize = LAYOUT_NOVA;
-#[cfg(not(visuals))]
+/// The visual of a first run: New, in every build.
 pub const DEFAULT_LAYOUT: usize = LAYOUT_PC;
 
 /// Whether the menu's text entry is taking typed keys: the input hooks
@@ -945,13 +943,70 @@ pub fn editor_cursor() -> bool {
         && work() & DRAW == 0
 }
 
-/// Whether the mouse is the trainer's: the New PC menu is open, the
-/// editor's pointer is free, or the Emote Wheel is open.
-pub fn mouse_ours() -> bool {
+/// Whether a screen of the trainer asks for the mouse: the New PC menu is
+/// open, the editor's pointer is free, or the Emote Wheel is open.
+fn mouse_claimed() -> bool {
     pc_open()
         || editor_cursor()
         || crate::emotewheel::wheel_open()
         || crate::emotewheel::locker_open()
+}
+
+/// Whether the mouse is the trainer's: claimed, and not handed back to the
+/// title ([`mouse_handback`]).
+pub fn mouse_ours() -> bool {
+    mouse_claimed() && !mouse_handback()
+}
+
+/// The title lost the focus, or has only just got it back: the mouse is
+/// left alone, so the click that brings the title back reaches it, and it
+/// takes the mouse up again on real movement before the trainer keeps it.
+static HANDBACK: AtomicBool = AtomicBool::new(false);
+/// The moves the mouse hook saw since the title came back to the front.
+static BACK_MOVES: AtomicU32 = AtomicU32::new(0);
+/// Enough moves for the title to have the mouse in hand again.
+const BACK_MOVES_ENOUGH: u32 = 12;
+/// When the title came back to the front, `None` while it is not.
+static BACK_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// The least time the title keeps the mouse: a fast mouse makes
+/// [`BACK_MOVES_ENOUGH`] moves in a few milliseconds.
+const BACK_TIME_ENOUGH: Duration = Duration::from_millis(300);
+
+pub fn mouse_handback() -> bool {
+    HANDBACK.load(Ordering::Relaxed)
+}
+
+/// One mouse move, told by the low-level mouse hook.
+pub fn note_mouse_move() {
+    if mouse_handback() {
+        BACK_MOVES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The overlay's every beat: `front` is whether the title has the focus.
+pub fn handback_beat(front: bool) {
+    if !front {
+        HANDBACK.store(true, Ordering::Relaxed);
+        BACK_MOVES.store(0, Ordering::Relaxed);
+        *BACK_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return;
+    }
+    if !mouse_handback() {
+        return;
+    }
+    // The click that brought the title back ends before the mouse is kept.
+    let held = (0..5u8).any(|bit| ll_button(bit) == Some(true));
+    let since = BACK_AT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Instant::now).elapsed();
+    // Nothing of the trainer wants the mouse: nothing to wait for.
+    if !mouse_hook_wanted() || handback_over(BACK_MOVES.load(Ordering::Relaxed), since, held) {
+        HANDBACK.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Whether the title has had the mouse long enough: moves seen, time since
+/// it came back, and no button still held.
+fn handback_over(moves: u32, since: Duration, held: bool) -> bool {
+    moves >= BACK_MOVES_ENOUGH && since >= BACK_TIME_ENOUGH && !held
 }
 
 /// Whether the low-level mouse hook must run: the mouse is the trainer's,
@@ -960,7 +1015,7 @@ pub fn mouse_ours() -> bool {
 /// never shows it down, and only the hook's view tells a hold from a tap.
 /// It swallows nothing then; `mouse_ours` alone decides that.
 pub fn mouse_hook_wanted() -> bool {
-    mouse_ours() || (crate::spooner::editor_on() && work() & DRAW == 0)
+    mouse_claimed() || (crate::spooner::editor_on() && work() & DRAW == 0)
 }
 
 /// The keyboard layout chosen: 0 the one Windows uses, 1 AZERTY, 2 QWERTY.

@@ -89,7 +89,7 @@ Aşağıdaki tüm ekranlar trainer'ın kendi menü koduyla, temsili bir arka pla
 
 ## Genel Bakış
 
-CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 110 MB).
+CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 50 MB).
 
 - Değiştirilecek oyun dosyası yok.
 - Enjeksiyon hiçbir oyun dosyasını değiştirmez; **KUR** yalnızca runner klasörüne dosya ekler, **KALDIR** onları kaldırır.
@@ -101,7 +101,7 @@ CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan
 
 ## Kullanım
 
-0. `CptnTrainer-Injector.exe` dosyasını istediğiniz yere koyun — ihtiyacınız olan tek dosya budur (yaklaşık 110 MB: trainer içine gömülüdür, indirilecek ya da yanında tutulacak ayrı bir `.dll` yoktur). Yanında eski bir `CptnTrainer.dll` varsa silin: exe'nin yanındaki `.dll`, gömülü trainer'a göre önceliklidir.
+0. `CptnTrainer-Injector.exe` dosyasını istediğiniz yere koyun — ihtiyacınız olan tek dosya budur (yaklaşık 50 MB: trainer içine gömülüdür, indirilecek ya da yanında tutulacak ayrı bir `.dll` yoktur). Yanında eski bir `CptnTrainer.dll` varsa silin: exe'nin yanındaki `.dll`, gömülü trainer'a göre önceliklidir.
 1. `CptnTrainer-Injector.exe` dosyasını çalıştırın.
 2. Ok tuşlarıyla çalışan oyun işlemini seçin.
 3. Trainer'ı enjekte etmek için `Enter` tuşuna basın.
@@ -260,7 +260,7 @@ Aracınız için her şey tek bir alt menüde:
 - **Yıkılmaz araç** — hepsi bir arada koruma: etkinken araç sürekli onarılır (kaporta, parçalar), temizlenir (kir, çıkartmalar, ıslaklık), motor/gövde/benzin sağlığı tam tutulur ve her saniye yeniden yenilmez olarak işaretlenir — gerçekten fabrika çıkışı gibi kalır ve açtıktan *sonra* bindiğiniz araca bile uygulanır.
 - **Takip cihazını kaldır** — içinde veya yanında bulunduğunuz arabadan hırsızlık önleme takip cihazını söker: arabayı tutmak veya satmak size kalmış.
 - **Azami hızı aç** — basit bir AÇIK/KAPALI: açıkken aracın azami hız sınırını on katına çıkarır — fiilen sınırsız — sürekli uygulanır, yani her yeni araca sizi takip eder; kapalıyken oyunun kendi sınırını tek seferde geri yükler.
-- **Hız artışı** — gerçek seçenekli ivme çarpanı: Kapalı / x1.5 / x2 / x3 / x5, azami hız sınırından bağımsız. Dilediğiniz gibi birleştirin: etkili ama sınırlı veya roket gibi.
+- **Hız artışı** — gerçek seçenekli ivme çarpanı: Kapalı / x1.5 / x2 / x3 / x5 / x10 / x25 / x50, azami hız sınırından bağımsız. Dilediğiniz gibi birleştirin: etkili ama sınırlı veya roket gibi.
 - **Nitro, Emniyet kemeri, Sınırsız yakıt, Lastikler asla patlamaz**.
 - **Drift lastikleri ve Drift seviyesi** — ayarlanabilir şiddette, destekleyen araçlar için arcade drift sürüşü.
 - **En yakın aracı getir** — 60 m içindeki en yakın araç, tekerlekleri üzerinde, önünüze taşınır.
@@ -302,7 +302,7 @@ Ek seçenekler:
 - **Trafik ve yaya yoğunlukları, kaydırıcılarla** — boş sokaklardan kalabalığın iki katına, yedi adımda (Yok / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), sadece açık kapalı yerine.
 - **Trafiği dondur / yayaları dondur** — çevrenizdeki her araç (ya da yaya) olduğu yere sabitlenir; kendi aracınız, yolcuları ve korumalarınız asla donmaz, kapalı her şeyi serbest bırakır.
 - **Ayarlanabilir yerçekimi** — Normal, Düşük, Çok düşük ya da Yok, her şey için (ay yerçekimi kendi hazır ayarı olarak kalır).
-- **Deniz seviyesi** — okyanusun kendisi dokuz adımda yükseltilip alçaltılır, karadan -50 m altına ya da şehrin +120 m üstüne, kapatınca aynen geri yüklenir.
+- **Deniz seviyesi** — okyanusun kendisi dokuz adımda yükseltilip alçaltılır, -10 m ile +40 m arasında, kapatınca aynen geri yüklenir.
 - Ay yerçekimi.
 - Haritayı aç.
 - Ek dünya seçenekleri.
@@ -399,7 +399,7 @@ Trainer menüsü ve overlay panelleri, desteklenen ekran yakalama yöntemlerinin
 
 Sade ve dürüst bir injector:
 
-- Tek dosya: trainer `CptnTrainer-Injector.exe` içine gömülüdür (yaklaşık 110 MB); kopyalanacak, taşınacak ya da birlikte tutulacak başka bir şey yoktur.
+- Tek dosya: trainer `CptnTrainer-Injector.exe` içine gömülüdür (yaklaşık 50 MB); kopyalanacak, taşınacak ya da birlikte tutulacak başka bir şey yoktur.
 - Exe'nin yanında bırakılan bir `CptnTrainer.dll`, gömülü trainer yerine kullanılır (bir derlemeyi denemek için kullanışlıdır); log hangisinin yüklendiğini tam olarak söyler, bu yüzden eski bir kopya fark edilmeden kalmaz. Gömülü trainer'a dönmek için silin.
 - `↑ / ↓` ile çalışan oyun işlemini seçin, enjekte etmek için `Enter` tuşuna basın.
 - Yalnızca görünür uygulama pencereleri listelenir; sistem ve arka plan işlemleri dışarıda bırakılır.

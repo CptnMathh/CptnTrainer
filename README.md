@@ -91,7 +91,7 @@ Every screen below is drawn by the trainer's own menu code, on a stand-in backdr
 
 ## Overview
 
-CptnTrainer is a standalone injector — a single `.exe` (about 110 MB) that carries the trainer inside it, loads it into a running game and opens a full menu directly inside the game.
+CptnTrainer is a standalone injector — a single `.exe` (about 50 MB) that carries the trainer inside it, loads it into a running game and opens a full menu directly inside the game.
 
 - No game files to modify.
 - Injecting changes no file of the game; **Install** adds files to the runner's folder only, and **Uninstall** removes them.
@@ -103,7 +103,7 @@ CptnTrainer is a standalone injector — a single `.exe` (about 110 MB) that car
 
 ## Usage
 
-0. Put `CptnTrainer-Injector.exe` anywhere you like — it is the only file you need (about 110 MB: the trainer is built into it, there is no separate `.dll` to download or keep beside it). If an older `CptnTrainer.dll` lies next to it, delete it: a `.dll` beside the exe wins over the built-in trainer.
+0. Put `CptnTrainer-Injector.exe` anywhere you like — it is the only file you need (about 50 MB: the trainer is built into it, there is no separate `.dll` to download or keep beside it). If an older `CptnTrainer.dll` lies next to it, delete it: a `.dll` beside the exe wins over the built-in trainer.
 1. Run `CptnTrainer-Injector.exe`.
 2. Select the running game process using the arrow keys.
 3. Press `Enter` to inject the trainer.
@@ -162,7 +162,7 @@ Built-in tools:
 
 - **Search** — `Ctrl+F` searches every cheat, vehicle, weapon and place from anywhere.
 - **Favourites** — star any row with `H`, the pad's right-stick click or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
-- **Four layouts** — **Nexus** (the default: a large panel with a sidebar, preview pictures, catalogue grids, sliders and a detail card, fully usable with mouse, keyboard or pad), **Old** (the classic list), **Horizon** (no window: tabs across the screen, rows hung below the chosen one and a detail card, made for the pad — `LB`/`RB` or `PgUp`/`PgDn` change tab) and **New** (the PC panel). Pick one in `Settings → Menu look → Visual`. *(Nexus and Horizon: official builds only.)*
+- **Four layouts** — **Nexus** (a large panel with a sidebar, preview pictures, catalogue grids, sliders and a detail card, fully usable with mouse, keyboard or pad), **Old** (the classic list), **Horizon** (no window: tabs across the screen, rows hung below the chosen one and a detail card, made for the pad — `LB`/`RB` or `PgUp`/`PgDn` change tab) and **New** (the default: the PC panel). Pick one in `Settings → Menu look → Visual`. *(Nexus and Horizon: official builds only.)*
 - **Deep customization** — colour themes, menu size, row density, opacity, banner, toggle style, and a picture-size slider (50–300%) with a live preview.
 - **High-definition pictures** — vehicles, weapons, NPC portraits and animals rendered from full-resolution sources, sharp even at large sizes.
 - **Ten languages** — the entire menu (pages, buttons, toggles, help texts, choice values) in English, French, Spanish, Turkish, Simplified Chinese, Traditional Chinese, German, Portuguese, Russian and Arabic. Icons never change with the language.
@@ -262,7 +262,7 @@ Everything for your ride in one submenu:
 - **Car indestructible** — the all-in-one protection: while active, the vehicle is continuously repaired (bodywork, parts), cleaned (dirt, decals, wetness), kept at full engine/body/petrol health and re-flagged invincible every second — it genuinely stays factory-new, and it applies even to a vehicle you enter *after* turning it on.
 - **Remove tracker** — strips the anti-theft tracker from the car you are in or next to: it is yours to keep or sell.
 - **Unlock Top speed** — a simple ON/OFF: on multiplies the vehicle's top-speed cap by ten — effectively uncapped — applied continuously, so it follows you into every new vehicle; off restores the game's own cap in one pass.
-- **Speed boost** — acceleration multiplier with real choice: Off / x1.5 / x2 / x3 / x5, independent of the top-speed cap. Combine them your way: punchy but capped, or rocket ship.
+- **Speed boost** — acceleration multiplier with real choice: Off / x1.5 / x2 / x3 / x5 / x10 / x25 / x50, independent of the top-speed cap. Combine them your way: punchy but capped, or rocket ship.
 - **Nitro, Seatbelt, Infinite fuel, Tyres never burst**.
 - **Drift tyres & Drift Level** — arcade drift handling with a tunable intensity, for the vehicles that accept it.
 - **Bring nearest vehicle** — the closest vehicle within 60 m is moved in front of you, on its wheels.
@@ -270,7 +270,7 @@ Everything for your ride in one submenu:
 - **Tear doors off** — every door ripped away, one press.
 - **Brake power** — the brakes bite harder: Stock / x2 / x3 / Instant, the deceleration scaled per frame.
 - **Weightless, No collision, Opacity, Steering bias** — the physics toggles: a floating car, a ghost car, a transparent one, or one that pulls to one side.
-- **Spawn inside** — after a vehicle spawns you are put straight into the driver's seat.
+- **Spawn inside** — after a vehicle spawns you are put straight into the driver's seat. Off by default.
 - **Summon last vehicle** — your last driven vehicle teleports in front of you, settling on its wheels. **Hop into nearest vehicle** — straight into the driver's seat of the closest one within 100 m. **Dirt level & Lock doors** — the care controls: how filthy the car looks, and whether its doors stay locked.
 
 ### Teleport
@@ -304,7 +304,7 @@ Additional options:
 - **Traffic and pedestrian densities, as sliders** — from empty streets to double the usual crowds, in seven steps (None / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), instead of only on and off.
 - **Freeze traffic / freeze peds** — every vehicle (or pedestrian) around you is pinned where it is; your own vehicle, its passengers and your bodyguards are never frozen, and off lets everything go again.
 - **Adjustable gravity** — Normal, Low, Very low or None, for everything in the world (moon gravity stays as its own preset).
-- **Sea level** — the ocean itself raised or lowered in nine steps, from -50 m under the land to +120 m over the city, restored exactly when turned off.
+- **Sea level** — the ocean itself raised or lowered in nine steps, from -10 m to +40 m, restored exactly when turned off.
 - Moon gravity.
 - Reveal map.
 - Additional world options.
@@ -401,7 +401,7 @@ The trainer menu and overlay panels are excluded from supported screen-capture m
 
 A plain, honest injector:
 
-- One file only: the trainer is embedded in `CptnTrainer-Injector.exe` (about 110 MB), so there is nothing else to copy, move or keep together.
+- One file only: the trainer is embedded in `CptnTrainer-Injector.exe` (about 50 MB), so there is nothing else to copy, move or keep together.
 - A `CptnTrainer.dll` left beside the exe is used instead of the built-in trainer (handy to test a build); the log says exactly which one was loaded, so a stale copy never goes unnoticed. Delete it to go back to the built-in trainer.
 - Select the running game process using `↑ / ↓`, press `Enter` to inject.
 - Only visible application windows are listed; system and background processes are excluded.

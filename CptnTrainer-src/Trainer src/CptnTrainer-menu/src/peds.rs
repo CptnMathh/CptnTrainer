@@ -45,7 +45,7 @@ static MODELS: OnceLock<Vec<Model>> = OnceLock::new();
 /// Every row in the bundled list, parsed once at startup.
 pub fn all() -> &'static [Model] {
     MODELS.get_or_init(|| {
-        include_str!(concat!(env!("OUT_DIR"), "/peds.txt"))
+        crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/peds.txt.enc")))
             .lines()
             .filter_map(|line| {
                 let line = line.trim();
@@ -75,14 +75,22 @@ pub fn find(key: u64) -> Option<&'static Model> {
     all().iter().find(|model| model.key == key)
 }
 
-mod npc_display {
-    include!(concat!(env!("OUT_DIR"), "/npc_display.inc"));
+/// `model<TAB>display name` lines, one per community-known model
+/// (grandtheft.gg) — parsed once.
+fn npc_display() -> &'static [(&'static str, &'static str)] {
+    static NPC_DISPLAY: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+    NPC_DISPLAY.get_or_init(|| {
+        crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/npc_display.inc.enc")))
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .collect()
+    })
 }
 
 /// The proper character name for a model, when the community sites know
 /// the person behind the kit name (grandtheft.gg).
 pub fn npc_display_name(model: &str) -> Option<&'static str> {
-    npc_display::NPC_DISPLAY
+    npc_display()
         .iter()
         .find(|(m, _)| *m == model)
         .map(|(_, n)| *n)

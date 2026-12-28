@@ -102,6 +102,33 @@ pub const SCHEMA_VERSION: i64 = 2;
 /// newer build's keys survive an older build's save.
 pub struct Settings {
     doc: Table,
+    /// The file is there but could not be read (another program holds it):
+    /// this document is a stand-in and must never be saved over it.
+    unread: bool,
+}
+
+/// Reads a settings file. A lock held for an instant (an antivirus, a
+/// cloud backup) is waited out; `NotFound` answers at once.
+fn read_file(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound && tries < 4 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            read => return read,
+        }
+    }
+}
+
+/// A name for a corrupt file that takes no earlier backup's place.
+fn corrupt_name(path: &std::path::Path) -> PathBuf {
+    let first = path.with_file_name("CptnTrainer-Setting.corrupt.bak");
+    std::iter::once(first.clone())
+        .chain((2..100).map(|n| path.with_file_name(format!("CptnTrainer-Setting.corrupt-{n}.bak"))))
+        .find(|name| !name.exists())
+        .unwrap_or(first)
 }
 
 /// Serializes competing writers: the menu thread and the game thread
@@ -109,32 +136,71 @@ pub struct Settings {
 /// the loser's edit.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// A reader was given the defaults because the file did not open: the live
+/// values are no longer the player's, and [`save_current`] must not write
+/// them all over the file. Single settings are still written through.
+static BLIND: AtomicBool = AtomicBool::new(false);
+
 impl Settings {
     /// An empty document — every read falls back to its default.
     pub fn empty() -> Settings {
-        Settings { doc: Table::new() }
+        Settings::of(Table::new())
+    }
+
+    fn of(doc: Table) -> Settings {
+        Settings { doc, unread: false }
+    }
+
+    /// The stand-in for a file that is there and does not open: its reads
+    /// answer the defaults and [`Settings::save`] refuses it.
+    fn stand_in(why: &std::io::Error) -> Settings {
+        crate::logfile::note("settings: ", &format!("the file does not open, nothing is saved over it: {why}"));
+        Settings { doc: Table::new(), unread: true }
     }
 
     /// The settings file, migrated if needed. Three doors: the TOML is
     /// there, it parses — corrupt files step aside as `.corrupt.bak`
     /// instead of dying with everything in them. Only the legacy flat
     /// file is there, it converts once and steps aside as `.bak`.
-    /// Nothing, an empty document.
+    /// Nothing, an empty document. A file that is there but does not open
+    /// is a fourth case: the defaults, never written over it.
     pub fn load() -> Settings {
+        let settings = Settings::open();
+        if settings.unread {
+            BLIND.store(true, Ordering::Relaxed);
+        }
+        settings
+    }
+
+    /// [`Settings::load`] for the writers, which put back what they read.
+    fn open() -> Settings {
         let path = settings_file();
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            match text.parse::<Table>() {
-                Ok(doc) => return Settings { doc },
-                Err(why) => {
-                    let aside = path.with_file_name("CptnTrainer-Setting.corrupt.bak");
-                    let _ = std::fs::rename(&path, &aside);
-                    crate::logfile::note("settings: ", &format!("the file does not read, set aside: {why}"));
-                    return Settings::empty();
+        match read_file(&path) {
+            Ok(bytes) => {
+                let parsed = String::from_utf8(bytes)
+                    .map_err(|why| why.to_string())
+                    .and_then(|text| text.parse::<Table>().map_err(|why| why.to_string()));
+                match parsed {
+                    Ok(doc) => return Settings::of(doc),
+                    Err(why) => {
+                        if let Err(stuck) = std::fs::rename(&path, corrupt_name(&path)) {
+                            return Settings::stand_in(&stuck);
+                        }
+                        crate::logfile::note("settings: ", &format!("the file does not read, set aside: {why}"));
+                        return Settings::empty();
+                    }
                 }
             }
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => return Settings::stand_in(&why),
+            Err(_) => {}
         }
         let legacy = legacy_file();
-        if let Ok(text) = std::fs::read_to_string(&legacy) {
+        let old = match read_file(&legacy) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => return Settings::stand_in(&why),
+            Err(_) => None,
+        };
+        if let Some(text) = old {
             let pairs: Vec<(String, String)> = text
                 .lines()
                 .filter(|line| !line.trim_start().starts_with('#'))
@@ -144,7 +210,7 @@ impl Settings {
                 })
                 .collect();
             let doc = migrate_legacy(&pairs);
-            let settings = Settings { doc };
+            let settings = Settings::of(doc);
             settings.save();
             let aside = legacy.with_file_name("CptnTrainer-Setting.txt.bak");
             let _ = std::fs::rename(&legacy, &aside);
@@ -295,6 +361,9 @@ impl Settings {
     /// then the rename — a crash mid-write can never truncate the real
     /// file.
     pub fn save(&self) {
+        if self.unread {
+            return;
+        }
         let path = settings_file();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -344,7 +413,7 @@ fn replace_file(tmp: &PathBuf, path: &PathBuf) {
 /// atomically saved — serialized against every other writer.
 pub fn write_through(f: impl FnOnce(&mut Settings)) {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut settings = Settings::load();
+    let mut settings = Settings::open();
     f(&mut settings);
     settings.save();
 }
@@ -597,7 +666,11 @@ pub fn migrate_legacy(pairs: &[(String, String)]) -> Table {
 /// the document is loaded first, managed paths overwritten.
 pub fn save_current() {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut s = Settings::load();
+    if BLIND.load(Ordering::Relaxed) {
+        crate::logfile::note("settings: ", "not saved: the file did not open when it was read");
+        return;
+    }
+    let mut s = Settings::open();
     let (top, side) = crate::knobs::menu_pos();
     s.set("menu.top", integer(top as i64));
     s.set("menu.side", integer(side as i64));
@@ -651,8 +724,12 @@ pub fn save_current() {
         // Only the black bars off-switch persists: the other cheats
         // (fast run, super strength, the skips, hiding the hud) are
         // session-only — no surprises at the next start.
-        s.set("kept.no_bars", boolean(crate::game::kept_toggles()[5]));
-        crate::game::extra_saves(&mut s);
+        // With the trainer's switch off the live values are all off: the
+        // file keeps what comes back with it.
+        if crate::game::kept_live() {
+            s.set("kept.no_bars", boolean(crate::game::kept_toggles()[5]));
+            crate::game::extra_saves(&mut s);
+        }
     }
     s.set("input.rec_fps", integer(crate::knobs::rec_fps() as i64));
     s.save();
@@ -709,7 +786,7 @@ mod tests {
         );
         let text = s.serialize();
         let back = text.parse::<toml::Table>().expect("the serialized document parses");
-        let s2 = Settings { doc: back };
+        let s2 = Settings::of(back);
         assert_eq!(s2.integer("menu.top"), Some(-24));
         assert_eq!(s2.number("menu.scale"), Some(0.8));
         assert!(s2.boolean("menu.details_panel"));
@@ -725,7 +802,7 @@ mod tests {
         s.set("bodyshape.jason.base.F9DC7B4C", super::float(0.0));
         let text = s.serialize();
         let back = text.parse::<toml::Table>().expect("hex keys parse back");
-        let s2 = Settings { doc: back };
+        let s2 = Settings::of(back);
         assert_eq!(s2.number("bodyshape.jason.base.083E8443"), Some(0.8));
         assert_eq!(s2.number("bodyshape.jason.base.F9DC7B4C"), Some(0.0));
     }
@@ -757,7 +834,7 @@ mod tests {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
         let doc = migrate_legacy(&pairs);
-        let s = Settings { doc };
+        let s = Settings::of(doc);
         assert_eq!(s.integer("menu.top"), Some(-24));
         assert_eq!(s.number("menu.scale"), Some(0.8));
         assert!(s.boolean("menu.details_panel"));
@@ -807,6 +884,29 @@ mod tests {
         assert!(!path.exists(), "the corrupt file left its place");
         let aside = path.with_file_name("CptnTrainer-Setting.corrupt.bak");
         assert!(aside.exists(), "the corrupt file is kept as a backup");
+        // A second one does not take the first one's place, and a file that
+        // is not UTF-8 is set aside the same way.
+        std::fs::write(&path, [0xff, 0xfe, b'x']).unwrap();
+        let _ = super::Settings::load();
+        assert!(!path.exists());
+        assert!(path.with_file_name("CptnTrainer-Setting.corrupt-2.bak").exists());
+        assert!(std::fs::read_to_string(&aside).unwrap().contains("not [ valid"));
+        scratch_clean();
+    }
+
+    #[test]
+    fn a_file_that_does_not_open_is_never_saved_over() {
+        let _guard = super::FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        scratch_clean();
+        // A folder in the file's place: it is there, and reading it fails.
+        let path = super::settings_file();
+        std::fs::create_dir_all(&path).unwrap();
+        let mut s = super::Settings::open();
+        assert!(s.unread);
+        s.set("menu.top", super::integer(3));
+        s.save();
+        assert!(path.is_dir());
+        assert!(!path.with_file_name("CptnTrainer-Setting.toml.tmp").exists());
         scratch_clean();
     }
 

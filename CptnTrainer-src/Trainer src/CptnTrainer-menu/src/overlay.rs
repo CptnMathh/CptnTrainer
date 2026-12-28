@@ -394,6 +394,20 @@ impl Painter {
                 }
             }
         }
+        let parts = parts(
+            boxes
+                .iter()
+                // Round letters and edges may bleed a little out of a box.
+                .map(|&(a, b, c, d, _)| {
+                    let bleed = 4 + d.saturating_sub(b).clamp(0, 200) / 4;
+                    (
+                        a.saturating_sub(x0).saturating_sub(bleed).max(0),
+                        b.saturating_sub(y0).saturating_sub(bleed).max(0),
+                        c.saturating_sub(x0).saturating_add(bleed).min(w as i32),
+                        d.saturating_sub(y0).saturating_add(bleed).min(h as i32),
+                    )
+                }),
+        );
         // There is no highlight band here: both layers share the same
         // allocation.
         let pixels = Arc::new(canvas.px);
@@ -405,10 +419,35 @@ impl Painter {
                 normal: pixels.clone(),
                 selected: pixels,
                 scale,
+                parts,
                 ..Layers::default()
             },
         })
     }
+}
+
+/// Parts a picture is described by at most.
+const PARTS: usize = 48;
+
+/// `boxes` gathered into a few rectangles that cover them all: two are
+/// joined when that adds little empty room. Two panels in opposite corners
+/// stay two small parts instead of the whole screen.
+fn parts(boxes: impl Iterator<Item = (i32, i32, i32, i32)>) -> Vec<(i32, i32, i32, i32)> {
+    let area = |(a, b, c, d): (i32, i32, i32, i32)| i64::from(c - a) * i64::from(d - b);
+    let join = |p: (i32, i32, i32, i32), q: (i32, i32, i32, i32)| {
+        (p.0.min(q.0), p.1.min(q.1), p.2.max(q.2), p.3.max(q.3))
+    };
+    let mut out: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for new in boxes.filter(|b| b.2 > b.0 && b.3 > b.1) {
+        // What joining costs: the pixels neither rectangle had.
+        let waste = |part: &(i32, i32, i32, i32)| area(join(*part, new)) - area(*part) - area(new);
+        let best = out.iter().enumerate().map(|(i, p)| (waste(p), i)).min();
+        match best {
+            Some((waste, i)) if waste <= 16 * 1024 || out.len() >= PARTS => out[i] = join(out[i], new),
+            _ => out.push(new),
+        }
+    }
+    out
 }
 
 /// `text` cut with "…" to fit `room` pixels, and its width.
@@ -449,38 +488,61 @@ struct Current {
     from: Option<(Vec<Cmd>, u32)>,
 }
 
-static CURRENT: Mutex<Current> = Mutex::new(Current {
-    version: 0,
-    painted: None,
-    from: None,
-});
+static CURRENT: Mutex<Current> = Mutex::new(Current::NONE);
+/// The message corner's own picture: it goes over the menu, the rest under.
+static NOTES: Mutex<Current> = Mutex::new(Current::NONE);
+
+impl Current {
+    const NONE: Current = Current { version: 0, painted: None, from: None };
+
+    fn frame(&self) -> Option<Frame> {
+        let (layers, origin) = self.painted.clone()?;
+        Some(Frame { version: self.version, layers, origin: Some(origin) })
+    }
+}
+
 static PAINTER: Mutex<Option<Painter>> = Mutex::new(None);
 
 /// Sets what the overlay shows from the next present on: `cmds` (an empty
 /// list: nothing). Called by the mods' thread once a frame, and only paints
 /// when the list or the picture's height changed.
 pub fn publish(cmds: &[Cmd]) {
-    publish_with(cmds, height(), || system_fonts());
+    publish_with(&CURRENT, knobs::LUA_DRAW, cmds, height(), || system_fonts());
 }
 
-fn publish_with(cmds: &[Cmd], height: u32, source: impl FnOnce() -> Box<dyn FontSource + Send>) {
-    let mut now = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+/// [`publish`] for the message corner, a picture of its own.
+pub fn publish_notes(cmds: &[Cmd]) {
+    publish_with(&NOTES, knobs::NOTE_DRAW, cmds, height(), || system_fonts());
+}
+
+fn publish_with(
+    to: &Mutex<Current>,
+    bit: u32,
+    cmds: &[Cmd],
+    height: u32,
+    source: impl FnOnce() -> Box<dyn FontSource + Send>,
+) {
+    // The painter's lock is held throughout: one list at a time. The
+    // picture's own lock is not held while painting, or the window's thread
+    // would wait for it in `frame`.
+    let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
+    let current = || to.lock().unwrap_or_else(|e| e.into_inner());
     if cmds.is_empty() {
+        let mut now = current();
         if now.painted.take().is_some() || now.from.take().is_some() {
             now.version += 1;
         }
-        knobs::set_work(knobs::LUA_DRAW, false);
+        knobs::set_work(bit, false);
         return;
     }
     let cmds = &cmds[..cmds.len().min(MAX_COMMANDS)];
-    if now
+    if current()
         .from
         .as_ref()
         .is_some_and(|(c, h)| c == cmds && *h == height)
     {
         return;
     }
-    let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
     let painter = painter.get_or_insert_with(|| Painter::new(source()));
     // A panic while painting must not leave the last picture frozen over
     // the game: nothing is shown until the list changes.
@@ -489,23 +551,25 @@ fn publish_with(cmds: &[Cmd], height: u32, source: impl FnOnce() -> Box<dyn Font
     }))
     .unwrap_or_default()
     .map(|p| (Arc::new(p.layers), p.origin));
-    now.from = Some((cmds.to_vec(), height));
+    let from = Some((cmds.to_vec(), height));
+    let mut now = current();
+    now.from = from;
     now.version += 1;
     let seen = painted.is_some();
     now.painted = painted;
-    knobs::set_work(knobs::LUA_DRAW, seen);
+    knobs::set_work(bit, seen);
 }
 
 /// What a present draws for the mods, while `knobs::work()` says
 /// [`knobs::LUA_DRAW`].
 pub fn frame() -> Option<Frame> {
-    let now = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    let (layers, origin) = now.painted.clone()?;
-    Some(Frame {
-        version: now.version,
-        layers,
-        origin: Some(origin),
-    })
+    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).frame()
+}
+
+/// The message corner's picture, while `knobs::work()` says
+/// [`knobs::NOTE_DRAW`].
+pub fn notes_frame() -> Option<Frame> {
+    NOTES.lock().unwrap_or_else(|e| e.into_inner()).frame()
 }
 
 #[cfg(test)]
@@ -577,6 +641,40 @@ mod tests {
     }
 
     #[test]
+    fn everything_painted_is_inside_the_parts_and_far_panels_stay_apart() {
+        let colour = [255, 255, 255, 200];
+        let text = |x: f32, y: f32, size: f32| Cmd::Text { x, y, text: "Agj|W".into(), size, colour };
+        let cmds = [
+            rect(10.0, 10.0, 200.0, 60.0),
+            text(14.0, 12.0, 20.0),
+            text(900.0, 500.0, 90.0),
+            Cmd::RoundRect { x: 1600.0, y: 900.0, w: 200.0, h: 100.0, radius: 12.0, colour },
+            Cmd::Line { x1: 1300.0, y1: 40.0, x2: 1500.0, y2: 300.0, width: 9.0, colour },
+            Cmd::Circle { x: 300.0, y: 800.0, radius: 70.0, width: 14.0, colour },
+            Cmd::SemiCircle { x: 600.0, y: 800.0, radius: 50.0, colour },
+            Cmd::Icon { x: 1000.0, y: 100.0, size: 60.0, icon: crate::vector::Icon::Star, colour },
+        ];
+        let mut painter = Painter::new(Box::new(Dots));
+        for scale in [0.5, 1.0, 1.7] {
+            let p = painter.paint(&cmds, scale).unwrap();
+            let l = &p.layers;
+            let inside = |x: i32, y: i32| l.parts.iter().any(|&(a, b, c, d)| a <= x && x < c && b <= y && y < d);
+            for (i, px) in l.normal.chunks_exact(4).enumerate() {
+                let (x, y) = (i as i32 % l.width as i32, i as i32 / l.width as i32);
+                assert!(px == [0; 4] || inside(x, y), "a pixel out of the parts at {x},{y}, scale {scale}");
+            }
+            let whole = i64::from(l.width) * i64::from(l.height);
+            let covered: i64 = l.parts.iter().map(|&(a, b, c, d)| i64::from(c - a) * i64::from(d - b)).sum();
+            assert!(covered * 4 < whole, "{covered} of {whole}");
+        }
+        // More things than parts: still all covered.
+        let many: Vec<_> = (0..300).map(|i| (i * 500, 0, i * 500 + 10, 10)).collect();
+        let few = parts(many.iter().copied());
+        assert!(few.len() <= PARTS);
+        assert!(many.iter().all(|b| few.iter().any(|p| p.0 <= b.0 && p.2 >= b.2 && p.1 <= b.1 && p.3 >= b.3)));
+    }
+
+    #[test]
     fn nothing_visible_gives_nothing() {
         let mut painter = Painter::new(Box::new(Dots));
         assert!(painter.paint(&[], 1.0).is_none());
@@ -629,21 +727,21 @@ mod tests {
     #[test]
     fn publishing_sets_the_work_bit_and_an_unchanged_list_is_not_painted_again() {
         let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        publish_with(&[], 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &[], 1080, || Box::new(Dots));
         assert_eq!(knobs::work() & knobs::LUA_DRAW, 0);
         assert!(frame().is_none());
         let cmds = [rect(4.0, 4.0, 40.0, 10.0)];
-        publish_with(&cmds, 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &cmds, 1080, || Box::new(Dots));
         assert_eq!(knobs::work() & knobs::LUA_DRAW, knobs::LUA_DRAW);
         let first = frame().unwrap();
         assert_eq!(first.origin, Some((4, 4)));
-        publish_with(&cmds, 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &cmds, 1080, || Box::new(Dots));
         assert_eq!(frame().unwrap().version, first.version);
-        publish_with(&cmds, 540, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &cmds, 540, || Box::new(Dots));
         let second = frame().unwrap();
         assert!(second.version > first.version);
         assert_eq!(second.layers.width, 20);
-        publish_with(&[], 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &[], 1080, || Box::new(Dots));
         assert_eq!(knobs::work() & knobs::LUA_DRAW, 0);
         assert!(frame().is_none());
     }

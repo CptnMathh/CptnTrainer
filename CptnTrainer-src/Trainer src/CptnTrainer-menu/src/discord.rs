@@ -29,10 +29,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// game's does — but forks should register their own application rather
 /// than ride on this one's name. Building without the file? Create it,
 /// nineteen or so digits of your own application's id, nothing else.
-#[cfg(not(feature = "winmac-native"))]
-const CLIENT_ID: &str = include_str!(concat!(env!("OUT_DIR"), "/discord-app.id"));
-#[cfg(feature = "winmac-native")]
-const CLIENT_ID: &str = "";
+fn client_id() -> &'static str {
+    #[cfg(not(feature = "winmac-native"))]
+    {
+        crate::privcrypto::decrypt_text(include_bytes!(concat!(env!("OUT_DIR"), "/discord-app.id.enc")))
+    }
+    #[cfg(feature = "winmac-native")]
+    {
+        ""
+    }
+}
 /// The art asset keys the developer application carries (Rich Presence
 /// -> Art Assets). Missing assets are simply not drawn — the presence
 /// works without them.
@@ -147,7 +153,7 @@ pub fn available() -> Result<(), String> {
 pub fn set_on(on: bool) {
     if on && cfg!(feature = "winmac-native") {
         crate::game::log("discord: Rich Presence is unavailable in the native Metal build");
-        crate::knobs::show_notice(unavailable_text());
+        crate::knobs::show_error("Discord Rich Presence is unavailable in the native Metal build.");
         return;
     }
     // The session clock starts here: the boot's settings load calls
@@ -715,7 +721,8 @@ fn presence_thread() {
             pipe = pipe::Pipe::connect().and_then(|p| {
                 // The handshake: version 1, the application's id. The
                 // client answers one frame — READY or an error.
-                let hello = frame(0, &format!("{{\"v\":1,\"client_id\":\"{CLIENT_ID}\"}}"));
+                let client_id = client_id();
+                let hello = frame(0, &format!("{{\"v\":1,\"client_id\":\"{client_id}\"}}"));
                 if p.write(&hello).is_none() {
                     return None;
                 }

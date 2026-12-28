@@ -138,6 +138,9 @@ struct Surface {
     crop: bool,
     /// The visible pixels' box in the bitmap, valid for `shown`.
     bbox: Option<(i32, i32, i32, i32)>,
+    /// The parts of the bitmap that may hold pixels, as the picture last put
+    /// in it said; `None` when any may. A new bitmap is all clear.
+    filled: Option<Vec<(i32, i32, i32, i32)>>,
 }
 
 impl Surface {
@@ -192,6 +195,7 @@ impl Surface {
                 visible: false,
                 crop,
                 bbox: None,
+                filled: None,
             })
         }
     }
@@ -260,6 +264,7 @@ impl Surface {
         }
         self.dib = dib;
         self.bits = bits.cast();
+        self.filled = Some(Vec::new());
         self.width = width as i32;
         self.height = height as i32;
         self.composited_band = None;
@@ -325,7 +330,18 @@ impl Surface {
             // A pure move needs the UpdateLayeredWindow call below, but no
             // pixel copy at all: the bitmap already contains this picture.
         } else {
-            composite(self.bits, layers, current_band);
+            match &self.filled {
+                // Only what the last picture had and what this one has: the
+                // rest is clear in both. Two small panels far apart no longer
+                // cost the screen between them.
+                Some(before) if layers.rows == 0 && !layers.parts.is_empty() => {
+                    for &part in before.iter().chain(&layers.parts) {
+                        composite_part(self.bits, layers, part);
+                    }
+                }
+                _ => composite(self.bits, layers, current_band),
+            }
+            self.filled = (layers.rows == 0 && !layers.parts.is_empty()).then(|| layers.parts.clone());
             pixels_changed = true;
         }
         // The crop surfaces (the HUD): the window is cut to what is really
@@ -409,11 +425,13 @@ impl Surface {
     }
 }
 
-/// The surfaces: the menu, the mods' panels, the New PC pointer.
+/// The surfaces: the menu, the mods' panels, the New PC pointer, the
+/// message corner (over the menu, which may reach it).
 struct Overlay {
     menu: Surface,
     mods: Surface,
     pointer: Surface,
+    notes: Surface,
 }
 
 /// How long the game's window must have been there before the menu's
@@ -453,8 +471,9 @@ pub fn run() {
         let mut menu = Surface::new("CptnTrainer menu", true, false);
         let mut mods = Surface::new("CptnTrainer overlay", false, true);
         let mut pointer = Surface::new("CptnTrainer pointer", true, false);
-        if menu.is_none() || mods.is_none() || pointer.is_none() {
-            for surface in [&mut menu, &mut mods, &mut pointer]
+        let mut notes = Surface::new("CptnTrainer messages", true, true);
+        if menu.is_none() || mods.is_none() || pointer.is_none() || notes.is_none() {
+            for surface in [&mut menu, &mut mods, &mut pointer, &mut notes]
                 .into_iter()
                 .filter_map(Option::take)
             {
@@ -467,11 +486,12 @@ pub fn run() {
             log("the overlay's surfaces would not all build — the trainer stays asleep");
             return;
         }
-        // A failure returned above: the three are built.
-        let (menu, mods, pointer) = (
+        // A failure returned above: all four are built.
+        let (menu, mods, pointer, notes) = (
             menu.unwrap_or_else(|| unreachable!()),
             mods.unwrap_or_else(|| unreachable!()),
             pointer.unwrap_or_else(|| unreachable!()),
+            notes.unwrap_or_else(|| unreachable!()),
         );
         // Menu and pointer are topmost, so they are already above the
         // passive mods surface by z-order band; no cross-band ordering is
@@ -486,6 +506,7 @@ pub fn run() {
             menu,
             mods,
             pointer,
+            notes,
         };
         // The pointer's picture, made again when the menu's scale changes.
         let mut arrow: Option<(f32, Layers, i32)> = None;
@@ -507,8 +528,12 @@ pub fn run() {
         while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             loop {
                 if cptn_trainer_menu::knobs::uninject_asked() {
+                    if title_in_front() {
+                        cptn_trainer_menu::cursorclip::give_back();
+                    }
                     break;
                 }
+                knobs::handback_beat(title_in_front());
                 // The New PC menu follows the mouse: a faster beat while up.
                 let pc_up = knobs::mouse_ours();
                 if pc_up && title_in_front() {
@@ -520,11 +545,18 @@ pub fn run() {
                     // title owns the clip: while another window is in front a
                     // focus change or that window may own it instead, and the
                     // trainer must not fight them.
-                    // SAFETY: a plain call with a null rectangle (unclip).
-                    windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null());
+                    cptn_trainer_menu::cursorclip::lift();
+                } else if title_in_front() {
+                    // The mouse is the title's again: so is its limit.
+                    cptn_trainer_menu::cursorclip::give_back();
                 }
                 std::thread::sleep(if pc_up { PC_TICK } else { TICK });
                 hooks::ll_watchdog();
+                // The game's window is gone while the process still runs: it
+                // is closing, it did not crash.
+                if game.hwnd.is_some_and(|hwnd| IsWindow(hwnd) == 0) {
+                    cptn_trainer_menu::crashguard::leaving();
+                }
                 if last_find.elapsed() >= FIND_EVERY {
                     last_find = Instant::now();
                     game.find();
@@ -587,7 +619,7 @@ pub fn run() {
                         } else {
                             WDA_NONE
                         };
-                        for surface in [&overlay.menu, &overlay.mods, &overlay.pointer] {
+                        for surface in [&overlay.menu, &overlay.mods, &overlay.pointer, &overlay.notes] {
                             SetWindowDisplayAffinity(surface.hwnd, affinity);
                         }
                         log(if scaling {
@@ -601,6 +633,7 @@ pub fn run() {
                     overlay.menu.hide();
                     overlay.mods.hide();
                     overlay.pointer.hide();
+                    overlay.notes.hide();
                     knobs::set_game_rect(None);
                     continue;
                 };
@@ -633,6 +666,7 @@ pub fn run() {
                     overlay.menu.hide();
                     overlay.mods.hide();
                     overlay.pointer.hide();
+                    overlay.notes.hide();
                     shot(game.hwnd, rect);
                 }
                 // The game's window alone is rendered: nothing to hide, so the
@@ -706,6 +740,7 @@ pub fn run() {
                         // Gone: the menu and the pointer are topmost again,
                         // the panels placed again below.
                         SetWindowPos(overlay.menu.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
+                        SetWindowPos(overlay.notes.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
                         SetWindowPos(overlay.pointer.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
                         last_z = Instant::now() - FIND_EVERY;
                     }
@@ -749,6 +784,17 @@ pub fn run() {
                 } else {
                     overlay.mods.hide();
                 }
+                // The message corner, a picture of its own.
+                let mut notes_now = false;
+                if work & knobs::NOTE_DRAW != 0
+                    && let Some(frame) = cptn_trainer_menu::overlay::notes_frame()
+                {
+                    let (x, y) = frame.origin.unwrap_or((0, 0));
+                    overlay.notes.present(&frame.layers, frame.version, (view.0 + x, view.1 + y));
+                    notes_now = true;
+                } else {
+                    overlay.notes.hide();
+                }
                 // Z-order, kept like fixed indexes: the menu on top of the
                 // panels' surface — the mods' window right under the menu's.
                 // Checked, not forced: `GW_HWNDPREV` answers the window above
@@ -768,6 +814,7 @@ pub fn run() {
                     if !cover.is_null() {
                         let shown = [
                             (overlay.pointer.hwnd, pointer_now),
+                            (overlay.notes.hwnd, notes_now),
                             (overlay.menu.hwnd, shown_now),
                             (overlay.mods.hwnd, mods_now),
                         ];
@@ -787,6 +834,16 @@ pub fn run() {
                         last_z = Instant::now() - FIND_EVERY;
                     }
                     last_order = Instant::now() - ORDER_EVERY;
+                }
+                // The messages stay over the menu and the panels.
+                // Moved only when one of those passed them.
+                if notes_now
+                    && !under_cover
+                    && order_due
+                    && ((shown_now && !is_above(overlay.notes.hwnd, overlay.menu.hwnd))
+                        || (mods_now && !is_above(overlay.notes.hwnd, overlay.mods.hwnd)))
+                {
+                    SetWindowPos(overlay.notes.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
                 }
                 // The editor's pointer stays over its panels.
                 if want && pointer_now && order_due {
@@ -879,6 +936,7 @@ pub fn run() {
             overlay.menu.hide();
             overlay.mods.hide();
             overlay.pointer.hide();
+            overlay.notes.hide();
             cptn_trainer_menu::spooner::close_menu_soon();
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -904,11 +962,13 @@ pub fn run() {
         DestroyWindow(overlay.menu.hwnd);
         DestroyWindow(overlay.mods.hwnd);
         DestroyWindow(overlay.pointer.hwnd);
+        DestroyWindow(overlay.notes.hwnd);
         // The GDI side too: the DCs and DIBs are the process's, not the
         // module's — unreleased they leak for the game's whole life.
         overlay.menu.destroy();
         overlay.mods.destroy();
         overlay.pointer.destroy();
+        overlay.notes.destroy();
         UnregisterClassW(CLASS.as_ptr(), GetModuleHandleW(std::ptr::null()));
         timeEndPeriod(1);
         if !clean || !slots_clean || !detours_clear {
@@ -936,6 +996,21 @@ unsafe fn next_visible_after(hwnd: HWND) -> HWND {
         at = GetWindow(at, GW_HWNDNEXT);
     }
     at
+}
+
+/// Whether `top` is somewhere above `hwnd` in the z-order.
+/// # Safety
+/// Plain window queries.
+unsafe fn is_above(top: HWND, hwnd: HWND) -> bool {
+    let mut at = GetWindow(hwnd, GW_HWNDPREV);
+    // Bounded: the order can change under a walk.
+    for _ in 0..2000 {
+        if at.is_null() || at == top {
+            break;
+        }
+        at = GetWindow(at, GW_HWNDPREV);
+    }
+    !at.is_null() && at == top
 }
 
 /// The nearest visible window above `hwnd` in the z-order, or null when
@@ -1118,30 +1193,49 @@ unsafe fn composite(out: *mut u8, layers: &Layers, band: (f32, f32)) {
     composite_rows(out, layers, band, 0, layers.height as usize);
 }
 
+/// Copies one part of a picture without a highlight band into the bitmap.
+/// # Safety
+/// `out` is the bitmap of `layers`' size.
+unsafe fn composite_part(out: *mut u8, layers: &Layers, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
+    let (w, h) = (layers.width as usize, layers.height as usize);
+    let (x0, x1) = (x0.max(0) as usize, (x1.max(0) as usize).min(w));
+    let (y0, y1) = (y0.max(0) as usize, (y1.max(0) as usize).min(h));
+    if x0 >= x1 {
+        return;
+    }
+    for y in y0..y1 {
+        let row = &layers.normal[(y * w + x0) * 4..(y * w + x1) * 4];
+        for (i, p) in row.chunks_exact(4).enumerate() {
+            let bgra = u32::from_le_bytes([p[2], p[1], p[0], p[3]]);
+            // SAFETY: (x0 + i, y) is inside the bitmap, clamped above.
+            unsafe { (out.add((y * w + x0 + i) * 4) as *mut u32).write_unaligned(bgra) };
+        }
+    }
+}
+
 /// The bounding box `(x0, y0, x1, y1)` of the bitmap's visible pixels,
 /// or `None` when every pixel is transparent. The bitmap is premultiplied
 /// BGRA: a fully transparent pixel is all zero, so one u32 test answers
-/// both color and alpha at once. The scan is a memory-linear pass, far
-/// cheaper than the composite write that precedes it.
+/// both color and alpha at once.
 /// # Safety
 /// `bits` is the surface's `width`x`height` 32-bit bitmap.
 unsafe fn alpha_bbox(bits: *const u8, width: i32, height: i32) -> Option<(i32, i32, i32, i32)> {
     let (w, h) = (width.max(0) as usize, height.max(0) as usize);
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
-    for y in 0..h {
-        // SAFETY: the bitmap is w*h u32 pixels; row y is inside it.
-        let row = unsafe { bits.add(y * w * 4) } as *const u32;
-        for x in 0..w {
-            // SAFETY: x is inside the row.
-            if unsafe { row.add(x).read_unaligned() } != 0 {
-                x0 = x0.min(x);
-                x1 = x1.max(x + 1);
-                y0 = y0.min(y);
-                y1 = y1.max(y + 1);
-            }
+    // SAFETY: the bitmap is w*h u32 pixels; x and y are inside it.
+    let seen = |x: usize, y: usize| unsafe { (bits.add((y * w + x) * 4) as *const u32).read_unaligned() } != 0;
+    // From the edges inwards: a picture that fills its box, as the painter's
+    // do, is settled by its first rows and columns instead of every pixel.
+    let y0 = (0..h).find(|&y| (0..w).any(|x| seen(x, y)))?;
+    let y1 = (y0..h).rev().find(|&y| (0..w).any(|x| seen(x, y)))? + 1;
+    let (mut x0, mut x1) = (w, 0usize);
+    for y in y0..y1 {
+        x0 = (0..x0).find(|&x| seen(x, y)).unwrap_or(x0);
+        x1 = (x1..w).rev().find(|&x| seen(x, y)).map_or(x1, |x| x + 1);
+        if x0 == 0 && x1 == w {
+            break;
         }
     }
-    (x1 > x0).then_some((x0 as i32, y0 as i32, x1 as i32, y1 as i32))
+    Some((x0 as i32, y0 as i32, x1 as i32, y1 as i32))
 }
 
 /// The game's window: its client area's screen rectangle, found again
@@ -1629,6 +1723,38 @@ mod tests {
         let mut dark = vec![0u8; 4 * 4];
         dark[3] = 255;
         assert_eq!(unsafe { alpha_bbox(dark.as_ptr(), 2, 2) }, Some((0, 0, 1, 1)));
+    }
+
+    #[test]
+    fn a_picture_put_by_parts_is_the_whole_picture() {
+        let (w, h) = (16u32, 8u32);
+        let picture = |boxes: &[(i32, i32, i32, i32)], shade: u8| {
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            for &(x0, y0, x1, y1) in boxes {
+                for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
+                    let at = ((y * w as i32 + x) * 4) as usize;
+                    px[at..at + 4].copy_from_slice(&[shade, 2, 3, 255]);
+                }
+            }
+            let px = Arc::new(px);
+            Layers { width: w, height: h, normal: px.clone(), selected: px, parts: boxes.to_vec(), ..Layers::default() }
+        };
+        let first = picture(&[(0, 0, 3, 2), (12, 6, 16, 8)], 10);
+        let second = picture(&[(1, 1, 4, 3), (0, 7, 2, 8)], 90);
+        let size = (w * h * 4) as usize;
+        let (mut byparts, mut whole) = (vec![0u8; size], vec![0u8; size]);
+        unsafe {
+            for &p in &first.parts {
+                composite_part(byparts.as_mut_ptr(), &first, p);
+            }
+            composite(whole.as_mut_ptr(), &first, (0.0, 0.0));
+            assert_eq!(byparts, whole);
+            for &p in first.parts.iter().chain(&second.parts) {
+                composite_part(byparts.as_mut_ptr(), &second, p);
+            }
+            composite(whole.as_mut_ptr(), &second, (0.0, 0.0));
+        }
+        assert_eq!(byparts, whole);
     }
 
     fn test_layers() -> Layers {

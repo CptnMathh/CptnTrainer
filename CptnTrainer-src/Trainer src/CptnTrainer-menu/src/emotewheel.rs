@@ -50,11 +50,10 @@ static ASSET_PACK: &[u8] = include_bytes!("emote_assets.bin");
 static CORE_EMOTES_PACK: &[u8] = include_bytes!("core_emotes.bin");
 
 pub const FULL_PACK_URL: &str =
-    "https://github.com/CptnMathh/CptnTrainer/releases/download/Release-v3.4.3/DONT-DOWNLOAD-ME.zip";
-    // "https://github.com/SPIN0ZAi/VEmotesPack/releases/latest/download/vi-emotes-full-pack.zip";
+    "https://github.com/CptnMathh/CptnTrainer/releases/download/Release-v3.5.0/EmotePack.zip";
 /// SHA-256 of that archive, as GitHub publishes it. To be changed with the URL.
 #[cfg(windows)]
-const FULL_PACK_SHA256: &str = "b702d6c972d2f13924d2c39f25f3506e4d61b95458a9f8b27ca11740df79a837";
+const FULL_PACK_SHA256: &str = "c9f626ee8f7b422431e4d88421410160ae4e060420cd2695715ba16ef5cec390";
 
 struct PackEntry {
     key: &'static str,
@@ -667,8 +666,6 @@ pub fn clear_active_from_game() {
 
 pub fn any_overlay_active() -> bool {
     LOCKER_OPEN.load(Ordering::Relaxed)
-        || pack_overlay_active()
-        || MISSING_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < MISSING_SHOWN)
         || (WHEEL_ENABLED.load(Ordering::Relaxed)
             && (WHEEL_OPEN.load(Ordering::Relaxed)
                 || ACTIVE_EMOTE.load(Ordering::Relaxed) >= 0
@@ -985,23 +982,19 @@ static FULL_PACK_STATE: AtomicU32 = AtomicU32::new(PACK_IDLE);
 /// Set once the full pack has been unpacked in this session (the file
 /// `emote_icons_fn.bin` says it for the next ones).
 static FULL_PACK_DONE: AtomicBool = AtomicBool::new(false);
-/// When a pick had no files behind it: the hint shows a few seconds.
-static MISSING_AT: Mutex<Option<Instant>> = Mutex::new(None);
-/// How long that hint stays on screen.
-const MISSING_SHOWN: Duration = Duration::from_secs(5);
 static PACK_BYTES: AtomicU64 = AtomicU64::new(0);
 static PACK_TOTAL: AtomicU64 = AtomicU64::new(0);
 /// When the last download ended (done or failed): its bar stays up a few
 /// seconds so the result is read.
 static PACK_ENDED_AT: Mutex<Option<Instant>> = Mutex::new(None);
-/// The pack's size when the server does not announce it (~630 MB).
-const PACK_SIZE_GUESS: u64 = 630 * 1000 * 1000;
+/// The pack's size when the server does not announce it (~662 MB).
+const PACK_SIZE_GUESS: u64 = 662 * 1000 * 1000;
 /// How long the finished bar stays on screen.
 const PACK_RESULT_SHOWN: Duration = Duration::from_secs(5);
 
 /// Whether the download's bar is on screen: while it runs, and a moment
 /// after it ends. The trainer's menu need not be open.
-pub fn pack_overlay_active() -> bool {
+fn pack_overlay_active() -> bool {
     match FULL_PACK_STATE.load(Ordering::Relaxed) {
         PACK_DOWNLOADING | PACK_EXTRACTING => true,
         PACK_INSTALLED | PACK_FAILED => PACK_ENDED_AT
@@ -1050,7 +1043,7 @@ pub fn start_full_pack_download() -> &'static str {
     if !start_pack_job() {
         return "Full Emotes Pack download is already in progress...";
     }
-    "Downloading Full Emotes Pack (~569 MiB) in the background..."
+    "Downloading Full Emotes Pack (~631 MiB) in the background..."
 }
 
 /// Runs the pack's download and unpacking in a background job, the bar
@@ -1103,7 +1096,7 @@ fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
     PACK_BYTES.store(0, Ordering::Relaxed);
     // The size first (a HEAD through the redirects), for the percentage.
     let mut head = std::process::Command::new(&curl);
-    head.args(["-sIL", "--max-time", "30", url])
+    head.args(["-sIL", "--proto", "=https", "--max-time", "30", url])
         .stdout(std::process::Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let total = head.spawn().ok().and_then(|mut child| {
@@ -1118,7 +1111,9 @@ fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
 
     // The download runs as a child: its file grows, and the bar follows.
     let child = std::process::Command::new(&curl)
-        .args(["-L", "-f", "-sS", "-o"])
+        .args(["-L", "-f", "-sS", "--proto", "=https", "--connect-timeout", "20"])
+        // Given up when nothing comes for a while.
+        .args(["--speed-limit", "1", "--speed-time", "60", "-o"])
         .arg(&temp_zip)
         .arg(url)
         .creation_flags(CREATE_NO_WINDOW)
@@ -1275,149 +1270,30 @@ pub(crate) fn content_length(head: &str) -> Option<u64> {
         .next_back()
 }
 
-/// The hint of an emote that is not installed, bottom centre: where the
-/// pack is. Shown a few seconds after the pick.
-fn draw_missing_hint(cmds: &mut Vec<Cmd>, vw: f32, vh: f32) {
-    let s = wheelgfx::scale(vh);
-    let msg = crate::lang::tr("Emote not installed - trainer menu: Fun > Emote Wheel > Get Full Pack");
-    let sz = (13.0 * s).max(11.0);
-    let tw = msg.chars().count() as f32 * sz * 0.56;
-    let w = tw + 36.0 * s;
-    let h = 32.0 * s;
-    let x = vw * 0.5 - w * 0.5;
-    let y = vh - 90.0 * s - h;
-    cmds.push(Cmd::RoundRect {
-        x,
-        y,
-        w,
-        h,
-        radius: 4.0 * s,
-        colour: [16, 18, 24, 220],
-    });
-    cmds.push(Cmd::Rect {
-        x,
-        y: y + 6.0 * s,
-        w: 3.0 * s,
-        h: h - 12.0 * s,
-        colour: [246, 200, 82, 255],
-    });
-    cmds.push(Cmd::Text {
-        x: x + 18.0 * s,
-        y: y + (h - sz) * 0.5 - 1.0,
-        text: msg.to_owned(),
-        size: sz,
-        colour: [255, 255, 255, 255],
-    });
-}
-
-/// The download's bar, bottom right: the pack's name and the share done
-/// above a track (a sliding stretch while it unpacks), then the result.
-fn draw_pack_progress(cmds: &mut Vec<Cmd>, vw: f32, vh: f32) {
-    let state = FULL_PACK_STATE.load(Ordering::Relaxed);
-    let s = wheelgfx::scale(vh);
-    let w = 340.0 * s;
-    let h = 62.0 * s;
-    let x = vw - 28.0 * s - w;
-    let y = vh - 28.0 * s - h;
+/// The download's card for the message corner: how far it is, then how it
+/// ended, for a moment. The trainer's menu need not be open.
+pub fn pack_card() -> Option<crate::toast::Card> {
+    use crate::toast::{ORANGE, PINK, RED, TEAL, Track};
+    if !pack_overlay_active() {
+        return None;
+    }
     let lang = crate::lang::tr;
-    let got = PACK_BYTES.load(Ordering::Relaxed);
-    let total = PACK_TOTAL.load(Ordering::Relaxed).max(1);
-    let (title, share, note, accent): (&str, f32, String, Colour) = match state {
+    let (title, track, note, accent) = match FULL_PACK_STATE.load(Ordering::Relaxed) {
         PACK_DOWNLOADING => {
-            let share = (got as f32 / total as f32).clamp(0.0, 0.99);
+            let got = PACK_BYTES.load(Ordering::Relaxed);
+            let total = PACK_TOTAL.load(Ordering::Relaxed).max(1);
             (
                 lang("Downloading emotes pack"),
-                share,
+                Track::Percent((got as f32 / total as f32).clamp(0.0, 0.99)),
                 format!("{} / {} MB", got >> 20, total >> 20),
-                [255, 62, 150, 255],
+                PINK,
             )
         }
-        PACK_EXTRACTING => (lang("Extracting emotes pack"), -1.0, String::new(), [255, 150, 52, 255]),
-        PACK_INSTALLED => (lang("Emotes pack installed"), 1.0, String::new(), [64, 224, 208, 255]),
-        _ => (lang("Emotes pack download failed"), 0.0, String::new(), [255, 96, 96, 255]),
+        PACK_EXTRACTING => (lang("Extracting emotes pack"), Track::Slide, String::new(), ORANGE),
+        PACK_INSTALLED => (lang("Emotes pack installed"), Track::Percent(1.0), String::new(), TEAL),
+        _ => (lang("Emotes pack download failed"), Track::Percent(0.0), String::new(), RED),
     };
-    cmds.push(Cmd::RoundRect {
-        x,
-        y,
-        w,
-        h,
-        radius: 4.0 * s,
-        colour: [16, 18, 24, 218],
-    });
-    cmds.push(Cmd::Rect {
-        x,
-        y: y + 8.0 * s,
-        w: 3.0 * s,
-        h: h - 16.0 * s,
-        colour: accent,
-    });
-    let tsz = (12.5 * s).max(11.0);
-    cmds.push(Cmd::Text {
-        x: x + 16.0 * s,
-        y: y + 10.0 * s,
-        text: title.to_uppercase(),
-        size: tsz,
-        colour: [255, 255, 255, 255],
-    });
-    let pct = if share >= 0.0 {
-        format!("{}%", (share * 100.0).round() as u32)
-    } else {
-        String::new()
-    };
-    let pw = pct.chars().count() as f32 * tsz * 0.56;
-    cmds.push(Cmd::Text {
-        x: x + w - 14.0 * s - pw,
-        y: y + 10.0 * s,
-        text: pct,
-        size: tsz,
-        colour: [255, 244, 236, 255],
-    });
-    let tx = x + 16.0 * s;
-    let tw = w - 30.0 * s;
-    let ty = y + 34.0 * s;
-    let th = 6.0 * s;
-    cmds.push(Cmd::Rect {
-        x: tx,
-        y: ty,
-        w: tw,
-        h: th,
-        colour: [255, 255, 255, 40],
-    });
-    if share >= 0.0 {
-        if share > 0.0 {
-            cmds.push(Cmd::Rect {
-                x: tx,
-                y: ty,
-                w: tw * share,
-                h: th,
-                colour: accent,
-            });
-        }
-    } else {
-        // Unpacking has no count: a stretch slides along the track.
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let phase = (ms % 1400) as f32 / 1400.0;
-        let seg = tw * 0.3;
-        let at = (tw - seg) * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos());
-        cmds.push(Cmd::Rect {
-            x: tx + at,
-            y: ty,
-            w: seg,
-            h: th,
-            colour: accent,
-        });
-    }
-    if !note.is_empty() {
-        cmds.push(Cmd::Text {
-            x: tx,
-            y: y + 44.0 * s,
-            text: note,
-            size: (11.0 * s).max(10.0),
-            colour: [200, 190, 220, 230],
-        });
-    }
+    Some(crate::toast::Card { title: title.to_owned(), body: String::new(), accent, track, note })
 }
 
 pub fn scenario_for_slug(slug: &str) -> Option<u32> {
@@ -1513,7 +1389,9 @@ pub fn trigger_emote(index: usize) {
     // An emote whose files are not here (the pack is not in yet) plays
     // nothing; a hint says where the pack is.
     if !emote_ready(index) {
-        *MISSING_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        crate::knobs::show_error(crate::lang::tr(
+            "Emote not installed - trainer menu: Fun > Emote Wheel > Get Full Pack",
+        ));
         return;
     }
     ACTIVE_EMOTE.store(index as i32, Ordering::Relaxed);
@@ -1707,15 +1585,13 @@ fn client_screen_rect(screen_w: i32, screen_h: i32) -> (i32, i32, i32, i32) {
 
 #[cfg(windows)]
 fn unlock_and_center_cursor(screen_w: i32, screen_h: i32) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, SetCursorPos};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetCursorPos;
     let (l, t, r, b) = client_screen_rect(screen_w, screen_h);
     let cx = (l + r) / 2;
     let cy = (t + b) / 2;
-    // SAFETY: releases active cursor clip and centers physical cursor on overlay open.
-    unsafe {
-        ClipCursor(std::ptr::null());
-        SetCursorPos(cx, cy);
-    }
+    crate::cursorclip::lift();
+    // SAFETY: centers physical cursor on overlay open.
+    unsafe { SetCursorPos(cx, cy) };
     let (vw, vh) = virtual_size();
     CROSSHAIR_VX_X10.store((vw * 5.0).round() as i32, Ordering::Relaxed);
     CROSSHAIR_VY_X10.store((vh * 5.0).round() as i32, Ordering::Relaxed);
@@ -2174,11 +2050,13 @@ fn tick_locker_input(
         return;
     }
 
+    // A shortcut of Windows (Alt+Tab) presses nothing here.
+    let chord = crate::poll::windows_chord_held();
     let mut key_pressed = |vk: u8| -> bool {
         let now = crate::poll::down(vk);
         let prev = vks[vk as usize];
         vks[vk as usize] = now;
-        now && !prev
+        now && !prev && !chord
     };
 
     let prev_pad = PREV_PAD.swap(u32::from(pad_buttons), Ordering::Relaxed) as u16;
@@ -2731,9 +2609,11 @@ pub fn tick_input(
         return;
     }
 
+    // A shortcut of Windows (Alt+Tab, Win+E) presses nothing here.
+    let chord = crate::poll::windows_chord_held();
     // Close on Escape or Controller B.
     let esc_down = crate::poll::down(0x1B);
-    let esc_pressed = esc_down && !PREV_ESC.swap(true, Ordering::Relaxed);
+    let esc_pressed = esc_down && !PREV_ESC.swap(true, Ordering::Relaxed) && !chord;
     if !esc_down {
         PREV_ESC.store(false, Ordering::Relaxed);
     }
@@ -2754,7 +2634,7 @@ pub fn tick_input(
     static PREV_TAB: AtomicBool = AtomicBool::new(false);
     static PREV_Y_PAD: AtomicBool = AtomicBool::new(false);
     let tab_down = crate::poll::down(0x09);
-    let tab_pressed = tab_down && !PREV_TAB.swap(true, Ordering::Relaxed);
+    let tab_pressed = tab_down && !PREV_TAB.swap(true, Ordering::Relaxed) && !chord;
     if !tab_down {
         PREV_TAB.store(false, Ordering::Relaxed);
     }
@@ -2818,7 +2698,7 @@ pub fn tick_input(
         || crate::poll::down(0xBE) // '.'
         || crate::poll::down(0x22) // PageDown
         || rb_allowed;
-    if (prev_k && !PREV_Q.swap(true, Ordering::Relaxed)) || dl_pressed {
+    if (prev_k && !PREV_Q.swap(true, Ordering::Relaxed) && (lb_allowed || !chord)) || dl_pressed {
         if lb_allowed || dl_pressed {
             INPUT_IS_PAD.store(true, Ordering::Relaxed);
         }
@@ -2826,7 +2706,7 @@ pub fn tick_input(
     } else if !prev_k {
         PREV_Q.store(false, Ordering::Relaxed);
     }
-    if (next_k && !PREV_E.swap(true, Ordering::Relaxed)) || dr_pressed {
+    if (next_k && !PREV_E.swap(true, Ordering::Relaxed) && (rb_allowed || !chord)) || dr_pressed {
         if rb_allowed || dr_pressed {
             INPUT_IS_PAD.store(true, Ordering::Relaxed);
         }
@@ -2843,7 +2723,7 @@ pub fn tick_input(
     // Number keys 1..8 quick access.
     for k in 0..8u8 {
         let down = crate::poll::down(0x31 + k);
-        let pressed = down && !PREV_NUM[k as usize].swap(true, Ordering::Relaxed);
+        let pressed = down && !PREV_NUM[k as usize].swap(true, Ordering::Relaxed) && !chord;
         if !down {
             PREV_NUM[k as usize].store(false, Ordering::Relaxed);
         }
@@ -2995,22 +2875,9 @@ pub fn tick_input(
     audio_tick();
 }
 
-/// Pushes the pack download's progress bar, the Emote Wheel or the Emotes
-/// Locker draw commands into `cmds`.
+/// Pushes the Emote Wheel or the Emotes Locker draw commands into `cmds`.
 pub fn draw_hud(cmds: &mut Vec<Cmd>) {
     let show_mouse = !INPUT_IS_PAD.load(Ordering::Relaxed);
-    if pack_overlay_active() {
-        let (vw, vh) = virtual_size();
-        draw_pack_progress(cmds, vw, vh);
-    }
-    if MISSING_AT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some_and(|t| t.elapsed() < MISSING_SHOWN)
-    {
-        let (vw, vh) = virtual_size();
-        draw_missing_hint(cmds, vw, vh);
-    }
     if LOCKER_OPEN.load(Ordering::Relaxed) {
         let (vw, vh) = virtual_size();
         let (_, fav_set) = favorites_snapshot();

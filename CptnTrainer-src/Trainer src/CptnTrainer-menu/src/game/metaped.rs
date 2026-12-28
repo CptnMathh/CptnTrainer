@@ -181,6 +181,7 @@ type RequestFn = unsafe extern "win64" fn(
 ) -> usize;
 
 /// The checked image and the routines CptnMath's research gives for it.
+#[derive(Clone, Copy)]
 pub struct MetaPed {
     base: usize,
 }

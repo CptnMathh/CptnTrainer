@@ -14,7 +14,7 @@
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The line a session starts with.
 pub const SESSION_MARK: &str = "===== CptnTrainer session";
@@ -161,20 +161,57 @@ pub fn line(tag: &str, text: &str) {
         if state.grown >= LOOK_EVERY {
             state.grown = 0;
             if std::fs::metadata(&path).is_ok_and(|m| m.len() > FILE_MAX) {
-                cut_down(&path);
+                // Megabytes read and written: not on the caller's thread.
+                crate::later::run(move || cut_down(&path));
             }
         }
     }
 }
 
+/// The file as last opened, kept for the lines that follow: opening it for
+/// each one was most of a line's cost, on the game's own thread. Every line
+/// is still written before `append` returns, so a crash loses none.
+struct Open {
+    path: std::path::PathBuf,
+    file: std::fs::File,
+    at: Instant,
+}
+
+static FILE: Mutex<Option<Open>> = Mutex::new(None);
+/// Opened again this often, should the file have been deleted or replaced.
+const REOPEN: Duration = Duration::from_secs(2);
+
 fn append(path: &std::path::Path, text: &str) {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    // Never waited for: the panic hook may log over a line being written.
+    let Ok(mut kept) = FILE.try_lock() else {
+        if let Some(mut f) = open_file(path) {
+            let _ = f.write_all(text.as_bytes());
+        }
+        return;
+    };
+    if !kept.as_ref().is_some_and(|o| o.path == path && o.at.elapsed() < REOPEN) {
+        *kept = open_file(path).map(|file| Open { path: path.to_owned(), file, at: Instant::now() });
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Some(open) = kept.as_mut()
         // One write: pieces from two threads would interleave.
-        let _ = f.write_all(text.as_bytes());
+        && open.file.write_all(text.as_bytes()).is_err()
+    {
+        *kept = None;
     }
+}
+
+fn open_file(path: &std::path::Path) -> Option<std::fs::File> {
+    let open = || std::fs::OpenOptions::new().create(true).append(true).open(path);
+    // The folder is only made when it is missing: a line may come from the
+    // game's own thread, and it is there on all but the first one.
+    open()
+        .or_else(|_| {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            open()
+        })
+        .ok()
 }
 
 /// Rewrites the file with its last sessions only, each within its ceiling.
@@ -183,7 +220,12 @@ fn cut_down(path: &std::path::Path) {
     let text = String::from_utf8_lossy(&bytes);
     let kept = trimmed(&text, SESSIONS_KEPT);
     if kept.len() < text.len() {
-        let _ = std::fs::write(path, kept.as_bytes());
+        // Lines go on being written meanwhile: those come along.
+        let _held = state();
+        let Ok(now) = std::fs::read(path) else { return };
+        let mut out = kept.into_bytes();
+        out.extend_from_slice(now.get(bytes.len()..).unwrap_or_default());
+        let _ = std::fs::write(path, out);
     }
 }
 
@@ -347,6 +389,21 @@ mod tests {
         assert!(cut.len() <= HEAD + TAIL + 100);
         assert!(cut.starts_with(SESSION_MARK) && cut.contains("line 0 ") && cut.contains("line 59999 "));
         assert!(cut.contains("left out"));
+    }
+
+    #[test]
+    fn lines_share_the_open_file_and_a_shortened_one_goes_on() {
+        let path = std::env::temp_dir().join(format!("CptnTrainer-append-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        append(&path, "one\n");
+        append(&path, "two\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        // Cut down by another hand while it is open: the next line follows on.
+        std::fs::write(&path, "two\n").unwrap();
+        append(&path, "three\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\nthree\n");
+        *FILE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

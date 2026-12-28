@@ -18,7 +18,10 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Networking::WinHttp::*;
-use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
+    BCryptFinishHash, BCryptHash, BCryptHashData,
+};
 
 const API: &str = "https://api.github.com/repos/CptnMathh/CptnTrainer/releases/latest";
 pub const PAGE: &str = "https://github.com/CptnMathh/CptnTrainer/releases/latest";
@@ -105,11 +108,40 @@ fn handle(raw: *mut core::ffi::c_void, what: &str) -> Result<Handle, String> {
     }
 }
 
-/// An HTTPS GET; redirects are followed by WinHTTP, certificates checked.
+/// An HTTPS GET kept in memory, for the small answers and the release files.
 fn get(url: &str) -> Result<Vec<u8>, String> {
-    let rest = url.strip_prefix("https://").ok_or("only https is accepted")?;
+    let mut out = Vec::new();
+    stream(url, |_, chunk| {
+        out.extend_from_slice(chunk);
+        if out.len() > SIZE_MAX { Err("the file is too large".into()) } else { Ok(()) }
+    })
+    .map_err(|e| match e {
+        Failed::Status(code) => format!("GitHub answered {code}"),
+        Failed::Other(e) => e,
+    })?;
+    Ok(out)
+}
+
+/// Why a request gave no file.
+pub enum Failed {
+    /// The server's answer, when it is not 200.
+    Status(u32),
+    Other(String),
+}
+
+impl From<String> for Failed {
+    fn from(e: String) -> Self {
+        Failed::Other(e)
+    }
+}
+
+/// An HTTPS GET handed over piece by piece, with the size the server
+/// announced (0 when it does not say); `each` stops it by failing.
+/// Redirects are followed by WinHTTP, certificates checked.
+pub fn stream(url: &str, mut each: impl FnMut(u64, &[u8]) -> Result<(), String>) -> Result<(), Failed> {
+    let rest = url.strip_prefix("https://").ok_or_else(|| "only https is accepted".to_owned())?;
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let fail = |what: &str| format!("{what}: {}", std::io::Error::last_os_error());
+    let fail = |what: &str| Failed::Other(format!("{what}: {}", std::io::Error::last_os_error()));
     // SAFETY: every string is NUL-ended and outlives its call; every
     // buffer is passed with its true length.
     unsafe {
@@ -153,12 +185,30 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
             &mut size,
             null_mut(),
         ) == 0
-            || status != 200
         {
-            return Err(format!("GitHub answered {status}"));
+            return Err(fail("status"));
         }
-        let mut out = Vec::new();
+        if status != 200 {
+            return Err(Failed::Status(status));
+        }
+        // Read as text: the numeric form stops at 32 bits.
+        let mut text = [0u16; 32];
+        let mut size = size_of_val(&text) as u32;
+        let announced = WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_CONTENT_LENGTH,
+            null(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+            null_mut(),
+        ) != 0;
+        let total = if announced {
+            String::from_utf16_lossy(&text[..size as usize / 2]).trim().parse().unwrap_or(0)
+        } else {
+            0
+        };
         let mut chunk = vec![0u8; 64 * 1024];
+        let mut received = 0u64;
         loop {
             let mut got = 0u32;
             if WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut got) == 0
@@ -166,13 +216,65 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
                 return Err(fail("read"));
             }
             if got == 0 {
-                return Ok(out);
+                // A connection cut early also reads as the end.
+                return if total != 0 && received != total {
+                    Err("the connection was cut".to_owned().into())
+                } else {
+                    Ok(())
+                };
             }
-            out.extend_from_slice(&chunk[..got as usize]);
-            if out.len() > SIZE_MAX {
-                return Err("the file is too large".into());
-            }
+            received += u64::from(got);
+            each(total, &chunk[..got as usize])?;
         }
+    }
+}
+
+/// The SHA-256 GitHub publishes for the file at `url`, a release download
+/// (`.../releases/download/<tag>/<name>`), when it can be asked.
+pub fn published_digest(url: &str) -> Option<String> {
+    let (repo, file) = url.strip_prefix("https://github.com/")?.split_once("/releases/download/")?;
+    let (tag, name) = file.split_once('/')?;
+    let json = get(&format!("https://api.github.com/repos/{repo}/releases/tags/{tag}")).ok()?;
+    digest_of(&json, name)
+}
+
+fn digest_of(release: &[u8], name: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(release).ok()?;
+    let asset = v["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?;
+    let digest = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+    (digest.len() == 64).then(|| digest.to_ascii_lowercase())
+}
+
+/// A SHA-256 fed piece by piece, for a file too large to hold.
+pub struct Sha256(BCRYPT_HASH_HANDLE);
+
+impl Sha256 {
+    pub fn new() -> Option<Self> {
+        let mut hash: BCRYPT_HASH_HANDLE = null_mut();
+        // SAFETY: the library allocates the object, destroyed in `drop`.
+        let status = unsafe {
+            BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, null_mut(), 0, null(), 0, 0)
+        };
+        (status == 0).then_some(Self(hash))
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) -> bool {
+        // SAFETY: the length is the slice's own.
+        unsafe { BCryptHashData(self.0, bytes.as_ptr(), bytes.len() as u32, 0) == 0 }
+    }
+
+    pub fn finish(self) -> Option<String> {
+        let mut out = [0u8; 32];
+        // SAFETY: `out` is the SHA-256 size.
+        let status = unsafe { BCryptFinishHash(self.0, out.as_mut_ptr(), 32, 0) };
+        (status == 0).then(|| out.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        // SAFETY: a hash object of ours, destroyed once.
+        unsafe { BCryptDestroyHash(self.0) };
     }
 }
 
@@ -265,6 +367,21 @@ mod tests {
     fn tags_compare_as_numbers() {
         assert_eq!(version("Release-v3.4.3"), [3, 4, 3]);
         assert!(version("v3.10.0") > version("3.9.9"));
+    }
+
+    #[test]
+    fn a_digest_is_found_by_the_files_name() {
+        let hex = "AB".repeat(32);
+        let json = format!(r#"{{"assets":[{{"name":"a.zip","digest":"sha256:{hex}"}},{{"name":"b.zip"}}]}}"#);
+        assert_eq!(digest_of(json.as_bytes(), "a.zip"), Some(hex.to_lowercase()));
+        assert_eq!(digest_of(json.as_bytes(), "b.zip"), None);
+    }
+
+    #[test]
+    fn a_hash_fed_by_pieces_is_the_whole_files() {
+        let mut h = Sha256::new().unwrap();
+        assert!(h.update(b"a") && h.update(b"bc"));
+        assert_eq!(h.finish(), sha256(b"abc"));
     }
 
     #[test]

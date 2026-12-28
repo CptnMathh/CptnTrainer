@@ -16,12 +16,12 @@ must keep both builds compiling.
 
 | Path | What it is |
 | --- | --- |
-| `CptnTrainer-src/Trainer src/` | The trainer: one `cdylib` (`CptnTrainer.dll`) made of this crate and the `CptnTrainer-menu` library. It is not shipped alone: the injector embeds it (`include_bytes!`), which is why `CptnTrainer-Injector.exe` weighs about 110 MB and is the only file users need. |
+| `CptnTrainer-src/Trainer src/` | The trainer: one `cdylib` (`CptnTrainer.dll`) made of this crate and the `CptnTrainer-menu` library. It is not shipped alone: the injector embeds it (`include_bytes!`), which is why `CptnTrainer-Injector.exe` weighs about 50 MB and is the only file users need. |
 | `CptnTrainer-src/Trainer src/src/` | The DLL side: `lib.rs` (entry, guard, unload), `hooks.rs` (input hooks), `overlay.rs` (the overlay window), `recorder.rs` (screen recorder), `version_proxy.rs` and `winmm_proxy.rs` (the DLL doubles as a proxy). |
 | `CptnTrainer-src/Trainer src/CptnTrainer-menu/` | The menu library: model, tree, painter, settings, and under `src/game/` everything that touches the title. |
 | `CptnTrainer-src/DLL Injector/` | The injector (GUI, update check, log viewer) and its `proxy/` crate. |
 | `Logs Reader/` | Scripts that show the trainer's log. |
-| `docs/images/` | Pictures used by the READMEs (six languages: `README*.md`). |
+| `docs/images/` | Pictures used by the READMEs (`README*.md`). |
 
 In the menu library, `nova.rs` draws the Nova layout (one draw list, painted
 by `overlay.rs`), `spooner/` is Editor Mode's screen and library, `thumbs.rs`
@@ -43,7 +43,9 @@ world has streamed its prop in (`game/actions.rs`, "props of the map").
   pads (`poll.rs`, `input.rs`), moves the menu (`model.rs`), polls the Emote
   Wheel and the Editor Mode, and builds draw lists (`overlay::Cmd`) that
   `paint.rs` / `overlay.rs` turn into pictures. `src/overlay.rs` (DLL side)
-  shows them over the game's window.
+  shows them over the game's window. Everything the trainer says goes through
+  `toast.rs`: one stack of cards in the bottom right corner, in a small window
+  of its own over the menu.
 * **The title's script thread** (`game/scriptthread.rs`). A hook on a native
   every script calls lets our code run there: this is where natives are called.
   `game/actions.rs` keeps jobs for it (editor, race, scene loading, vehicles,
@@ -109,13 +111,13 @@ or by `Z`; `holdkey.rs` tells a short press (the game's) from a long one.
 
 ## Known debts
 
-* `menu/src/game/actions.rs` is about 25,000 lines. It should become a
+* `CptnTrainer-menu/src/game/actions.rs` is about 22,000 lines. It should become a
   `game/actions/` folder split by feature area (player and world, vehicles,
   Editor Mode and races, emotes, weapons, requests to the title thread), one
   area per change, built after each, with the shared statics moved with the
   functions that use them.
-* `menu/src/emotewheel.rs` is about 4,000 lines and holds six things: asset
-  packs, audio, the favourites store, the Locker, the wheel (input and drawing)
-  and the download bar. It should become `emotewheel/` with one file for each.
+* `CptnTrainer-menu/src/emotewheel.rs` is about 4,000 lines and holds five things: asset
+  packs, audio, the favourites store, the Locker and the wheel (input and
+  drawing). It should become `emotewheel/` with one file for each.
 * Two local branches (`pr33-review`, `pr41-review`) are review leftovers.
 * `docs/images/emotes/` shows the previous look of the Emote Wheel.

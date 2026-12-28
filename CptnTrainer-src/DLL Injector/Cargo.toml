@@ -24,11 +24,14 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json = "1"
+# Reads the downloaded packs; only what a ZIP usually holds (stored, deflate).
+zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
     "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Cryptography",

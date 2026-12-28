@@ -82,7 +82,7 @@ Todas las pantallas están dibujadas por el propio código del menú, sobre un f
 
 ## Visión general
 
-CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
+CptnTrainer es un inyector autónomo — un único `.exe` (unos 50 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
 
 - Ningún archivo del juego que modificar.
 - Inyectar no cambia ningún archivo del juego; **Install** añade archivos solo en la carpeta del runner y **Uninstall** los quita.
@@ -94,7 +94,7 @@ CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que llev
 
 ## Uso
 
-0. Pon `CptnTrainer-Injector.exe` donde quieras — es el único archivo necesario (unos 110 MB: el trainer va integrado, no hay una `.dll` aparte que descargar ni mantener al lado). Si una `CptnTrainer.dll` antigua está junto a él, bórrala: una `.dll` junto al exe tiene prioridad sobre el trainer integrado.
+0. Pon `CptnTrainer-Injector.exe` donde quieras — es el único archivo necesario (unos 50 MB: el trainer va integrado, no hay una `.dll` aparte que descargar ni mantener al lado). Si una `CptnTrainer.dll` antigua está junto a él, bórrala: una `.dll` junto al exe tiene prioridad sobre el trainer integrado.
 1. Ejecuta `CptnTrainer-Injector.exe`.
 2. Selecciona el proceso del juego en ejecución con las flechas.
 3. Pulsa `Enter` para inyectar el trainer.
@@ -253,7 +253,7 @@ Todo para tu montura en un submenú:
 - **Coche indestructible** — la protección todo en uno: mientras está activo, el vehículo se repara continuamente (carrocería, piezas), se limpia (suciedad, calcomanías, humedad), se mantiene con la salud de motor/carrocería/gasolina al completo y se remarca como invencible cada segundo — de verdad se queda como recién salido de fábrica, y se aplica incluso a un vehículo al que entras *después* de activarlo.
 - **Quitar rastreador** — quita el rastreador antirrobo del coche en el que estás o junto a ti: es tuyo para quedarlo o venderlo.
 - **Desbloquear velocidad punta** — un simple ON/OFF: ON multiplica por diez el límite de velocidad punta — sin límite en la práctica — aplicado continuamente, así que te sigue a cada vehículo nuevo; OFF restaura el límite propio del juego en una pasada.
-- **Impulso de velocidad** — multiplicador de aceleración con elección real: Off / x1.5 / x2 / x3 / x5, independiente del límite de velocidad. Combínalos a tu manera: contundente pero limitado, o cohete.
+- **Impulso de velocidad** — multiplicador de aceleración con elección real: Off / x1.5 / x2 / x3 / x5 / x10 / x25 / x50, independiente del límite de velocidad. Combínalos a tu manera: contundente pero limitado, o cohete.
 - **Nitro, Cinturón, Combustible infinito, Neumáticos que nunca revientan**.
 - **Neumáticos de drift y nivel de drift** — comportamiento de drift arcade con intensidad ajustable, para los vehículos que lo aceptan.
 - **Traer el vehículo más cercano** — el vehículo más cercano en 60 m se mueve frente a ti, sobre sus ruedas.
@@ -297,7 +297,7 @@ Opciones adicionales:
 - **Densidades de tráfico y peatones, en deslizadores** — de calles vacías al doble de la gente habitual, en siete pasos (Nada / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), en vez de solo encendido y apagado.
 - **Congelar tráfico / congelar peatones** — cada vehículo (o peatón) a tu alrededor queda clavado donde está; tu vehículo, sus pasajeros y tus guardaespaldas nunca se congelan, y apagar lo suelta todo.
 - **Gravedad ajustable** — Normal, Baja, Muy baja o Nula, para todo el mundo (la gravedad lunar sigue como preset aparte).
-- **Nivel del mar** — el propio océano subido o bajado en nueve pasos, de -50 m bajo la tierra a +120 m sobre la ciudad, restaurado exactamente al apagar.
+- **Nivel del mar** — el propio océano subido o bajado en nueve pasos, de -10 m a +40 m, restaurado exactamente al apagar.
 - Gravedad lunar.
 - Revelar mapa.
 - Opciones de mundo adicionales.
@@ -393,7 +393,7 @@ El menú del trainer y los paneles superpuestos quedan excluidos de los métodos
 
 Un inyector simple y honesto:
 
-- Un solo archivo: el trainer está integrado en `CptnTrainer-Injector.exe` (unos 110 MB), así que no hay nada más que copiar, mover ni mantener junto.
+- Un solo archivo: el trainer está integrado en `CptnTrainer-Injector.exe` (unos 50 MB), así que no hay nada más que copiar, mover ni mantener junto.
 - Una `CptnTrainer.dll` dejada junto al exe se usa en lugar del trainer integrado (útil para probar una build); el log dice exactamente cuál se cargó, así que una copia obsoleta nunca pasa desapercibida. Bórrala para volver al trainer integrado.
 - Selecciona el proceso del juego en ejecución con `↑ / ↓`, pulsa `Enter` para inyectar.
 - Solo se listan las ventanas de aplicación visibles; los procesos de sistema y de fondo quedan excluidos.

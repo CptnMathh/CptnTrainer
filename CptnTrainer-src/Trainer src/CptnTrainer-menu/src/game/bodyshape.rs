@@ -155,6 +155,7 @@ pub struct Dof {
 }
 
 /// The checked image and the routines CptnMath's research gives for it.
+#[derive(Clone, Copy)]
 pub struct BodyShape {
     base: usize,
 }
@@ -263,52 +264,139 @@ impl BodyShape {
         mem::read_u64(container + 0x10 + usize::from(index[0]) * 8).map(|v| v as usize)
     }
 
-    /// The body control entries of a store: the list of 12-byte entries
-    /// at +0x20, the count at +0x50, the float values indexed by slot in
-    /// the frame at +0x68. Reads only.
-    pub fn dofs_of(store: usize) -> Vec<Dof> {
-        let mut out = Vec::new();
-        let Some(list) = mem::read_u64(store + 0x20) else {
-            return out;
-        };
-        let Some(count) = mem::read_u32(store + 0x50) else {
-            return out;
-        };
-        if count == 0 || count > 50_000 {
+    /// Where a store keeps its control entries now: the list at +0x20, the
+    /// count at +0x50, the frame of float values at +0x68. One read.
+    pub fn layout(store: usize) -> Option<Layout> {
+        let head = mem::read_vec(store + 0x20, 0x50)?;
+        let u64_at = |at: usize| Some(u64::from_le_bytes(head.get(at..at + 8)?.try_into().ok()?) as usize);
+        Some(Layout {
+            list: u64_at(0)?,
+            count: u32::from_le_bytes(head.get(0x30..0x34)?.try_into().ok()?),
+            frame: u64_at(0x48)?,
+        })
+    }
+
+    /// The entries of [`CONTROLS`] in a store's list, each with the slot its
+    /// value has in the frame: 12-byte entries, read in blocks. The list holds
+    /// far more than the body's controls. Reads only.
+    pub fn slots_of(layout: Layout) -> Vec<(u32, u16)> {
+        const ENTRY: usize = 12;
+        const BLOCK: usize = 512;
+        let mut out: Vec<(u32, u16)> = Vec::new();
+        let count = layout.count as usize;
+        if layout.list == 0 || count == 0 || count > 50_000 {
             return out;
         }
-        let frame = mem::read_u64(store + 0x68).unwrap_or(0) as usize;
-        for k in 0..count as usize {
-            let entry = list as usize + k * 12;
-            let mut raw_slot = [0u8; 2];
-            let (Some(id), Some(type_), true) = (
-                mem::read_u32(entry),
-                mem::read_u32(entry + 4),
-                mem::read(entry + 0xA, &mut raw_slot),
-            ) else {
+        for first in (0..count).step_by(BLOCK) {
+            let n = BLOCK.min(count - first);
+            let Some(bytes) = mem::read_vec(layout.list + first * ENTRY, n * ENTRY) else {
                 break;
             };
-            let slot = u16::from_le_bytes(raw_slot);
-            if type_ != BODY_DOF {
-                continue;
-            }
-            let mut dof = Dof {
-                id,
-                value: 0.0,
-                has: false,
-            };
-            if frame != 0 {
-                let mut b = [0u8; 4];
-                if mem::read(frame + usize::from(slot) * 4, &mut b) {
-                    let value = f32::from_le_bytes(b);
-                    if value.is_finite() {
-                        dof.value = value;
-                        dof.has = true;
-                    }
-                }
-            }
-            out.push(dof);
+            out.extend(bytes.chunks_exact(ENTRY).filter_map(control_entry));
         }
         out
+    }
+
+    /// The current values of `slots`, in their order. Reads only.
+    pub fn values_of(layout: Layout, slots: &[(u32, u16)]) -> Vec<Dof> {
+        let unread = |id: u32| Dof { id, value: 0.0, has: false };
+        let lowest = slots.iter().map(|s| usize::from(s.1)).min().unwrap_or(0);
+        let highest = slots.iter().map(|s| usize::from(s.1)).max().unwrap_or(0);
+        if layout.frame == 0 {
+            return slots.iter().map(|s| unread(s.0)).collect();
+        }
+        // One read for all of them when they stand close together.
+        let block = (highest - lowest < 2048)
+            .then(|| mem::read_vec(layout.frame + lowest * 4, (highest - lowest + 1) * 4))
+            .flatten();
+        slots
+            .iter()
+            .map(|&(id, slot)| {
+                let slot = usize::from(slot);
+                let bits = match &block {
+                    Some(bytes) => bytes
+                        .get((slot - lowest) * 4..(slot - lowest) * 4 + 4)
+                        .and_then(|b| b.try_into().ok())
+                        .map(u32::from_le_bytes),
+                    None => mem::read_u32(layout.frame + slot * 4),
+                };
+                match bits.map(f32::from_bits).filter(|v| v.is_finite()) {
+                    Some(value) => Dof { id, value, has: true },
+                    None => unread(id),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Where a store's entries and values are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub list: usize,
+    pub count: u32,
+    pub frame: usize,
+}
+
+/// A 12-byte entry of the list (the id, the type at +4, the slot at +0xA),
+/// when it is one of the body's controls.
+fn control_entry(entry: &[u8]) -> Option<(u32, u16)> {
+    let u32_at = |at: usize| Some(u32::from_le_bytes(entry.get(at..at + 4)?.try_into().ok()?));
+    let id = u32_at(0)?;
+    let ours = u32_at(4)? == BODY_DOF
+        && CONTROLS.iter().any(|c| c.more == id || (c.less != 0 && c.less == id));
+    let slot = u16::from_le_bytes(entry.get(0xA..0xC)?.try_into().ok()?);
+    ours.then_some((id, slot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_bodys_controls_are_kept_from_a_list() {
+        let entry = |id: u32, kind: u32, slot: u16| {
+            let mut e = Vec::new();
+            e.extend(id.to_le_bytes());
+            e.extend(kind.to_le_bytes());
+            e.extend([0, 0]);
+            e.extend(slot.to_le_bytes());
+            e
+        };
+        let id = CONTROLS[0].more;
+        assert_eq!(control_entry(&entry(id, BODY_DOF, 7)), Some((id, 7)));
+        assert_eq!(control_entry(&entry(id, BODY_DOF + 1, 7)), None);
+        assert_eq!(control_entry(&entry(0, BODY_DOF, 7)), None);
+        assert_eq!(control_entry(&[0; 5]), None);
+    }
+
+    #[test]
+    fn a_store_reads_the_same_through_the_blocks() {
+        // A store, its list and its frame made here, read as the title's are.
+        let frame: Vec<f32> = (0..64).map(|i| i as f32 / 100.0).collect();
+        let mut list = Vec::new();
+        for i in 0..700u32 {
+            let (id, kind) = if i == 3 {
+                (CONTROLS[1].more, BODY_DOF)
+            } else if i == 600 {
+                (CONTROLS[0].less, BODY_DOF)
+            } else {
+                (i, 1)
+            };
+            list.extend(id.to_le_bytes());
+            list.extend(kind.to_le_bytes());
+            list.extend([0, 0]);
+            list.extend(((i % 64) as u16).to_le_bytes());
+        }
+        let mut store = vec![0u8; 0x80];
+        store[0x20..0x28].copy_from_slice(&(list.as_ptr() as u64).to_le_bytes());
+        store[0x50..0x54].copy_from_slice(&700u32.to_le_bytes());
+        store[0x68..0x70].copy_from_slice(&(frame.as_ptr() as u64).to_le_bytes());
+        let layout = BodyShape::layout(store.as_ptr() as usize).unwrap();
+        let slots = BodyShape::slots_of(layout);
+        assert_eq!(slots, [(CONTROLS[1].more, 3), (CONTROLS[0].less, 600 % 64)]);
+        let values = BodyShape::values_of(layout, &slots);
+        assert!(values.iter().all(|d| d.has));
+        assert_eq!(values[0].value, 0.03);
+        assert_eq!(values[1].value, (600 % 64) as f32 / 100.0);
     }
 }

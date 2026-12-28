@@ -60,6 +60,27 @@ pub enum Kind {
     Action,
 }
 
+/// What just happened to `item`, in the menu's language, for an answer that
+/// only exists in English.
+fn said(item: &Item, value: Value, line: &str) -> String {
+    use crate::lang::{known, tr, trf};
+    if let Some(line) = known(line) {
+        return line.to_owned();
+    }
+    let name = ("name", item.label.to_owned());
+    let value = match (&item.kind, value) {
+        (_, Value::Bool(on)) => tr(if on { "on" } else { "off" }).to_owned(),
+        (Kind::Number { decimals, suffix, .. }, Value::Number(n)) => {
+            format!("{n:.*}{suffix}", usize::from(*decimals))
+        }
+        (Kind::Choice(options), Value::Index(i)) if i < options.len() => {
+            tr(options[i]).to_owned()
+        }
+        _ => return trf("{name}: asked for.", &[name]),
+    };
+    trf("{name}: {value}", &[name, ("value", value)])
+}
+
 /// One line of a page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -106,6 +127,11 @@ pub trait Backend {
     /// chosen option, `Value::None` for an action). `Ok` with an optional
     /// line to show, or `Err` with why it did not happen.
     fn set(&mut self, id: Id, value: Value) -> Result<Option<String>, String>;
+    /// Whether what [`Backend::set`] says for item `id` comes in English
+    /// whatever the menu's language is: the menu then says it itself.
+    fn answers_in_english(&self, _id: Id) -> bool {
+        false
+    }
     /// `Err` with the reason when item `id` cannot work in this build or run
     /// (it is shown dimmed, and selecting it shows the reason).
     fn available(&self, id: Id) -> Result<(), String>;
@@ -323,7 +349,6 @@ pub struct View {
     pub counter: String,
     /// A one-time note in the middle of the bar (the first-open welcome);
     /// `None` once it has been seen.
-    pub notice: Option<String>,
     /// The rows shown (at most [`Menu::visible`]).
     pub rows: Vec<Row>,
     /// Which of them is selected.
@@ -387,7 +412,6 @@ pub struct Menu {
     /// The backend's last answer, until the cursor moves.
     message: Option<(String, bool)>,
     /// The welcome note, until it has been shown (the bar's middle).
-    notice: Option<String>,
     /// A confirmed item's number or choice picked with Left and Right
     /// but not yet sent: Enter (Select) applies it. Per item, so
     /// leaving the row keeps the pick.
@@ -435,7 +459,6 @@ impl Menu {
             order_changed: false,
             layout_reset: false,
             message: None,
-            notice: None,
             drafts: std::collections::HashMap::new(),
             preview: None,
             entry: None,
@@ -655,13 +678,9 @@ impl Menu {
 
     /// The favourites as the settings file left them.
     pub fn set_favourites(&mut self, ids: &[&str]) {
-        let known: Vec<Id> = self
-            .pages
-            .iter()
-            .flat_map(|p| p.items.iter().map(|i| i.id))
-            .filter(|id| ids.contains(id))
-            .collect();
-        self.favourites = known.into_iter().collect();
+        // One whose row is not there now (a vehicle mod taken out, the mods
+        // off) stays in the list: it shows again when the row is back.
+        self.favourites = ids.iter().map(|id| crate::vehshop::intern(id)).collect();
         self.reorder();
     }
 
@@ -796,10 +815,10 @@ impl Menu {
         self.scroll_to_selection();
     }
 
-    /// The note the bar shows until it is cleared (the first-open
-    /// welcome; `None` again once seen).
-    pub fn set_notice(&mut self, notice: Option<String>) {
-        self.notice = notice;
+    /// What the last input answered, once, and whether it is a refusal: the
+    /// caller shows it in the message corner.
+    pub fn take_message(&mut self) -> Option<(String, bool)> {
+        self.message.take()
     }
 
     pub fn is_open(&self) -> bool {
@@ -911,7 +930,20 @@ impl Menu {
             self.close_entry();
             self.open = !self.open;
             self.message = if self.open {
-                crate::crashguard::take_notice().map(|note| (note, false))
+                crate::crashguard::take_notice().map(|id| {
+                    // The row by its name, wherever it is.
+                    let name = self
+                        .pages
+                        .iter()
+                        .flat_map(|page| &page.items)
+                        .find(|item| item.id == id)
+                        .map_or(id.clone(), |item| item.label.to_owned());
+                    let line = crate::lang::trf(
+                        "Anti-crash: the game closed right after \"{name}\". It will not be switched on by itself.",
+                        &[("name", name)],
+                    );
+                    (line, true)
+                })
             } else {
                 None
             };
@@ -1033,6 +1065,16 @@ impl Menu {
                         // the backend's value: confirmed items keep
                         // stepping from their draft.
                         let current = self.shown(&item, backend);
+                        // Not known yet: the pick starts at the top, so a
+                        // blind Enter never takes anything away.
+                        if current == Value::None
+                            && backend.confirm(item.id)
+                            && backend.available(item.id).is_ok()
+                        {
+                            self.drafts.insert(item.id, Value::Number(max));
+                            self.message = None;
+                            return true;
+                        }
                         let Value::Number(v) = current else {
                             return false;
                         };
@@ -1143,6 +1185,10 @@ impl Menu {
                     Kind::Number { .. } | Kind::Choice(_) => {
                         if backend.confirm(item.id) {
                             let value = self.shown(&item, backend);
+                            // Nothing picked and nothing known to apply.
+                            if value == Value::None {
+                                return false;
+                            }
                             self.drafts.remove(item.id);
                             self.apply(&item, value, backend);
                             // A save row's name is asked right after a
@@ -1695,6 +1741,7 @@ impl Menu {
         Self::menu_log(format!("menu: {page} > {} = {value:?}", item.id));
         if let Err(why) = backend.available(item.id) {
             Self::menu_log(format!("menu:   not available: {why}"));
+            let why = crate::lang::known(&why).map_or(why, str::to_owned);
             self.message = Some((why, true));
             return;
         }
@@ -1708,11 +1755,21 @@ impl Menu {
         self.message = match applied {
             Ok(Some(line)) => {
                 Self::menu_log(format!("menu:   {line}"));
+                let line = if crate::lang::is_en() || !backend.answers_in_english(item.id) {
+                    line
+                } else {
+                    said(item, value, &line)
+                };
                 Some((line, false))
             }
             Ok(None) => None,
             Err(why) => {
                 Self::menu_log(format!("menu:   {why}"));
+                let why = if crate::lang::is_en() || !backend.answers_in_english(item.id) {
+                    why
+                } else {
+                    crate::lang::reason(&why)
+                };
                 Some((why, true))
             }
         };
@@ -1819,20 +1876,19 @@ impl Menu {
                 }
             })
             .collect();
-        let (footer, footer_warns) = match (&self.message, self.selected()) {
-            (Some((line, warns)), _) => (line.clone(), *warns),
-            (None, Some(item)) if self.leads_nowhere(item) => {
+        let (footer, footer_warns) = match self.selected() {
+            Some(item) if self.leads_nowhere(item) => {
                 (crate::lang::tr(EMPTY_PAGE).into(), true)
             }
-            (None, Some(item)) => match backend.available(item.id) {
+            Some(item) => match backend.available(item.id) {
                 Ok(()) => (item.help.to_owned(), false),
                 Err(why) => (why, true),
             },
-            (None, None) if c.page == FAV_PAGE => (
+            None if c.page == FAV_PAGE => (
                 crate::lang::tr("No favourites yet: H on any row (or the pad's right-stick click) stars it — it leads its page and lands here.").into(),
                 false,
             ),
-            (None, None) if searching => (
+            None if searching => (
                 if self
                     .entry
                     .as_ref()
@@ -1844,10 +1900,10 @@ impl Menu {
                 },
                 false,
             ),
-            (None, None) => (String::new(), false),
+            None => (String::new(), false),
         };
         let (footer, footer_warns) = match &self.entry {
-            Some(Entry { kind: EntryKind::Rename(_), label, .. }) if self.message.is_none() => (
+            Some(Entry { kind: EntryKind::Rename(_), label, .. }) => (
                 crate::lang::trf("Type the name for \"{label}\": Enter keeps it, Esc or B cancels, an empty name clears it.", &[("label", label.to_string())]),
                 false,
             ),
@@ -1938,7 +1994,6 @@ impl Menu {
             } else {
                 format!("{} / {}", c.selected + 1, count)
             },
-            notice: self.notice.clone(),
             rows,
             // The wheel can scroll the selection out of sight: then no
             // row wears the band (usize::MAX), until the hover or the
@@ -2404,7 +2459,7 @@ mod tests {
     }
 
     #[test]
-    fn actions_answer_in_the_footer_until_the_cursor_moves() {
+    fn actions_answer_once_and_the_footer_keeps_the_help() {
         let (mut m, mut b) = (menu(), Fake::default());
         for _ in 0..4 {
             m.handle(Input::Down, &mut b);
@@ -2412,7 +2467,8 @@ mod tests {
         assert_eq!(m.view(&b).footer, "acts");
         m.handle(Input::Select, &mut b);
         assert_eq!(b.done, [("a", Value::None)]);
-        assert_eq!(m.view(&b).footer, "done");
+        assert_eq!(m.take_message(), Some(("done".to_owned(), false)));
+        assert_eq!(m.view(&b).footer, "acts", "the help stays");
         m.handle(Input::Down, &mut b);
         let v = m.view(&b);
         // Not available: dimmed, and the footer says why.
@@ -2511,6 +2567,31 @@ mod tests {
         assert!(m.toggle_pin(&b));
         assert_eq!(crate::pins::get("c"), Some(Value::Index(0)));
         crate::pins::clear();
+    }
+
+    #[test]
+    fn a_number_not_known_yet_is_never_lowered_by_surprise() {
+        let (mut m, mut b) = (menu(), Fake::default());
+        b.values.insert("n", Value::None);
+        b.confirm.insert("n");
+        m.mouse_hover(2);
+        // Enter with nothing picked does nothing.
+        m.handle(Input::Select, &mut b);
+        assert!(b.done.is_empty());
+        // The first press starts the pick at the top.
+        m.handle(Input::Right, &mut b);
+        m.handle(Input::Select, &mut b);
+        assert_eq!(b.done, [("n", Value::Number(2.0))]);
+    }
+
+    #[test]
+    fn a_favourite_whose_row_is_gone_stays_in_the_list() {
+        let mut m = menu();
+        m.set_favourites(&["n", "spawn.mod.gone"]);
+        m.mouse_hover(1);
+        m.toggle_favourite();
+        let saved = m.take_favourites_changed().expect("changed");
+        assert!(saved.contains(&"spawn.mod.gone") && saved.contains(&"n"));
     }
 
     #[test]
