@@ -6,6 +6,8 @@
 
 **Windows için bağımsız bir oyun içi trainer.**
 
+İsteğe bağlı bir **WinMac / yerel Metal arka ucu** da bulunur. Ayrıntılar için [WinMac için derleme ve test](docs/winmac.md) sayfasına bakın. Normal Windows trainer'ı ve injector varsayılan olmaya devam eder; WinMac sürümü isteğe bağlıdır.
+
 Enjekte edin, `F4`, `INSERT` veya kumandada `RB + A` tuşlarına basın ve oyunu tam bir oyun içi menüden kontrol edin.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
@@ -158,7 +160,7 @@ Yerleşik araçlar:
 
 - **Arama** — `Ctrl+F` her yerden tüm hileleri, araçları, silahları ve yerleri arar.
 - **Favoriler** — herhangi bir satırı `H`, kumandanın sağ çubuk tıklaması veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
-- **Dört düzen** — **Nova** (varsayılan: kenar çubuğu, önizleme resimleri, katalog ızgaraları, kaydırıcılar ve ayrıntı kartı olan büyük bir panel; fare, klavye veya kumandayla), klasik liste, kumanda için simge çubuğu stili ve PC paneli. `Ayarlar → Menü görünümü → Görünüm` bölümünden seçilir.
+- **Dört düzen** — **Nexus** (varsayılan: kenar çubuğu, önizleme resimleri, katalog ızgaraları, kaydırıcılar ve ayrıntı kartı olan büyük bir panel; fare, klavye veya kumandayla tam kullanılabilir), **Eski** (klasik liste), **Horizon** (pencere yok: ekran boyunca sekmeler, seçili satırın altında sıralanan satırlar ve bir ayrıntı kartı; kumanda için tasarlandı — `LB`/`RB` veya `PgUp`/`PgDn` sekme değiştirir) ve **Yeni** (PC paneli). `Ayarlar → Menü görünümü → Görünüm` bölümünden seçilir. *(Nexus ve Horizon: yalnızca resmî sürümlerde.)*
 - **Derin özelleştirme** — renk temaları, menü boyutu, satır yoğunluğu, opaklık, banner, anahtar stili ve canlı önizlemeli bir resim boyutu kaydırıcısı (%50–300).
 - **Yüksek çözünürlüklü resimler** — araçlar, silahlar, NPC portreleri ve hayvanlar tam çözünürlüklü kaynaklardan çizilir, büyük boyutlarda bile keskin kalır.
 - **On dil** — menünün tamamı (sayfalar, düğmeler, anahtarlar, yardım metinleri, seçenek değerleri) İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince, Geleneksel Çince, Almanca, Portekizce, Rusça ve Arapça. Simgeler dile göre değişmez.
@@ -384,8 +386,9 @@ Oyuncaklar yeniden başlatmada kendiliğinden açılmaz (yalnızca seçilen sila
 |---|---|
 | **FPS** | Oyundaki gerçek kare hızı; kare üretimi etkinken kare üretim hızı da. |
 | **CptnTrainer Ayrıntıları** | İşlemci, GPU ve RAM kullanımı, GPU 3D yükü ve VRAM, konsol ve sürüm bilgisi, upscaler, kare üretimi ve ışın izleme durumu, pencere çözünürlüğü ve panel performans maliyeti. |
+| **Trainer Perf** | Trainer'ın maliyeti: her karenin milisaniye ve yüzde payı, FPS, 30 saniyelik grafik, işin her bölümü, kendi iş parçacıkları, yakalanan hatalar. Resmin sağında yer alır. |
 | **Hız göstergesi** | Sürüş sırasında duyarlı bir hız çubuğu. |
-| **Günlükler** | Etkinken `CptnTrainer.log` dosyasını yazar. |
+| **Günlükler** | Etkinken `CptnTrainer.log` dosyasını yazar: son dört oturum, her biri bir boyut sınırıyla. |
 | **Ekran görüntüsünü kaydet** | Bir sonraki kareyi trainer menüsü olmadan PNG olarak yakalar. |
 
 Ayrıntılar paneli içeriğine göre otomatik olarak ayarlanır ve her zaman ana menünün altında çizilir.
@@ -427,6 +430,7 @@ CptnTrainer şunların çalışmalarına dayanır:
 
 - **[SPIN0ZAi](https://github.com/SPIN0ZAi)** — Special & Standout araçlar ([#33](../../pull/33)), araç çağırma ve bakım kontrolleri ([#39](../../pull/39)), toplu cephanelik eylemleri ([#40](../../pull/40)), tüm emote paketi: tekerlek, locker, party mode ve Fortnite HUD ([#41](../../pull/41)), yönetici olarak açılan oyuna enjeksiyon ([#47](../../pull/47)), ViceHook ile birlikte çalışma ([#49](../../pull/49)) ve Tequila portu ([#59](../../pull/59)).
 - **[bugycugy](https://github.com/bugycugy)** (Buğra Çağlar) — Türkçe dil desteği ([#20](../../pull/20), [#44](../../pull/44), [#63](../../pull/63)).
+- **[zamblas](https://github.com/zamblas)** (André Pereira) — depo düzeni ve tekrarlanabilir derlemeler ([#43](../../pull/43)).
 - **[woshicaidan](https://github.com/woshicaidan)** — Basitleştirilmiş ve Geleneksel Çince ([#16](../../pull/16), [#45](../../pull/45)).
 - **[VI-Emotes](https://github.com/skicarver522/VI-Emotes)** — emote paketinin taşındığı emote motoru ve poz formatı (MIT).
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** — mod atölyesi araştırması ve Editör Modu'nun taşındığı nesne oluşturma.
