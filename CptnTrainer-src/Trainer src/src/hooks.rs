@@ -58,7 +58,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     UnhookWindowsHookEx,
     GA_ROOT, GetAncestor,
     WH_KEYBOARD_LL, WH_MOUSE_LL, WS_EX_LAYERED, WS_EX_TRANSPARENT, WindowFromPoint,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
@@ -469,8 +469,12 @@ unsafe extern "system" fn keyboard_ll_proc(code: i32, wparam: WPARAM, lparam: LP
         // swallowed press never reaches the key state, and the menu
         // reads this view to still see its own keys.
         KB_LL_SEEN.store(true, Ordering::Relaxed);
+        // Shift and Ctrl always reach Windows: it cannot know that an
+        // Escape will follow (Ctrl+Shift+Esc). The title still never
+        // sees them, its own reads are masked by the detours.
+        let modifier = matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3);
         let swallow = match u8::try_from(vk) {
-            Ok(vk8) => cptn_trainer_menu::knobs::ll_event(vk8, !release, || menu_key_blocked(vk)),
+            Ok(vk8) => cptn_trainer_menu::knobs::ll_event(vk8, !release, || !modifier && menu_key_blocked(vk)),
             Err(_) => !release && menu_key_blocked(vk),
         };
         if swallow {
@@ -505,6 +509,9 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
         };
         if let Some((bit, down)) = gesture {
             knobs::set_ll_button(bit as u8, down);
+        }
+        if msg == WM_MOUSEMOVE {
+            knobs::note_mouse_move();
         }
         // Releases ALWAYS pass, whatever the press's fate was: a button
         // held when the menu opened (still firing, still aiming) must
@@ -1069,9 +1076,17 @@ fn emote_owns_pad() -> bool {
     cptn_trainer_menu::emotewheel::wheel_open() || cptn_trainer_menu::emotewheel::locker_open()
 }
 
+/// Whether `vk` may be kept by a screen that is up without the menu (the
+/// Emote Wheel, the Locker, the editor). The hook is system-wide: only
+/// while the game is in front, and never a shortcut of Windows.
+fn key_is_the_games(vk: i32) -> bool {
+    !u8::try_from(vk).is_ok_and(cptn_trainer_menu::poll::windows_chord) && foreground_is_here()
+}
+
 fn menu_key_blocked(vk: i32) -> bool {
     if cptn_trainer_menu::emotewheel::locker_open()
         && (typing_key(vk) || matches!(vk, 0x08 | 0x09 | 0x0D | 0x21..=0x28 | 0xBC | 0xBE))
+        && key_is_the_games(vk)
     {
         return true;
     }
@@ -1080,6 +1095,7 @@ fn menu_key_blocked(vk: i32) -> bool {
             vk,
             0x09 | 0x1B | 0x21 | 0x22 | 0x31..=0x38 | 0x45 | 0x46 | 0x51 | 0x52 | 0x59 | 0x5A | 0xBC | 0xBE
         )
+        && key_is_the_games(vk)
     {
         return true;
     }
@@ -1087,12 +1103,7 @@ fn menu_key_blocked(vk: i32) -> bool {
         return true;
     }
     if !cptn_trainer_menu::is_open() {
-        // The hook is system-wide: the editor keeps its keys only while
-        // the game is in front, and never an Alt chord (Alt+Tab).
-        let ll = cptn_trainer_menu::knobs::ll_key;
-        return cptn_trainer_menu::spooner::editor_blocks(vk)
-            && !(ll(0x12) || ll(0xA4) || ll(0xA5))
-            && foreground_is_here();
+        return cptn_trainer_menu::spooner::editor_blocks(vk) && key_is_the_games(vk);
     }
     MASKED_VKS.contains(&vk) || (vk == 0x46 && ctrl_really_down())
 }
@@ -1588,7 +1599,12 @@ unsafe extern "system" fn clip_cursor_detour(rect: *const c_void) -> i32 {
     let _activity = DetourActivity::enter();
     let real: unsafe extern "system" fn(*const c_void) -> i32 =
         std::mem::transmute(REAL_CLIP_CURSOR.load(Ordering::Relaxed));
-    if cptn_trainer_menu::knobs::mouse_ours() && !rect.is_null() {
+    // SAFETY: the title's own RECT, or null, as for the real function.
+    let asked = unsafe { rect.cast::<windows_sys::Win32::Foundation::RECT>().as_ref() }
+        .map(|r| (r.left, r.top, r.right, r.bottom));
+    let ours = cptn_trainer_menu::knobs::mouse_ours();
+    cptn_trainer_menu::cursorclip::title_asked(asked, ours);
+    if ours && !rect.is_null() {
         if foreground_is_here() {
             return real(std::ptr::null());
         }
@@ -2143,7 +2159,11 @@ mod tests {
         use windows_sys::Win32::System::LibraryLoader::{
             DONT_RESOLVE_DLL_REFERENCES, LoadLibraryExW,
         };
-        let path: Vec<u16> = "E:/GTA 6/VODKA/vodka.exe".encode_utf16().chain([0]).collect();
+        let Ok(path) = std::env::var("CPTNTRAINER_TEST_PORT") else {
+            eprintln!("CPTNTRAINER_TEST_PORT is not set: nothing checked");
+            return;
+        };
+        let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
         let module = unsafe { LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), DONT_RESOLVE_DLL_REFERENCES) };
         assert!(!module.is_null(), "vodka.exe not loadable here");
         let base = module as usize;

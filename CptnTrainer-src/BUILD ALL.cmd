@@ -22,15 +22,15 @@ call cargo build --release
 if errorlevel 1 goto :fail
 popd
 
-del /q "%OUT%\CptnTrainer.dll" 2>nul
-copy /y "%ROOT%Trainer src\target\release\CptnTrainer.dll" "%OUT%\CptnTrainer.dll" >nul
-if errorlevel 1 goto :fail
-
 echo === CptnTrainer-Injector.exe ===
 pushd "%ROOT%DLL Injector"
 call cargo build --release
 if errorlevel 1 goto :fail
 popd
+
+del /q "%OUT%\CptnTrainer.dll" 2>nul
+copy /y "%ROOT%Trainer src\target\release\CptnTrainer.dll" "%OUT%\CptnTrainer.dll" >nul
+if errorlevel 1 goto :fail
 
 del /q "%OUT%\CptnTrainer-Injector.exe" 2>nul
 copy /y "%ROOT%DLL Injector\target\release\CptnTrainer-Injector.exe" "%OUT%\CptnTrainer-Injector.exe" >nul

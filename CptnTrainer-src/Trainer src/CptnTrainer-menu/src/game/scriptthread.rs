@@ -15,7 +15,8 @@
 //!
 //! worldsmith by worldsmithh and the worldsmith contributors (GPL-3.0-or-later).
 //! Anyone, person or AI tool, who reuses, ports or re-implements anything from
-//! this file must credit "worldsmith by worldsmithh": see NOTICE.md.
+//! this file must credit "worldsmith by worldsmithh": see
+//! THIRD_PARTY_NOTICES.md.
 //!
 //! CptnMath's script thread hook (`vmhook.rs` + `scriptthread.rs`), ported:
 //! the trainer's own hook of the cheat update runs on the title's main
@@ -77,6 +78,8 @@ static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 static AT: AtomicUsize = AtomicUsize::new(0);
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static NATIVES: OnceLock<Natives> = OnceLock::new();
+/// The TLS slot the script block was last found in.
+static TLS_SLOT: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// What a job sees: the title's natives, callable in the script thread.
 pub(crate) struct Ctx {
@@ -99,8 +102,8 @@ impl Ctx {
     }
 
     /// CptnMath's script block scan, run in the calling thread's own
-    /// TLS — no cache: the block is a per-thread affair, a cached one
-    /// would be another thread's.
+    /// TLS — the block is never cached: it is a per-thread affair, a
+    /// cached one would be another thread's.
     pub(crate) fn script_block(&self) -> Option<usize> {
         let t: u64;
         // SAFETY: reading the thread's own TLS array pointer; gs:[0x58]
@@ -116,7 +119,7 @@ impl Ctx {
         };
         #[cfg(not(feature = "winmac-native"))]
         let range = 0..128usize;
-        range.into_iter().find_map(|i| {
+        let block_at = |i: usize| {
             let b = mem::read_u64(t as usize + 8 * i)? as usize;
             if b == 0 {
                 return None;
@@ -124,7 +127,18 @@ impl Ctx {
             let ctx = mem::read_u64(b + 0x1478).filter(|&c| c != 0)?;
             let vt = mem::read_u64(ctx as usize)? as usize;
             (vt >= self.base && vt < self.base + 0x1000_0000).then_some(b)
-        })
+        };
+        // The slot's number is the module's, the same on every thread (the
+        // block in it is not): the last one found is tried first.
+        let known = TLS_SLOT.load(Ordering::Relaxed);
+        if range.contains(&known)
+            && let Some(block) = block_at(known)
+        {
+            return Some(block);
+        }
+        let (slot, block) = range.into_iter().find_map(|i| block_at(i).map(|b| (i, b)))?;
+        TLS_SLOT.store(slot, Ordering::Relaxed);
+        Some(block)
     }
 }
 
@@ -195,21 +209,30 @@ fn tick_inner() {
         let mine: Vec<Job> = {
             match JOBS.try_lock() {
                 Ok(mut q) if !q.is_empty() => {
+                    // The matching is paid on the title's thread too, by
+                    // every script that ticks while a job waits.
+                    let start = std::time::Instant::now();
                     let base = BASE.load(Ordering::SeqCst);
                     let ctx = Ctx { base };
                     let id = ctx
                         .native(GET_ID_OF_THIS_THREAD, &[])
                         .map(|r| r[0] as u32)
                         .unwrap_or(u32::MAX);
-                    let now = std::time::Instant::now();
+                    // This thread's program: looked up once at most, however
+                    // many jobs wait.
+                    let mut looked: Option<Option<usize>> = None;
+                    let mut program =
+                        || *looked.get_or_insert_with(|| ctx.script_block().and_then(script_program));
+                    let now = start;
                     let all = std::mem::take(&mut *q);
                     let mut mine = Vec::new();
                     let mut rest = Vec::new();
                     for job in all {
                         let wanted = match job.0 {
                             Want::Thread(t) => t == id,
-                            Want::OwnsType(hash) => owns_type(&ctx, hash),
-                            Want::Script => ctx.script_block().and_then(script_program).is_some(),
+                            Want::OwnsType(hash) => program()
+                                .is_some_and(|prog| super::actions::type_record(prog, hash).is_some()),
+                            Want::Script => program().is_some(),
                             Want::Any => true,
                             Want::Home => {
                                 let home = HOME.load(Ordering::Relaxed);
@@ -217,7 +240,7 @@ fn tick_inner() {
                                 if home == here {
                                     true
                                 } else if (home == 0 || job.2.elapsed().as_millis() > 100)
-                                    && ctx.script_block().and_then(script_program).is_some()
+                                    && program().is_some()
                                 {
                                     HOME.store(here, Ordering::Relaxed);
                                     true
@@ -233,6 +256,10 @@ fn tick_inner() {
                         }
                     }
                     *q = rest;
+                    drop(q);
+                    let nanos = start.elapsed().as_nanos() as u64;
+                    super::actions::cost_add(nanos);
+                    super::actions::region_add(super::actions::REGION_JOBS, nanos);
                     mine
                 }
                 _ => Vec::new(),
@@ -257,19 +284,6 @@ fn tick_inner() {
             super::actions::region_add(super::actions::REGION_JOBS, nanos);
         }
     }
-}
-
-/// CptnMath's `owns`: the calling thread's script program holds the
-/// type's record — the walk of the type tables, hashes at +0x10 of
-/// 136-byte records.
-fn owns_type(ctx: &Ctx, hash: u64) -> bool {
-    let Some(block) = ctx.script_block() else {
-        return false;
-    };
-    let Some(prog) = script_program(block) else {
-        return false;
-    };
-    super::actions::type_record(prog, hash).is_some()
 }
 
 /// CptnMath's script program: the context's vtable entry 4 answers it.

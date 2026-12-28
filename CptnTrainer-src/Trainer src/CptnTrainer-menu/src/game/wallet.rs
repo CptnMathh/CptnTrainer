@@ -559,7 +559,11 @@ mod tests {
         use windows_sys::Win32::System::LibraryLoader::{
             DONT_RESOLVE_DLL_REFERENCES, LoadLibraryExW,
         };
-        let path: Vec<u16> = "E:/GTA 6/GTA6.Xbox.v1.0.2.1-CYBERLEEK/game_scarlett_master.exe"
+        let Ok(path) = std::env::var("CPTNTRAINER_TEST_GAME") else {
+            eprintln!("CPTNTRAINER_TEST_GAME is not set: nothing checked");
+            return;
+        };
+        let path: Vec<u16> = path
             .encode_utf16()
             .chain([0])
             .collect();

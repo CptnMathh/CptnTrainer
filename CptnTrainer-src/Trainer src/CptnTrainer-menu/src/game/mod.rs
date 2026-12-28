@@ -485,6 +485,23 @@ pub fn start() {
         let spawned = std::thread::Builder::new()
             .name("CptnTrainer-game-actions".into())
             .spawn(|| {
+                // This whole boot sequence — scanning the title's image for
+                // its sites and native handlers, patching the hook in —
+                // is CPU-bound and runs on its own thread already, off the
+                // game's, but a normal-priority scan still competes with
+                // it for the core(s) it needs: on a modest CPU that showed
+                // as the camera stuttering for a second or two right as
+                // the trainer activated. Below normal priority, the game's
+                // own threads are scheduled first whenever they want the
+                // CPU, and this one just takes whatever is left over — a
+                // little slower itself, never at the game's expense.
+                {
+                    use windows_sys::Win32::System::Threading::{
+                        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                    };
+                    // SAFETY: a plain call on this thread's own handle.
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+                }
                 // The module is mapped before the first frame: look twice a
                 // second for two minutes, then once a minute for as long as
                 // the game runs — giving up would leave the cheats asleep
@@ -498,15 +515,16 @@ pub fn start() {
                         // player says they are in game: no delay or frame
                         // count is right on every computer.
                         // SAFETY: `base`/`info` describe the mapped image.
-                        if !unsafe { wait_for_activation(base, &info) } {
+                        let Some(mut sites) = (unsafe { wait_for_activation(base, &info) }) else {
                             return;
-                        }
+                        };
                         // The install happens once, so what the hook needs is
                         // checked first, again every minute until it is there.
+                        // The scan made before the wait serves again: done over
+                        // at the wake, it kept the memory busy for seconds just
+                        // as the player began to play.
                         let mut checks = 1u32;
                         loop {
-                            // SAFETY: a read-only scan of the mapped image.
-                            let sites = unsafe { sites::find(base, &info) };
                             let needed = [sites::Site::HookCall, sites::Site::CheatsUpdate, sites::Site::Defer];
                             if needed.iter().all(|&site| sites.get(site).is_some()) {
                                 break;
@@ -518,12 +536,14 @@ pub fn start() {
                             if !pause_unless_quitting(RETRY_EVERY) {
                                 return;
                             }
+                            // SAFETY: a read-only scan of the mapped image.
+                            sites = unsafe { sites::find(base, &info) };
                         }
                         // SAFETY: `base` is the mapped image `info` was parsed
                         // from; `install` holds every other thread for its one
                         // patch to the title's code.
                         let (found, hooked) = unsafe {
-                            sites::install(base, &info, actions::frame_hook as *const () as usize)
+                            sites::install(base, sites, actions::frame_hook as *const () as usize)
                         };
                         // SAFETY: the sites were found in this image and the
                         // hook is in (or `start` says why not); the natives'
@@ -613,15 +633,17 @@ fn activation_key() -> bool {
 
 /// Sleeps until the player ped has stood unchanged for [`SETTLE`], or the
 /// player asks for the cheats with a ped there (memory reads only).
-/// `false` when the trainer is quitting.
+/// Answers the places found in the image; `None` when the trainer is
+/// quitting.
 ///
 /// # Safety
 /// `base` is the mapped image `info` describes.
 #[cfg(windows)]
-unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> bool {
+unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> Option<sites::Sites> {
     use std::sync::atomic::Ordering::Relaxed;
     // SAFETY: a read-only scan of the image's code.
-    let mut place = unsafe { sites::find(base, info) }.get(sites::Site::PlayerPed);
+    let mut sites = unsafe { sites::find(base, info) };
+    let mut place = sites.get(sites::Site::PlayerPed);
     let mut scanned = std::time::Instant::now();
     if place.is_none() {
         log("boot: the player ped's place was not found — looking again every minute (F8 wakes the cheats)");
@@ -632,14 +654,15 @@ unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> bool {
     let mut seen: Option<(u64, std::time::Instant)> = None;
     loop {
         if actions::quit_requested() {
-            return false;
+            return None;
         }
         let down = activation_key();
         let pressed = down && !was_down;
         was_down = down;
         if place.is_none() && scanned.elapsed() >= RETRY_EVERY {
             // SAFETY: as above, a read-only scan.
-            place = unsafe { sites::find(base, info) }.get(sites::Site::PlayerPed);
+            sites = unsafe { sites::find(base, info) };
+            place = sites.get(sites::Site::PlayerPed);
             scanned = std::time::Instant::now();
         }
         let ped = place
@@ -661,7 +684,7 @@ unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> bool {
             } else {
                 "boot: activation asked — hooking now"
             });
-            return true;
+            return Some(sites);
         }
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
@@ -694,10 +717,6 @@ pub fn shutdown() -> bool {
         // frame once unloaded.
         let scripts_clear = scriptthread::uninstall();
         let clean = sites::uninstall();
-        // The exception guard's handler lives in this module — leaving
-        // it installed past an unload is a dangling pointer in the
-        // chain, the next access violation a jump into nowhere.
-        vehguard::uninstall();
         // Entries the title's deferred queue still holds must find a
         // `ret`, not this module's code, once it is gone.
         actions::quiet_closures();

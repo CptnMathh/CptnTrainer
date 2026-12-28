@@ -138,6 +138,9 @@ struct Surface {
     crop: bool,
     /// The visible pixels' box in the bitmap, valid for `shown`.
     bbox: Option<(i32, i32, i32, i32)>,
+    /// The parts of the bitmap that may hold pixels, as the picture last put
+    /// in it said; `None` when any may. A new bitmap is all clear.
+    filled: Option<Vec<(i32, i32, i32, i32)>>,
 }
 
 impl Surface {
@@ -192,6 +195,7 @@ impl Surface {
                 visible: false,
                 crop,
                 bbox: None,
+                filled: None,
             })
         }
     }
@@ -260,6 +264,7 @@ impl Surface {
         }
         self.dib = dib;
         self.bits = bits.cast();
+        self.filled = Some(Vec::new());
         self.width = width as i32;
         self.height = height as i32;
         self.composited_band = None;
@@ -325,7 +330,18 @@ impl Surface {
             // A pure move needs the UpdateLayeredWindow call below, but no
             // pixel copy at all: the bitmap already contains this picture.
         } else {
-            composite(self.bits, layers, current_band);
+            match &self.filled {
+                // Only what the last picture had and what this one has: the
+                // rest is clear in both. Two small panels far apart no longer
+                // cost the screen between them.
+                Some(before) if layers.rows == 0 && !layers.parts.is_empty() => {
+                    for &part in before.iter().chain(&layers.parts) {
+                        composite_part(self.bits, layers, part);
+                    }
+                }
+                _ => composite(self.bits, layers, current_band),
+            }
+            self.filled = (layers.rows == 0 && !layers.parts.is_empty()).then(|| layers.parts.clone());
             pixels_changed = true;
         }
         // The crop surfaces (the HUD): the window is cut to what is really
@@ -507,8 +523,12 @@ pub fn run() {
         while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             loop {
                 if cptn_trainer_menu::knobs::uninject_asked() {
+                    if title_in_front() {
+                        cptn_trainer_menu::cursorclip::give_back();
+                    }
                     break;
                 }
+                knobs::handback_beat(title_in_front());
                 // The New PC menu follows the mouse: a faster beat while up.
                 let pc_up = knobs::mouse_ours();
                 if pc_up && title_in_front() {
@@ -520,8 +540,10 @@ pub fn run() {
                     // title owns the clip: while another window is in front a
                     // focus change or that window may own it instead, and the
                     // trainer must not fight them.
-                    // SAFETY: a plain call with a null rectangle (unclip).
-                    windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null());
+                    cptn_trainer_menu::cursorclip::lift();
+                } else if title_in_front() {
+                    // The mouse is the title's again: so is its limit.
+                    cptn_trainer_menu::cursorclip::give_back();
                 }
                 std::thread::sleep(if pc_up { PC_TICK } else { TICK });
                 hooks::ll_watchdog();
@@ -1118,30 +1140,49 @@ unsafe fn composite(out: *mut u8, layers: &Layers, band: (f32, f32)) {
     composite_rows(out, layers, band, 0, layers.height as usize);
 }
 
+/// Copies one part of a picture without a highlight band into the bitmap.
+/// # Safety
+/// `out` is the bitmap of `layers`' size.
+unsafe fn composite_part(out: *mut u8, layers: &Layers, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
+    let (w, h) = (layers.width as usize, layers.height as usize);
+    let (x0, x1) = (x0.max(0) as usize, (x1.max(0) as usize).min(w));
+    let (y0, y1) = (y0.max(0) as usize, (y1.max(0) as usize).min(h));
+    if x0 >= x1 {
+        return;
+    }
+    for y in y0..y1 {
+        let row = &layers.normal[(y * w + x0) * 4..(y * w + x1) * 4];
+        for (i, p) in row.chunks_exact(4).enumerate() {
+            let bgra = u32::from_le_bytes([p[2], p[1], p[0], p[3]]);
+            // SAFETY: (x0 + i, y) is inside the bitmap, clamped above.
+            unsafe { (out.add((y * w + x0 + i) * 4) as *mut u32).write_unaligned(bgra) };
+        }
+    }
+}
+
 /// The bounding box `(x0, y0, x1, y1)` of the bitmap's visible pixels,
 /// or `None` when every pixel is transparent. The bitmap is premultiplied
 /// BGRA: a fully transparent pixel is all zero, so one u32 test answers
-/// both color and alpha at once. The scan is a memory-linear pass, far
-/// cheaper than the composite write that precedes it.
+/// both color and alpha at once.
 /// # Safety
 /// `bits` is the surface's `width`x`height` 32-bit bitmap.
 unsafe fn alpha_bbox(bits: *const u8, width: i32, height: i32) -> Option<(i32, i32, i32, i32)> {
     let (w, h) = (width.max(0) as usize, height.max(0) as usize);
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
-    for y in 0..h {
-        // SAFETY: the bitmap is w*h u32 pixels; row y is inside it.
-        let row = unsafe { bits.add(y * w * 4) } as *const u32;
-        for x in 0..w {
-            // SAFETY: x is inside the row.
-            if unsafe { row.add(x).read_unaligned() } != 0 {
-                x0 = x0.min(x);
-                x1 = x1.max(x + 1);
-                y0 = y0.min(y);
-                y1 = y1.max(y + 1);
-            }
+    // SAFETY: the bitmap is w*h u32 pixels; x and y are inside it.
+    let seen = |x: usize, y: usize| unsafe { (bits.add((y * w + x) * 4) as *const u32).read_unaligned() } != 0;
+    // From the edges inwards: a picture that fills its box, as the painter's
+    // do, is settled by its first rows and columns instead of every pixel.
+    let y0 = (0..h).find(|&y| (0..w).any(|x| seen(x, y)))?;
+    let y1 = (y0..h).rev().find(|&y| (0..w).any(|x| seen(x, y)))? + 1;
+    let (mut x0, mut x1) = (w, 0usize);
+    for y in y0..y1 {
+        x0 = (0..x0).find(|&x| seen(x, y)).unwrap_or(x0);
+        x1 = (x1..w).rev().find(|&x| seen(x, y)).map_or(x1, |x| x + 1);
+        if x0 == 0 && x1 == w {
+            break;
         }
     }
-    (x1 > x0).then_some((x0 as i32, y0 as i32, x1 as i32, y1 as i32))
+    Some((x0 as i32, y0 as i32, x1 as i32, y1 as i32))
 }
 
 /// The game's window: its client area's screen rectangle, found again
@@ -1629,6 +1670,38 @@ mod tests {
         let mut dark = vec![0u8; 4 * 4];
         dark[3] = 255;
         assert_eq!(unsafe { alpha_bbox(dark.as_ptr(), 2, 2) }, Some((0, 0, 1, 1)));
+    }
+
+    #[test]
+    fn a_picture_put_by_parts_is_the_whole_picture() {
+        let (w, h) = (16u32, 8u32);
+        let picture = |boxes: &[(i32, i32, i32, i32)], shade: u8| {
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            for &(x0, y0, x1, y1) in boxes {
+                for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
+                    let at = ((y * w as i32 + x) * 4) as usize;
+                    px[at..at + 4].copy_from_slice(&[shade, 2, 3, 255]);
+                }
+            }
+            let px = Arc::new(px);
+            Layers { width: w, height: h, normal: px.clone(), selected: px, parts: boxes.to_vec(), ..Layers::default() }
+        };
+        let first = picture(&[(0, 0, 3, 2), (12, 6, 16, 8)], 10);
+        let second = picture(&[(1, 1, 4, 3), (0, 7, 2, 8)], 90);
+        let size = (w * h * 4) as usize;
+        let (mut byparts, mut whole) = (vec![0u8; size], vec![0u8; size]);
+        unsafe {
+            for &p in &first.parts {
+                composite_part(byparts.as_mut_ptr(), &first, p);
+            }
+            composite(whole.as_mut_ptr(), &first, (0.0, 0.0));
+            assert_eq!(byparts, whole);
+            for &p in first.parts.iter().chain(&second.parts) {
+                composite_part(byparts.as_mut_ptr(), &second, p);
+            }
+            composite(whole.as_mut_ptr(), &second, (0.0, 0.0));
+        }
+        assert_eq!(byparts, whole);
     }
 
     fn test_layers() -> Layers {

@@ -3189,7 +3189,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "fun.emote_download_pack",
                 "Download Full Emotes Pack (1,391)",
-                "Download & install 1,276+ extended Fortnite emotes, MP3 music & HD Locker icons (~569 MiB) from VEmotesPack.",
+                "Download & install 1,276+ extended Fortnite emotes, MP3 music & HD Locker icons (~631 MiB) from VEmotesPack.",
             ),
             toggle(
                 "fun.emote_music",

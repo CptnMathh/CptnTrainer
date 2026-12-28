@@ -10,7 +10,7 @@
 /// (path in this crate, name in OUT_DIR, what stands in for a missing file).
 const PRIVATE_DATA: [(&str, &str, &str); 9] = [
     ("src/data/peds.txt", "peds.txt", ""),
-    ("src/npc_display.inc", "npc_display.inc", "pub(super) const NPC_DISPLAY: &[(&str, &str)] = &[];"),
+    ("src/npc_display.inc", "npc_display.inc", ""),
     ("src/previews.bin", "previews.bin", ""),
     ("discord-app.id", "discord-app.id", ""),
     ("data/card.txt", "card.txt", ""),
@@ -39,7 +39,7 @@ fn private_data() {
             }
             Err(e) => panic!("cannot read {source}: {e}"),
         };
-        std::fs::write(out.join(name), bytes).expect("OUT_DIR is writable");
+        std::fs::write(out.join(format!("{name}.enc")), bytes).expect("OUT_DIR is writable");
     }
 }
 
@@ -84,8 +84,9 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/game/vipose.cpp");
     println!("cargo:rerun-if-changed=src/game/pose_core.hpp");
+    println!("cargo:rerun-if-changed=src/game/sehguard.cpp");
     let mut build = cc::Build::new();
-    build.cpp(true).file("src/game/vipose.cpp");
+    build.cpp(true).file("src/game/vipose.cpp").file("src/game/sehguard.cpp");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         build.flags(["/std:c++20", "/EHa", "/O2", "/utf-8", "/permissive-"]);
     } else {

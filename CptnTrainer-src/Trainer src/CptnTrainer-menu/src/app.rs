@@ -378,6 +378,9 @@ pub fn start() {
                 std::thread::Builder::new()
                     .name("CptnTrainer-fps-hud".into())
                     .spawn(hud_thread),
+                std::thread::Builder::new()
+                    .name("CptnTrainer-data-prewarm".into())
+                    .spawn(data_prewarm),
             ];
             #[cfg(not(feature = "winmac-native"))]
             spawned_threads.push(std::thread::Builder::new()
@@ -393,6 +396,28 @@ pub fn start() {
             }
         }
     });
+}
+
+/// Parses the game-data files once, off the game's
+/// own thread: the peds and teleport catalogues, the editor's object
+/// library, the preview pack's index. Each is cached behind a `OnceLock`
+/// lock, so whichever of this thread or the game's own
+/// gets there first does the one-time work and the other finds it ready.
+/// Run here, that work never costs the hooked script thread a stalled
+/// frame — the camera freezing for its duration — the first time the
+/// menu or the editor actually needs it.
+#[cfg(windows)]
+fn data_prewarm() {
+    let _ = crate::peds::all();
+    let _ = crate::peds::npc_display_name("");
+    let _ = crate::previews::has("");
+    let _ = crate::spots::card_spots();
+    let _ = crate::spots::wand_spots();
+    let _ = crate::spots::unique_spots();
+    let _ = crate::spots::shop_spots();
+    let _ = crate::spots::easter_spots();
+    let _ = crate::spooner::catalog::categories();
+    let _ = crate::spooner::current_scene();
 }
 
 /// [`run`], started again should it panic. Nothing may stay behind: a frozen
@@ -623,7 +648,16 @@ fn hud() {
         // Painting and upload time count toward the selected period: subtracting
         // the previous iteration's work keeps 30 Hz near 30 Hz instead of
         // silently turning 33 ms of sleep plus rasterisation into a lower rate.
-        std::thread::sleep(frame.saturating_sub(process_cost));
+        // With nothing on screen the long wait is cut short by a new note, so
+        // it does not appear half a second late.
+        let wake = Instant::now() + frame.saturating_sub(process_cost);
+        loop {
+            let left = wake.saturating_duration_since(Instant::now());
+            if left.is_zero() || (!was_on && (knobs::notice().is_some() || quit_requested())) {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(50)));
+        }
         let process_start = Instant::now();
         let now = process_start;
         let dt = now.duration_since(last).as_secs_f32().max(0.001);
@@ -876,12 +910,18 @@ fn hud() {
             crate::game::race_poll();
         }
         crate::emotewheel::draw_hud(&mut cmds);
+        // The marks are shares of the picture, which is wider than 1920
+        // units past 16:9 (and narrower before it).
+        let esp_wide = {
+            let (w, h) = output_size().unwrap_or((1920, 1080));
+            1080.0 * (w as f32 / h.max(1) as f32)
+        };
         for m in &esp {
             // CptnMath's ESP frame: a 2 px box in the entity's colour,
             // the distance centred under it, the vehicle's name below.
-            let x = m.x * 1920.0;
+            let x = m.x * esp_wide;
             let y = m.y * 1080.0;
-            let w = m.w * 1920.0;
+            let w = m.w * esp_wide;
             let h = m.h * 1080.0;
             let c = [m.colour[0], m.colour[1], m.colour[2], 235];
             let k = 2.0_f32;
@@ -2348,21 +2388,24 @@ pub(crate) fn diag(line: &str) {
     }
 }
 
-/// Once per run: every `VICTORY_*` (and a few renderer-ish) variable of
+/// Whether an environment variable may go to the log. Players join that log
+/// to public issues: only the names the trainer, the port and the upscalers
+/// use, and never one that looks like a secret.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn env_for_log(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    ["CPTNTRAINER", "VICTORY", "DLSS", "FSR"].iter().any(|p| name.starts_with(p))
+        && !["KEY", "TOKEN", "SECRET", "PASS", "AUTH"].iter().any(|s| name.contains(s))
+}
+
+/// Once per run: the variables [`env_for_log`] lets through of
 /// this process's environment, and the config-looking files next to the
 /// injected exe — the live sources the details panel can read, dumped so
 /// the log shows what is actually there.
 #[cfg(windows)]
 fn diag_env() {
     let mut vars: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| {
-            let k = k.to_ascii_uppercase();
-            k.contains("CPTNTRAINER")
-                || k.contains("VICTORY")
-                || k.contains("DLSS")
-                || k.contains("FSR")
-                || k.contains("RES")
-        })
+        .filter(|(k, _)| env_for_log(k))
         .collect();
     vars.sort();
     for (k, v) in vars {
@@ -2871,7 +2914,9 @@ fn run(app: &mut App) {
         // The keyboard is read with one of our windows in front, and not
         // while something else of ours has it (the F1 settings menu).
         let focused = crate::poll::focused() && !knobs::keyboard_elsewhere();
-        let pad = pads.buttons();
+        // The pad has no focus of its own: behind another window its
+        // buttons are the other program's, never the menu's.
+        let pad = if crate::poll::focused() { pads.buttons() } else { 0 };
         let mut changed = false;
         // Losing the foreground means the player clicked or alt-tabbed away:
         // close the menu at once so the next click on the title belongs to
@@ -3103,6 +3148,16 @@ fn run(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_takes_only_the_environment_it_needs() {
+        for name in ["CPTNTRAINER_LOG", "Victory_Mode", "DLSS_PRESET", "FSR4"] {
+            assert!(env_for_log(name), "{name}");
+        }
+        for name in ["POSTGRES_PASSWORD", "ADDRESS", "RESTIC_PASSWORD", "VICTORY_API_KEY", "MY_DLSS", "PATH"] {
+            assert!(!env_for_log(name), "{name}");
+        }
+    }
 
     #[test]
     fn speedo_gear_labels_follow_the_vehicle_selector() {

@@ -50,11 +50,10 @@ static ASSET_PACK: &[u8] = include_bytes!("emote_assets.bin");
 static CORE_EMOTES_PACK: &[u8] = include_bytes!("core_emotes.bin");
 
 pub const FULL_PACK_URL: &str =
-    "https://github.com/CptnMathh/CptnTrainer/releases/download/Release-v3.4.3/DONT-DOWNLOAD-ME.zip";
-    // "https://github.com/SPIN0ZAi/VEmotesPack/releases/latest/download/vi-emotes-full-pack.zip";
+    "https://github.com/CptnMathh/CptnTrainer/releases/download/Release-v3.5.0/EmotePack.zip";
 /// SHA-256 of that archive, as GitHub publishes it. To be changed with the URL.
 #[cfg(windows)]
-const FULL_PACK_SHA256: &str = "b702d6c972d2f13924d2c39f25f3506e4d61b95458a9f8b27ca11740df79a837";
+const FULL_PACK_SHA256: &str = "c9f626ee8f7b422431e4d88421410160ae4e060420cd2695715ba16ef5cec390";
 
 struct PackEntry {
     key: &'static str,
@@ -994,8 +993,8 @@ static PACK_TOTAL: AtomicU64 = AtomicU64::new(0);
 /// When the last download ended (done or failed): its bar stays up a few
 /// seconds so the result is read.
 static PACK_ENDED_AT: Mutex<Option<Instant>> = Mutex::new(None);
-/// The pack's size when the server does not announce it (~630 MB).
-const PACK_SIZE_GUESS: u64 = 630 * 1000 * 1000;
+/// The pack's size when the server does not announce it (~662 MB).
+const PACK_SIZE_GUESS: u64 = 662 * 1000 * 1000;
 /// How long the finished bar stays on screen.
 const PACK_RESULT_SHOWN: Duration = Duration::from_secs(5);
 
@@ -1050,7 +1049,7 @@ pub fn start_full_pack_download() -> &'static str {
     if !start_pack_job() {
         return "Full Emotes Pack download is already in progress...";
     }
-    "Downloading Full Emotes Pack (~569 MiB) in the background..."
+    "Downloading Full Emotes Pack (~631 MiB) in the background..."
 }
 
 /// Runs the pack's download and unpacking in a background job, the bar
@@ -1103,7 +1102,7 @@ fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
     PACK_BYTES.store(0, Ordering::Relaxed);
     // The size first (a HEAD through the redirects), for the percentage.
     let mut head = std::process::Command::new(&curl);
-    head.args(["-sIL", "--max-time", "30", url])
+    head.args(["-sIL", "--proto", "=https", "--max-time", "30", url])
         .stdout(std::process::Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let total = head.spawn().ok().and_then(|mut child| {
@@ -1118,7 +1117,9 @@ fn run_pack_download(url: &str, temp_name: &str, size_guess: u64) -> bool {
 
     // The download runs as a child: its file grows, and the bar follows.
     let child = std::process::Command::new(&curl)
-        .args(["-L", "-f", "-sS", "-o"])
+        .args(["-L", "-f", "-sS", "--proto", "=https", "--connect-timeout", "20"])
+        // Given up when nothing comes for a while.
+        .args(["--speed-limit", "1", "--speed-time", "60", "-o"])
         .arg(&temp_zip)
         .arg(url)
         .creation_flags(CREATE_NO_WINDOW)
@@ -1707,15 +1708,13 @@ fn client_screen_rect(screen_w: i32, screen_h: i32) -> (i32, i32, i32, i32) {
 
 #[cfg(windows)]
 fn unlock_and_center_cursor(screen_w: i32, screen_h: i32) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, SetCursorPos};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetCursorPos;
     let (l, t, r, b) = client_screen_rect(screen_w, screen_h);
     let cx = (l + r) / 2;
     let cy = (t + b) / 2;
-    // SAFETY: releases active cursor clip and centers physical cursor on overlay open.
-    unsafe {
-        ClipCursor(std::ptr::null());
-        SetCursorPos(cx, cy);
-    }
+    crate::cursorclip::lift();
+    // SAFETY: centers physical cursor on overlay open.
+    unsafe { SetCursorPos(cx, cy) };
     let (vw, vh) = virtual_size();
     CROSSHAIR_VX_X10.store((vw * 5.0).round() as i32, Ordering::Relaxed);
     CROSSHAIR_VY_X10.store((vh * 5.0).round() as i32, Ordering::Relaxed);
@@ -2174,11 +2173,13 @@ fn tick_locker_input(
         return;
     }
 
+    // A shortcut of Windows (Alt+Tab) presses nothing here.
+    let chord = crate::poll::windows_chord_held();
     let mut key_pressed = |vk: u8| -> bool {
         let now = crate::poll::down(vk);
         let prev = vks[vk as usize];
         vks[vk as usize] = now;
-        now && !prev
+        now && !prev && !chord
     };
 
     let prev_pad = PREV_PAD.swap(u32::from(pad_buttons), Ordering::Relaxed) as u16;
@@ -2731,9 +2732,11 @@ pub fn tick_input(
         return;
     }
 
+    // A shortcut of Windows (Alt+Tab, Win+E) presses nothing here.
+    let chord = crate::poll::windows_chord_held();
     // Close on Escape or Controller B.
     let esc_down = crate::poll::down(0x1B);
-    let esc_pressed = esc_down && !PREV_ESC.swap(true, Ordering::Relaxed);
+    let esc_pressed = esc_down && !PREV_ESC.swap(true, Ordering::Relaxed) && !chord;
     if !esc_down {
         PREV_ESC.store(false, Ordering::Relaxed);
     }
@@ -2754,7 +2757,7 @@ pub fn tick_input(
     static PREV_TAB: AtomicBool = AtomicBool::new(false);
     static PREV_Y_PAD: AtomicBool = AtomicBool::new(false);
     let tab_down = crate::poll::down(0x09);
-    let tab_pressed = tab_down && !PREV_TAB.swap(true, Ordering::Relaxed);
+    let tab_pressed = tab_down && !PREV_TAB.swap(true, Ordering::Relaxed) && !chord;
     if !tab_down {
         PREV_TAB.store(false, Ordering::Relaxed);
     }
@@ -2818,7 +2821,7 @@ pub fn tick_input(
         || crate::poll::down(0xBE) // '.'
         || crate::poll::down(0x22) // PageDown
         || rb_allowed;
-    if (prev_k && !PREV_Q.swap(true, Ordering::Relaxed)) || dl_pressed {
+    if (prev_k && !PREV_Q.swap(true, Ordering::Relaxed) && (lb_allowed || !chord)) || dl_pressed {
         if lb_allowed || dl_pressed {
             INPUT_IS_PAD.store(true, Ordering::Relaxed);
         }
@@ -2826,7 +2829,7 @@ pub fn tick_input(
     } else if !prev_k {
         PREV_Q.store(false, Ordering::Relaxed);
     }
-    if (next_k && !PREV_E.swap(true, Ordering::Relaxed)) || dr_pressed {
+    if (next_k && !PREV_E.swap(true, Ordering::Relaxed) && (rb_allowed || !chord)) || dr_pressed {
         if rb_allowed || dr_pressed {
             INPUT_IS_PAD.store(true, Ordering::Relaxed);
         }
@@ -2843,7 +2846,7 @@ pub fn tick_input(
     // Number keys 1..8 quick access.
     for k in 0..8u8 {
         let down = crate::poll::down(0x31 + k);
-        let pressed = down && !PREV_NUM[k as usize].swap(true, Ordering::Relaxed);
+        let pressed = down && !PREV_NUM[k as usize].swap(true, Ordering::Relaxed) && !chord;
         if !down {
             PREV_NUM[k as usize].store(false, Ordering::Relaxed);
         }

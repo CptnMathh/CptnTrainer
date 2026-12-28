@@ -474,10 +474,7 @@ pub unsafe fn patch(base: usize, rva: usize, expect: &[u8], new: &[u8]) -> bool 
 /// `base` is the mapped image `info` describes; `hook` stays valid for the
 /// process.
 #[cfg(windows)]
-pub unsafe fn install(base: usize, info: &Image, hook: usize) -> (Sites, Result<(), String>) {
-    // SAFETY: forwarded from this function's contract; the slices end with
-    // the call, before anything is written.
-    let sites = unsafe { find(base, info) };
+pub unsafe fn install(base: usize, sites: Sites, hook: usize) -> (Sites, Result<(), String>) {
     let (Some(call), Some(_), Some(_)) = (
         sites.get(Site::HookCall),
         sites.get(Site::CheatsUpdate),

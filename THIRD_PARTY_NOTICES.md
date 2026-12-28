@@ -59,6 +59,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## worldsmith
+
+worldsmith by worldsmithh and the worldsmith contributors
+(https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) - the script thread hook
+(`game/scriptthread.rs`), the transaction part of `game/wallet.rs`, and in
+`game/actions.rs` the weapons-anywhere check, the cutscene skip, the dismissal
+sequence, the tracker removal and the free camera.
+GNU General Public License v3.0 or later:
+https://www.gnu.org/licenses/gpl-3.0.html
+
 ## Save Garage and Astra XO
 
 https://github.com/NotHGM/save-garage and

@@ -87,7 +87,7 @@ fn resolve(rip: u64) -> String {
 /// report path) — acceptable here because it only runs when the
 /// process is already dying, never in the runtime's routine first-
 /// chance traffic: those are answered by handlers ahead of us, and
-/// the ones that reach us are fatal by construction.
+/// the ones that reach us are fatal, or caught by an `__except` of ours.
 unsafe extern "system" fn trap(info: *mut EXCEPTION_POINTERS) -> i32 {
     unsafe {
         if info.is_null() || (*info).ExceptionRecord.is_null() || (*info).ContextRecord.is_null() {
@@ -100,13 +100,30 @@ unsafe extern "system" fn trap(info: *mut EXCEPTION_POINTERS) -> i32 {
         if code != ACCESS_VIOLATION {
             return EXCEPTION_CONTINUE_SEARCH as i32;
         }
-        // One report per process is plenty — the first fault is the
-        // honest one; everything after is the wreck falling apart.
-        static DONE: AtomicUsize = AtomicUsize::new(0);
-        if DONE.swap(1, Ordering::SeqCst) != 0 {
+        let rip = ctx.Rip;
+        // A fault inside a guarded call is caught right after this handler.
+        if super::vehguard::armed() {
             return EXCEPTION_CONTINUE_SEARCH as i32;
         }
-        let rip = ctx.Rip;
+        // The pose engine's own `__except` blocks recover some faults too,
+        // after this handler has seen them: a single report could be one of
+        // those and hide the real one. A few are kept, one per place.
+        const REPORTS: usize = 8;
+        static SEEN: [AtomicUsize; REPORTS] = [const { AtomicUsize::new(0) }; REPORTS];
+        let mut nth = 0;
+        for (i, seen) in SEEN.iter().enumerate() {
+            match seen.compare_exchange(0, rip as usize, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => {
+                    nth = i + 1;
+                    break;
+                }
+                Err(at) if at == rip as usize => break,
+                Err(_) => {}
+            }
+        }
+        if nth == 0 {
+            return EXCEPTION_CONTINUE_SEARCH as i32;
+        }
         let fault_addr = if rec.NumberParameters >= 2 {
             *rec.ExceptionInformation.get_unchecked(1)
         } else {
@@ -114,7 +131,7 @@ unsafe extern "system" fn trap(info: *mut EXCEPTION_POINTERS) -> i32 {
         };
         let mut text = String::with_capacity(600);
         text.push_str(&format!(
-            "crash: av at {} faulting-address {:#x}\n",
+            "crash: report {nth} of this run (the last one counts): av at {} faulting-address {:#x}\n",
             resolve(rip),
             fault_addr
         ));

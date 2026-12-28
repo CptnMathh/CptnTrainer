@@ -74,6 +74,10 @@ mod logs;
 #[cfg(windows)]
 mod update;
 #[cfg(windows)]
+mod downloads;
+#[cfg(windows)]
+mod gfx;
+#[cfg(windows)]
 mod gui;
 
 /// The crash file's path, wide and NUL-ended, built once at startup.

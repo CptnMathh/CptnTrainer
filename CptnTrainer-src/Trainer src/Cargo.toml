@@ -30,6 +30,13 @@ name = "winmac-smoke"
 path = "src/bin/winmac-smoke.rs"
 required-features = ["winmac-native"]
 
+# One optimised whole instead of sixteen pieces: a smaller, faster dll for a
+# longer build. Panics must keep unwinding: the threads and the game's hooks
+# catch them.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [dependencies]
 CptnTrainer-menu = { path = "CptnTrainer-menu" }
 jpeg-encoder = "0.7"

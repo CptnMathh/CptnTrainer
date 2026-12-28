@@ -114,6 +114,25 @@ pub fn focused() -> bool {
     }
 }
 
+/// Whether pressing `vk` now is a shortcut of Windows and nobody else's:
+/// Alt or the Windows key held (Alt+Tab, Win+D), the Windows key itself,
+/// or Ctrl+Shift+Esc. `down` tells the keys held.
+fn is_windows_chord(vk: u8, down: impl Fn(u8) -> bool) -> bool {
+    matches!(vk, 0x5B | 0x5C)
+        || [0x12, 0xA4, 0xA5, 0x5B, 0x5C].into_iter().any(&down)
+        || (vk == 0x1B && down(0x11) && down(0x10))
+}
+
+/// [`is_windows_chord`] with the keys held now.
+pub fn windows_chord(vk: u8) -> bool {
+    is_windows_chord(vk, down)
+}
+
+/// Whether one of those shortcuts is being held now.
+pub fn windows_chord_held() -> bool {
+    windows_chord(if down(0x1B) { 0x1B } else { 0 })
+}
+
 /// Whether virtual key `vk` is down: the key state, or the keyboard
 /// hook's view — a press the hook keeps from the title is missing from
 /// the key state, but it is still the menu's own press.
@@ -642,7 +661,7 @@ impl Pads {
 
 #[cfg(all(test, not(feature = "winmac-native")))]
 mod tests {
-    use super::wgi;
+    use super::{is_windows_chord, wgi};
     use windows::Gaming::Input::GameControllerSwitchPosition;
 
     fn pressed(indices: &[usize]) -> [bool; 32] {
@@ -651,6 +670,23 @@ mod tests {
             b[i] = true;
         }
         b
+    }
+
+    #[test]
+    fn the_shortcuts_of_windows_are_told_from_the_menus_keys() {
+        let with = |held: &'static [u8]| move |vk: u8| held.contains(&vk);
+        // Alt+Tab, Win+D, Win+Shift+S, the Windows key alone.
+        assert!(is_windows_chord(0x09, with(&[0x12, 0xA4])));
+        assert!(is_windows_chord(b'D', with(&[0x5B])));
+        assert!(is_windows_chord(b'S', with(&[0x5C, 0x10, 0xA0])));
+        assert!(is_windows_chord(0x5B, with(&[])));
+        // Ctrl+Shift+Esc, but not Escape alone nor Ctrl+Escape.
+        assert!(is_windows_chord(0x1B, with(&[0x10, 0x11])));
+        assert!(!is_windows_chord(0x1B, with(&[])));
+        assert!(!is_windows_chord(0x1B, with(&[0x11])));
+        // The editor's own chords stay its own.
+        assert!(!is_windows_chord(b'Z', with(&[0x11, 0x10])));
+        assert!(!is_windows_chord(0x09, with(&[])));
     }
 
     #[test]

@@ -82,7 +82,7 @@ Discord：[https://discord.gg/YJQW9bHbxh](https://discord.gg/3skm5dxXZq)
 
 ## 概览
 
-CptnTrainer 是一个独立的注入器——单个 `.exe`（约 110 MB），内置修改器，将其加载到正在运行的游戏中，并直接在游戏内打开完整菜单。
+CptnTrainer 是一个独立的注入器——单个 `.exe`（约 50 MB），内置修改器，将其加载到正在运行的游戏中，并直接在游戏内打开完整菜单。
 
 - 无需修改任何游戏文件。
 - 注入不修改任何游戏文件；**Install** 只向运行器文件夹添加文件，**Uninstall** 会移除它们。
@@ -94,7 +94,7 @@ CptnTrainer 是一个独立的注入器——单个 `.exe`（约 110 MB），内
 
 ## 使用方法
 
-0. 将 `CptnTrainer-Injector.exe` 放在任意位置——它是唯一需要的文件（约 110 MB：修改器已内置，无需另外下载或在旁边保留 `.dll`）。如果旁边还有旧的 `CptnTrainer.dll`，请删除它：exe 旁边的 `.dll` 优先于内置修改器。
+0. 将 `CptnTrainer-Injector.exe` 放在任意位置——它是唯一需要的文件（约 50 MB：修改器已内置，无需另外下载或在旁边保留 `.dll`）。如果旁边还有旧的 `CptnTrainer.dll`，请删除它：exe 旁边的 `.dll` 优先于内置修改器。
 1. 运行 `CptnTrainer-Injector.exe`。
 2. 用方向键选择正在运行的游戏进程。
 3. 按 `Enter` 注入修改器。
@@ -393,7 +393,7 @@ Jason 和 Lucia 的完整体型编辑器，位于 `玩家 → 角色与金钱 �
 
 一个朴素、诚实的注入器：
 
-- 只有一个文件：修改器已内嵌在 `CptnTrainer-Injector.exe`（约 110 MB）中，无需再复制、移动或保持其他文件在一起。
+- 只有一个文件：修改器已内嵌在 `CptnTrainer-Injector.exe`（约 50 MB）中，无需再复制、移动或保持其他文件在一起。
 - 留在 exe 旁边的 `CptnTrainer.dll` 会代替内置修改器被使用（方便测试某个构建）；日志会准确写明加载的是哪一个，因此过期副本不会被忽略。删除它即可回到内置修改器。
 - 用 `↑ / ↓` 选择正在运行的游戏进程，按 `Enter` 注入。
 - 只列出可见的应用窗口；系统和后台进程被排除。

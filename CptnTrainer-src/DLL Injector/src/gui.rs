@@ -6,19 +6,22 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
-//! The launcher's front end: one window, two pages — Injection and
-//! Installation — picked from the tab strip, with the language dropdown
-//! at the top-left. Custom-drawn Win32 throughout: no widgets, just
-//! panels, text and hit zones.
+//! The launcher's front end: one window, three pages — Injection,
+//! Downloads and Installation — picked from the sidebar, with the update
+//! and the language at the top-right. Custom-drawn Win32 throughout: no
+//! widgets, just panels, text and hit zones.
 
 use super::*;
+use crate::downloads::{self, Pack, Phase};
+use crate::gfx::{self, Canvas, Fill, Image};
 use crate::lang::{self, Lang, tr};
 use crate::update;
+use std::collections::HashMap;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DeleteObject, EndPaint,
-    FillRect, GetStockObject, HDC, HGDIOBJ, InvalidateRect, NULL_PEN, PAINTSTRUCT, SelectObject,
+    BeginPaint, CreateSolidBrush, DEFAULT_CHARSET, DeleteObject, EndPaint, FillRect,
+    GetStockObject, HDC, HGDIOBJ, InvalidateRect, NULL_PEN, PAINTSTRUCT, SelectObject,
     SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
 };
 use windows_sys::Win32::Graphics::Gdi as gdi;
@@ -41,6 +44,7 @@ struct TRACKMOUSEEVENT {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn TrackMouseEvent(lpEventTrack: *mut TRACKMOUSEEVENT) -> i32;
+    fn SetProcessDPIAware() -> i32;
 }
 
 // WM_MOUSELEAVE is missing from the crate's windows-sys version.
@@ -50,68 +54,83 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 // Layout — logical units, scaled by `app.scale` at paint time.
 // ---------------------------------------------------------------------
 
-const W: i32 = 620;
-const H: i32 = 580;
-const PAD: i32 = 24;
+const W: i32 = 980;
+const H: i32 = 700;
 
-// The header: language top-left, branding centered.
-const LANG_X: i32 = PAD;
-const LANG_Y: i32 = 18;
-const LANG_W: i32 = 78;
-const LANG_H: i32 = 28;
-const DROP_W: i32 = 156;
-const DROP_ROW: i32 = 32;
-const DROP_PAD: i32 = 4;
-const DROP_TOP: i32 = LANG_Y + LANG_H + 6;
+// The sidebar: branding, the three pages, the downloads at work.
+const SIDE_W: i32 = 236;
+const NAV_X: i32 = 14;
+const NAV_Y: i32 = 136;
+const NAV_W: i32 = SIDE_W - NAV_X * 2;
+const NAV_H: i32 = 54;
+const NAV_STEP: i32 = NAV_H + 8;
+const MINI_Y: i32 = 536;
+const MINI_STEP: i32 = 54;
 
-// The tab strip.
-const TAB_Y: i32 = 84;
-const TAB_H: i32 = 34;
-const TAB_W: i32 = 150;
-const TAB_INJ_X: i32 = PAD;
-const TAB_INS_X: i32 = PAD + TAB_W + 8;
+// The page: everything right of the sidebar, under the picture.
+const X0: i32 = SIDE_W + 28;
+const X1: i32 = W - 28;
+const PAGE_W: i32 = X1 - X0;
+const HERO_H: i32 = 154;
+const TOP: i32 = 172;
+
+// The header's two pills: update and language.
+const PILL_Y: i32 = 18;
+const PILL_H: i32 = 36;
+const LANG_W: i32 = 96;
+const LANG_X: i32 = X1 - LANG_W;
+const UPD_W: i32 = 140;
+const UPD_X: i32 = LANG_X - 10 - UPD_W;
+const DROP_W: i32 = 190;
+const DROP_X: i32 = X1 - DROP_W;
+const DROP_ROW: i32 = 36;
+const DROP_PAD: i32 = 6;
+const DROP_TOP: i32 = PILL_Y + PILL_H + 8;
 
 // The Injection page.
-const ROW_H: i32 = 40;
-const LIST_TOP: i32 = 160;
-const LIST_BOTTOM: i32 = 400;
-const ROWS_SHOWN: usize = ((LIST_BOTTOM - LIST_TOP) / ROW_H) as usize;
-const STATUS_TOP: i32 = 412;
-const STATUS_BOTTOM: i32 = 452;
-// The Update button, top right of the header.
-const UPD_W: i32 = 116;
-const UPD_H: i32 = 30;
-const UPD_X: i32 = W - PAD - UPD_W;
-const UPD_Y: i32 = 17;
+const ROW_H: i32 = 46;
+const ROWS_SHOWN: usize = 7;
+const LIST_TOP: i32 = TOP + 8;
+const LIST_BOTTOM: i32 = LIST_TOP + ROW_H * ROWS_SHOWN as i32;
+const STATUS_Y: i32 = LIST_BOTTOM + 16;
+const INJBTN_Y: i32 = 566;
+const INJBTN_H: i32 = 66;
 
-const INJBTN_Y: i32 = 470;
-const INJBTN_H: i32 = 54;
+// The Downloads page: one card per pack.
+const CARD_H: i32 = 222;
+const CARD_STEP: i32 = CARD_H + 18;
+const DLBTN_W: i32 = 206;
+const DLBTN_H: i32 = 50;
+const DLBTN_X: i32 = X1 - 22 - DLBTN_W;
+const DLBTN_DY: i32 = 32;
 
 // The Installation page.
-const HOW_TOP: i32 = 132;
-const DO_TOP: i32 = 256;
-const NOTE_Y: i32 = 370;
-const ISTATUS_TOP: i32 = 412;
-const IBTN_Y: i32 = 498;
-const IBTN_H: i32 = 44;
-const INSTALL_X: i32 = PAD;
-const INSTALL_W: i32 = 190;
-const UNINSTALL_X: i32 = PAD + INSTALL_W + 12;
-const UNINSTALL_W: i32 = 170;
+const HALF_W: i32 = (PAGE_W - 16) / 2;
+const HOW_H: i32 = 244;
+const NOTE_Y: i32 = TOP + HOW_H + 12;
+const ISTATUS_Y: i32 = NOTE_Y + 52;
+const ISTATUS_H: i32 = 104;
+const IBTN_Y: i32 = ISTATUS_Y + ISTATUS_H + 14;
+const IBTN_H: i32 = 54;
+const INSTALL_X: i32 = X0;
+const INSTALL_W: i32 = 260;
+const UNINSTALL_X: i32 = X0 + INSTALL_W + 14;
+const UNINSTALL_W: i32 = 220;
 
 // Palette — a Vice City dusk: night violet, hot pink, sunset orange.
 const BG: COLORREF = rgb(12, 9, 22);
-const DUSK_MID: COLORREF = rgb(70, 20, 82);
+const SIDE: COLORREF = rgb(17, 12, 31);
+const PANEL: COLORREF = rgb(23, 17, 40);
+const SKY_TOP: COLORREF = rgb(34, 14, 62);
+const SKY_LOW: COLORREF = rgb(158, 38, 112);
 const PANEL_EDGE: COLORREF = rgb(44, 34, 68);
 const POPUP: COLORREF = rgb(30, 22, 50);
-const ROW: COLORREF = rgb(24, 18, 41);
-const ROW_SELECTED: COLORREF = rgb(52, 22, 62);
 const BTN_IDLE: COLORREF = rgb(38, 29, 60);
 const PINK: COLORREF = rgb(255, 56, 142);
 const ORANGE: COLORREF = rgb(255, 146, 61);
 const WHITE: COLORREF = rgb(246, 244, 252);
 const SOFT: COLORREF = rgb(190, 176, 216);
-const MUTED: COLORREF = rgb(140, 129, 168);
+const MUTED: COLORREF = rgb(152, 141, 182);
 const GREEN: COLORREF = rgb(72, 226, 178);
 const RED: COLORREF = rgb(255, 98, 112);
 
@@ -128,12 +147,15 @@ enum Tone {
     Err,
 }
 
-/// The two pages the tab strip switches between.
+/// The three pages the sidebar switches between, in its order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Inject,
-    Install,
+    Inject = 0,
+    Download = 1,
+    Install = 2,
 }
+
+const TABS: [Tab; 3] = [Tab::Inject, Tab::Download, Tab::Install];
 
 /// What the cursor floats over — every interactive zone. Buttons and
 /// the language control fade their highlight in and out; the list and
@@ -148,8 +170,8 @@ enum Hover {
     UpdateBtn,
     Row(usize),
     Drop(usize),
-    TabInj,
-    TabIns,
+    Tab(Tab),
+    Pack(Pack),
 }
 
 /// The fading zones' indexes in `App::fades`.
@@ -158,6 +180,8 @@ const FADE_INJECT: usize = 1;
 const FADE_INSTALL: usize = 2;
 const FADE_UNINSTALL: usize = 3;
 const FADE_UPDATE: usize = 4;
+/// The first pack's; the second's follows.
+const FADE_PACKS: usize = 5;
 
 /// What the update's worker answers.
 enum Updated {
@@ -175,15 +199,26 @@ struct App {
     hover: Hover,
     /// The buttons' highlight fades, 0.0 off to 1.0 fully lit — the
     /// animation timer eases them toward the hover's targets.
-    fades: [f32; 5],
+    fades: [f32; 7],
     /// The update in flight, drained like the injection's.
     update_rx: Option<std::sync::mpsc::Receiver<Updated>>,
-    /// The tab underline's slide, 0.0 on Injection to 1.0 on
-    /// Installation — eased like the fades.
+    /// The sidebar light's slide, from 0.0 on the first page to 2.0 on
+    /// the last — eased like the fades.
     tab_pos: f32,
     /// The dropdown's cascade as it opens, 0.0 shut to 1.0 fully
     /// revealed — the rows drop in one after another.
     drop_anim: f32,
+    /// The downloads' bars as drawn, easing toward the share done.
+    bars: [f32; 2],
+    /// What is installed of each pack, read when it may have changed.
+    have: [usize; 2],
+    /// Whether a download ran at the last look.
+    downloading: bool,
+    /// The part of the window that never changes, painted once.
+    backdrop: gdi::HBITMAP,
+    logo: Option<Image>,
+    /// The listed programs' icons by pid, with the exe they came from.
+    icons: HashMap<u32, (String, HICON)>,
     /// Whether TrackMouseEvent's leave watch is armed.
     tracking: bool,
     // The Injection page's state.
@@ -229,6 +264,10 @@ pub fn run() {
             ShowWindow(console, SW_HIDE);
         }
         update::cleanup();
+        downloads::cleanup();
+        // Drawn at the screen's own pixels: Windows would blur the texts by
+        // stretching the window on a scaled screen.
+        SetProcessDPIAware();
         let instance = GetModuleHandleW(null_mut());
         let class = wide("CptnTrainerInjectorWindow");
         let title = wide("CptnTrainer");
@@ -263,10 +302,16 @@ pub fn run() {
             tab: Tab::Inject,
             lang_open: false,
             hover: Hover::None,
-            fades: [0.0; 5],
+            fades: [0.0; 7],
             update_rx: None,
             tab_pos: 0.0,
             drop_anim: 0.0,
+            bars: [0.0; 2],
+            have: downloads::PACKS.map(downloads::installed),
+            downloading: false,
+            backdrop: null_mut(),
+            logo: gfx::start().then(|| Image::read(include_bytes!("Icon.png"))).flatten(),
+            icons: HashMap::new(),
             tracking: false,
             shown: Vec::new(),
             ports: HashSet::new(),
@@ -572,6 +617,22 @@ fn drain_install(app: &mut App) -> bool {
     changed
 }
 
+/// Follows the downloads: a redraw while one runs, and once more when it
+/// ends, with what is installed read again.
+fn watch_downloads(app: &mut App) -> bool {
+    let running = downloads::any_running();
+    let was = std::mem::replace(&mut app.downloading, running);
+    if was {
+        // One pack may end while the other goes on.
+        for pack in downloads::PACKS {
+            if !downloads::view(pack).running() {
+                app.have[pack as usize] = downloads::installed(pack);
+            }
+        }
+    }
+    running || was
+}
+
 /// A point's membership in a logical rectangle.
 fn inside(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     (rx..rx + rw).contains(&x) && (ry..ry + rh).contains(&y)
@@ -579,12 +640,33 @@ fn inside(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
 
 /// Whether a logical point is inside the open language dropdown.
 fn in_dropdown(x: i32, y: i32) -> bool {
-    inside(x, y, LANG_X, DROP_TOP, DROP_W, DROP_ROW * lang::COUNT as i32 + DROP_PAD * 2)
+    inside(x, y, DROP_X, DROP_TOP, DROP_W, DROP_ROW * lang::COUNT as i32 + DROP_PAD * 2)
 }
 
 /// The dropdown row under a logical y.
 fn dropdown_row(y: i32) -> usize {
     ((y - DROP_TOP - DROP_PAD) / DROP_ROW).clamp(0, lang::COUNT as i32 - 1) as usize
+}
+
+/// The pack whose button is under a logical point of the Downloads page.
+fn pack_at(x: i32, y: i32) -> Option<Pack> {
+    downloads::PACKS
+        .into_iter()
+        .find(|&p| inside(x, y, DLBTN_X, TOP + CARD_STEP * p as i32 + DLBTN_DY, DLBTN_W, DLBTN_H))
+}
+
+/// The page whose name is under a logical point of the sidebar.
+fn tab_at(x: i32, y: i32) -> Option<Tab> {
+    TABS.into_iter().find(|&t| inside(x, y, NAV_X, NAV_Y + NAV_STEP * t as i32, NAV_W, NAV_H))
+}
+
+/// The process row under a logical point of the Injection page.
+fn row_at(app: &App, x: i32, y: i32) -> Option<usize> {
+    if !inside(x, y, X0, LIST_TOP, PAGE_W, LIST_BOTTOM - LIST_TOP) {
+        return None;
+    }
+    let i = app.scroll + ((y - LIST_TOP) / ROW_H) as usize;
+    (i < app.shown.len()).then_some(i)
 }
 
 /// The interactive zone under a logical point — the hit-test both the
@@ -598,31 +680,24 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
             Hover::None
         };
     }
-    if inside(x, y, LANG_X, LANG_Y, LANG_W, LANG_H) {
+    if inside(x, y, LANG_X, PILL_Y, LANG_W, PILL_H) {
         return Hover::Lang;
     }
-    if (TAB_Y..TAB_Y + TAB_H).contains(&y) {
-        if (TAB_INJ_X..TAB_INJ_X + TAB_W).contains(&x) {
-            return Hover::TabInj;
-        }
-        if (TAB_INS_X..TAB_INS_X + TAB_W).contains(&x) {
-            return Hover::TabIns;
-        }
+    if let Some(tab) = tab_at(x, y) {
+        return Hover::Tab(tab);
     }
-    if inside(x, y, UPD_X, UPD_Y, UPD_W, UPD_H) {
+    if inside(x, y, UPD_X, PILL_Y, UPD_W, PILL_H) {
         return Hover::UpdateBtn;
     }
     match app.tab {
         Tab::Inject => {
-            if inside(x, y, PAD, INJBTN_Y, W - PAD * 2, INJBTN_H) {
+            if inside(x, y, X0, INJBTN_Y, PAGE_W, INJBTN_H) {
                 Hover::InjectBtn
-            } else if (LIST_TOP..LIST_BOTTOM).contains(&y) {
-                let i = app.scroll + ((y - LIST_TOP) / ROW_H) as usize;
-                if i < app.shown.len() { Hover::Row(i) } else { Hover::None }
             } else {
-                Hover::None
+                row_at(app, x, y).map_or(Hover::None, Hover::Row)
             }
         }
+        Tab::Download => pack_at(x, y).map_or(Hover::None, Hover::Pack),
         Tab::Install => {
             if inside(x, y, INSTALL_X, IBTN_Y, INSTALL_W, IBTN_H) {
                 Hover::InstallBtn
@@ -636,8 +711,8 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
 }
 
 /// One animation frame: eases every moving value toward its target —
-/// the buttons' fades chase the hover, the underline slides to its
-/// tab, the dropdown cascades open. Answers whether anything still
+/// the buttons' fades chase the hover, the light slides to its page,
+/// the bars grow, the dropdown cascades open. Answers whether anything still
 /// moves (and so whether a repaint is due). The step of a quarter of
 /// the remaining distance per 16 ms frame reads as a smooth ease-out.
 fn animate(app: &mut App) -> bool {
@@ -656,10 +731,18 @@ fn animate(app: &mut App) -> bool {
     ease(&mut app.fades[FADE_INSTALL], lit(Hover::InstallBtn));
     ease(&mut app.fades[FADE_UNINSTALL], lit(Hover::UninstallBtn));
     ease(&mut app.fades[FADE_UPDATE], lit(Hover::UpdateBtn));
-    ease(
-        &mut app.tab_pos,
-        if app.tab == Tab::Install { 1.0 } else { 0.0 },
-    );
+    for pack in downloads::PACKS {
+        ease(&mut app.fades[FADE_PACKS + pack as usize], lit(Hover::Pack(pack)));
+        let view = downloads::view(pack);
+        let share = if view.running() { view.share().unwrap_or(0.0) } else { 0.0 };
+        let bar = &mut app.bars[pack as usize];
+        // A new bar starts empty, it does not run backwards.
+        if share < *bar {
+            *bar = share;
+        }
+        ease(bar, share);
+    }
+    ease(&mut app.tab_pos, app.tab as i32 as f32);
     ease(&mut app.drop_anim, if app.lang_open { 1.0 } else { 0.0 });
     moving
 }
@@ -699,7 +782,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 return 0;
             }
             let app = &mut *ptr;
-            let got = drain_result(app) | drain_install(app);
+            let got = drain_result(app) | drain_install(app) | watch_downloads(app);
             let ask = std::mem::take(&mut app.ask_elevation);
             if got {
                 InvalidateRect(hwnd, null_mut(), 0);
@@ -795,6 +878,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             0
         }
         WM_DESTROY => {
+            downloads::stop_all();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             drop(Box::from_raw(ptr));
             PostQuitMessage(0);
@@ -805,7 +889,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 /// One left click, routed through the window's hit zones in their
-/// stacking order: the open dropdown first, then the header, the tabs,
+/// stacking order: the open dropdown first, then the header, the sidebar,
 /// and the active page's own controls.
 fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
     // The open dropdown swallows the click wherever it lands.
@@ -817,13 +901,14 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
         return;
     }
     // The language button.
-    if inside(x, y, LANG_X, LANG_Y, LANG_W, LANG_H) {
+    if inside(x, y, LANG_X, PILL_Y, LANG_W, PILL_H) {
         app.lang_open = true;
         return;
     }
-    if inside(x, y, UPD_X, UPD_Y, UPD_W, UPD_H) {
-        // Not during an injection or an install: the files are in use.
-        if app.update_rx.is_none() && !app.busy && app.install_rx.is_none() {
+    if inside(x, y, UPD_X, PILL_Y, UPD_W, PILL_H) {
+        // Not during an injection or an install, the files are in use, nor
+        // during a download, which the restart would lose.
+        if app.update_rx.is_none() && !app.busy && app.install_rx.is_none() && !downloads::any_running() {
             let (tx, rx) = std::sync::mpsc::channel();
             app.update_rx = Some(rx);
             std::thread::spawn(move || {
@@ -832,32 +917,39 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
         }
         return;
     }
-    // The tab strip.
-    if (TAB_Y..TAB_Y + TAB_H).contains(&y) {
-        if (TAB_INJ_X..TAB_INJ_X + TAB_W).contains(&x) {
-            app.tab = Tab::Inject;
-            return;
+    if let Some(tab) = tab_at(x, y) {
+        app.tab = tab;
+        match tab {
+            Tab::Inject => {}
+            Tab::Download => app.have = downloads::PACKS.map(downloads::installed),
+            Tab::Install => reload_install(app),
         }
-        if (TAB_INS_X..TAB_INS_X + TAB_W).contains(&x) {
-            app.tab = Tab::Install;
-            reload_install(app);
-            return;
-        }
+        return;
     }
     match app.tab {
         Tab::Inject => click_inject(app, x, y),
+        Tab::Download => {
+            // The same button starts a download and stops it.
+            if let Some(pack) = pack_at(x, y) {
+                if downloads::view(pack).running() {
+                    downloads::cancel(pack);
+                } else {
+                    // The restart of an update under way would lose it.
+                    if app.update_rx.is_none() {
+                        downloads::start(pack);
+                    }
+                }
+            }
+        }
         Tab::Install => click_install(hwnd, app, x, y),
     }
 }
 
 /// The Injection page's hit zones: the process rows and the big button.
 fn click_inject(app: &mut App, x: i32, y: i32) {
-    if (LIST_TOP..LIST_BOTTOM).contains(&y) {
-        let i = app.scroll + ((y - LIST_TOP) / ROW_H) as usize;
-        if i < app.shown.len() {
-            app.selected = i;
-        }
-    } else if inside(x, y, PAD, INJBTN_Y, W - PAD * 2, INJBTN_H) {
+    if let Some(i) = row_at(app, x, y) {
+        app.selected = i;
+    } else if inside(x, y, X0, INJBTN_Y, PAGE_W, INJBTN_H) {
         inject_selected(app);
     }
 }
@@ -949,6 +1041,7 @@ fn refresh(app: &mut App) {
             exe: p.exe.clone(),
         })
         .collect();
+    refresh_icons(app);
     app.selected = selected_pid
         .and_then(|pid| app.shown.iter().position(|p| p.pid == pid))
         .unwrap_or_else(|| app.selected.min(app.shown.len().saturating_sub(1)));
@@ -970,6 +1063,21 @@ fn refresh(app: &mut App) {
                 .process_count_fmt
                 .replace("{c}", &app.shown.len().to_string())
         };
+    }
+}
+
+/// Reads the icons of the programs new to the list, frees those gone.
+fn refresh_icons(app: &mut App) {
+    app.icons.retain(|pid, (exe, icon)| {
+        let kept = app.shown.iter().any(|p| p.pid == *pid && p.exe == *exe);
+        if !kept && !icon.is_null() {
+            // SAFETY: an icon of ours, destroyed once as it leaves the map.
+            unsafe { DestroyIcon(*icon) };
+        }
+        kept
+    });
+    for p in &app.shown {
+        app.icons.entry(p.pid).or_insert_with(|| (p.exe.clone(), unsafe { exe_icon(p.pid) }));
     }
 }
 
@@ -1069,87 +1177,273 @@ fn inject_selected(app: &mut App) {
 // in one BitBlt — the animation timer repaints up to sixty times a
 // second, and without this each repaint would flash the background
 // through the half-drawn page.
-unsafe fn draw(hwnd: HWND, app: &App) {
+unsafe fn draw(hwnd: HWND, app: &mut App) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let dc = BeginPaint(hwnd, &mut ps);
     let mut client: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut client);
-    let w = client.right;
-    let h = client.bottom;
-    let mem = windows_sys::Win32::Graphics::Gdi::CreateCompatibleDC(dc);
-    let bmp = if mem.is_null() {
-        std::ptr::null_mut()
-    } else {
-        windows_sys::Win32::Graphics::Gdi::CreateCompatibleBitmap(dc, w, h)
-    };
+    let (w, h) = (client.right, client.bottom);
+    if app.backdrop.is_null() {
+        app.backdrop = paint_backdrop(dc, w, h, app.scale, app.logo.as_ref());
+    }
+    let mem = gdi::CreateCompatibleDC(dc);
+    let bmp = if mem.is_null() { null_mut() } else { gdi::CreateCompatibleBitmap(dc, w, h) };
     if mem.is_null() || bmp.is_null() {
         // Out of GDI memory the frame simply does not paint — better a
         // blank beat than a cascade of draws into a null device.
         if !mem.is_null() {
-            windows_sys::Win32::Graphics::Gdi::DeleteDC(mem);
-        }
-        if !bmp.is_null() {
-            DeleteObject(bmp as HGDIOBJ);
+            gdi::DeleteDC(mem);
         }
         EndPaint(hwnd, &ps);
         return;
     }
     let old_bmp = SelectObject(mem, bmp as HGDIOBJ);
-    fill(mem, &client, BG);
-    let font = GetStockObject(DEFAULT_GUI_FONT) as HGDIOBJ;
-    let old = SelectObject(mem, font);
+    blit_backdrop(mem, app.backdrop, w, h);
     SetBkMode(mem, TRANSPARENT as i32);
     let s = app.scale;
-    draw_backdrop(mem, &client, s);
 
-    draw_header(mem, client.right, s, app);
-    draw_tabs(mem, s, app);
+    draw_sidebar(mem, s, app);
+    draw_header(mem, s, app);
     match app.tab {
-        Tab::Inject => draw_inject_page(mem, &client, s, app),
-        Tab::Install => draw_install_page(mem, &client, s, app),
+        Tab::Inject => draw_inject_page(mem, s, app),
+        Tab::Download => draw_download_page(mem, s, app),
+        Tab::Install => draw_install_page(mem, s, app),
     }
     // The dropdown paints last — over the page, like any popup.
     if app.lang_open {
         draw_dropdown(mem, s, app);
     }
 
-    windows_sys::Win32::Graphics::Gdi::BitBlt(
-        dc,
-        0,
-        0,
-        w,
-        h,
-        mem,
-        0,
-        0,
-        windows_sys::Win32::Graphics::Gdi::SRCCOPY,
-    );
-    SelectObject(mem, old);
+    gdi::BitBlt(dc, 0, 0, w, h, mem, 0, 0, gdi::SRCCOPY);
     SelectObject(mem, old_bmp);
     DeleteObject(bmp as HGDIOBJ);
-    windows_sys::Win32::Graphics::Gdi::DeleteDC(mem);
+    gdi::DeleteDC(mem);
     EndPaint(hwnd, &ps);
 }
 
-/// The backdrop: one soft dusk gradient behind the header, nothing else.
-unsafe fn draw_backdrop(dc: HDC, client: &RECT, s: f32) {
-    let sky = RECT { left: 0, top: 0, right: client.right, bottom: px(s, 150) };
-    gradient(dc, &sky, blend(DUSK_MID, BG, 0.3), BG, true);
+/// Copies the part of the window that never changes.
+unsafe fn blit_backdrop(dc: HDC, backdrop: gdi::HBITMAP, w: i32, h: i32) {
+    let from = gdi::CreateCompatibleDC(dc);
+    if backdrop.is_null() || from.is_null() {
+        fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, BG);
+    } else {
+        let old = SelectObject(from, backdrop as HGDIOBJ);
+        gdi::BitBlt(dc, 0, 0, w, h, from, 0, 0, gdi::SRCCOPY);
+        SelectObject(from, old);
+    }
+    if !from.is_null() {
+        gdi::DeleteDC(from);
+    }
 }
 
-/// The header: the language pill at the top-left, the branding centered.
-unsafe fn draw_header(dc: HDC, width: i32, s: f32, app: &App) {
-    let fade = app.fades[FADE_LANG];
-    if fade > 0.0 {
-        let pill = RECT {
-            left: px(s, LANG_X),
-            top: px(s, LANG_Y),
-            right: px(s, LANG_X + LANG_W),
-            bottom: px(s, LANG_Y + LANG_H),
-        };
-        round_fill(dc, &pill, px(s, LANG_H / 2), blend(BG, WHITE, 0.14 * fade));
+/// The backdrop, painted once: the sidebar with its branding, and the
+/// sunset over the bay behind the page's title.
+unsafe fn paint_backdrop(dc: HDC, w: i32, h: i32, s: f32, logo: Option<&Image>) -> gdi::HBITMAP {
+    let mem = gdi::CreateCompatibleDC(dc);
+    if mem.is_null() {
+        return null_mut();
     }
-    draw_flag(dc, s, LANG_X + 11, LANG_Y + 8, lang::current());
+    let bmp = gdi::CreateCompatibleBitmap(dc, w, h);
+    if bmp.is_null() {
+        gdi::DeleteDC(mem);
+        return null_mut();
+    }
+    let old = SelectObject(mem, bmp as HGDIOBJ);
+    SetBkMode(mem, TRANSPARENT as i32);
+    fill(mem, &RECT { left: 0, top: 0, right: w, bottom: h }, BG);
+    paint_sunset(mem, w, s);
+
+    let side = RECT { left: 0, top: 0, right: px(s, SIDE_W), bottom: h };
+    fill(mem, &side, SIDE);
+    fill(mem, &RECT { left: side.right - 1, top: 0, right: side.right, bottom: h }, PANEL_EDGE);
+    if let Some(logo) = logo {
+        Canvas::new(mem).image(logo, px(s, 20), px(s, 26), px(s, 58));
+    }
+    put(mem, s, 90, 26, 130, "CPTN", 24, BOLD, 2, Align::Left, WHITE);
+    put(mem, s, 90, 54, 130, "TRAINER", 24, BOLD, 2, Align::Left, PINK);
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    put(mem, s, 24, H - 34, 180, version, 13, 400, 0, Align::Left, MUTED);
+    SelectObject(mem, old);
+    gdi::DeleteDC(mem);
+    bmp
+}
+
+/// The picture: a dusk sky, the striped sun, a skyline and two palms.
+unsafe fn paint_sunset(dc: HDC, w: i32, s: f32) {
+    let left = px(s, SIDE_W);
+    let bottom = px(s, HERO_H);
+    let sky = RECT { left, top: 0, right: w, bottom };
+    let rgn = gdi::CreateRectRgn(sky.left, sky.top, sky.right, sky.bottom);
+    gdi::SelectClipRgn(dc, rgn);
+    gradient(dc, &sky, SKY_TOP, SKY_LOW);
+
+    let c = Canvas::new(dc);
+    let at = |x: i32, y: i32| ((SIDE_W + x) as f32 * s, y as f32 * s);
+    let (sun_x, sun_y) = at(506, 122);
+    for (radius, veil) in [(88.0, 0.10), (72.0, 0.14)] {
+        c.disc(sun_x, sun_y, radius * s, Fill::Veil(PINK, veil));
+    }
+    c.disc(sun_x, sun_y, 56.0 * s, Fill::Down(ORANGE, PINK));
+    // The sun's slits, wider as they go down, in the sky's own colour there.
+    for (y, thick) in [(108, 2), (118, 3), (129, 4), (141, 6)] {
+        let slit = RECT {
+            left: px(s, SIDE_W + 442),
+            top: px(s, y),
+            right: px(s, SIDE_W + 570),
+            bottom: px(s, y + thick),
+        };
+        c.round(&slit, 0, Fill::Flat(blend(SKY_TOP, SKY_LOW, y as f32 / HERO_H as f32)));
+    }
+    // The skyline, far then near: x, width, height.
+    for (color, towers) in [
+        (blend(SKY_LOW, BG, 0.45), [(402, 22, 32), (424, 18, 46), (442, 20, 26), (560, 22, 44), (588, 36, 30), (632, 20, 54), (660, 40, 36)]),
+        (blend(SKY_LOW, BG, 0.75), [(412, 16, 20), (436, 18, 30), (454, 34, 16), (488, 28, 12), (540, 30, 24), (606, 26, 38), (700, 44, 26)]),
+    ] {
+        for (x, wide, high) in towers {
+            let tower = RECT {
+                left: px(s, SIDE_W + x),
+                top: px(s, HERO_H - high),
+                right: px(s, SIDE_W + x + wide),
+                bottom,
+            };
+            c.round(&tower, 0, Fill::Flat(color));
+        }
+    }
+    palm(&c, s, SIDE_W + 676, HERO_H + 4, 92, 1.0);
+    palm(&c, s, SIDE_W + 428, HERO_H + 4, 72, -0.7);
+    drop(c);
+    gdi::SelectClipRgn(dc, null_mut());
+    DeleteObject(rgn as HGDIOBJ);
+    // The horizon, a thin neon line.
+    let line = RECT { left, top: bottom - px(s, 2).max(2), right: w, bottom };
+    Canvas::new(dc).round(&line, 0, Fill::Across(PINK, ORANGE));
+}
+
+/// A palm's silhouette from its foot, `lean` bending the trunk.
+unsafe fn palm(c: &Canvas, s: f32, x: i32, y: i32, high: i32, lean: f32) {
+    let (x, y, high) = (x as f32 * s, y as f32 * s, high as f32 * s);
+    let trunk: Vec<(f32, f32)> = (0..=10)
+        .map(|i| {
+            let t = i as f32 / 10.0;
+            (x + lean * high * 0.22 * t * t, y - high * t)
+        })
+        .collect();
+    c.stroke(&trunk, BG, high * 0.05);
+    let (tx, ty) = trunk[10];
+    // Each leaf: out from the head, then falling.
+    for (dx, dy, fall) in [
+        (-0.42, -0.02, 0.24),
+        (-0.36, -0.18, 0.16),
+        (-0.16, -0.26, 0.04),
+        (0.16, -0.26, 0.04),
+        (0.36, -0.18, 0.16),
+        (0.42, -0.02, 0.24),
+    ] {
+        let (mut upper, mut lower) = (Vec::new(), Vec::new());
+        for i in 0..=8 {
+            let t = i as f32 / 8.0;
+            let px = tx + dx * high * t;
+            let py = ty + (dy * t * 1.6 + fall * t * t * 1.8) * high;
+            let body = (t * (1.0 - t)).sqrt() * high * 0.055;
+            upper.push((px, py - body));
+            lower.push((px, py + body));
+        }
+        lower.reverse();
+        upper.extend(lower);
+        c.polygon(&upper, Fill::Flat(BG));
+    }
+}
+
+/// The sidebar's moving part: the three pages and the downloads at work.
+unsafe fn draw_sidebar(dc: HDC, s: f32, app: &App) {
+    // The light slides to the page shown.
+    let y = NAV_Y as f32 + NAV_STEP as f32 * app.tab_pos;
+    let top = (y * s).round() as i32;
+    let lit = RECT { left: px(s, NAV_X), top, right: px(s, NAV_X + NAV_W), bottom: top + px(s, NAV_H) };
+    {
+        let c = Canvas::new(dc);
+        c.round(&lit, px(s, 12), Fill::Across(blend(SIDE, PINK, 0.34), blend(SIDE, PINK, 0.08)));
+        let bar = RECT { left: lit.left, top: top + px(s, 13), right: lit.left + px(s, 4), bottom: lit.bottom - px(s, 13) };
+        c.round(&bar, px(s, 2), Fill::Down(PINK, ORANGE));
+    }
+    for (i, tab) in TABS.into_iter().enumerate() {
+        let y = NAV_Y + NAV_STEP * i as i32;
+        let label = match tab {
+            Tab::Inject => tr().tab_inject,
+            Tab::Download => tr().tab_download,
+            Tab::Install => tr().tab_install,
+        };
+        let on = app.tab == tab || app.hover == Hover::Tab(tab);
+        let color = if on { WHITE } else { SOFT };
+        nav_icon(dc, s, tab, NAV_X + 34, y + NAV_H / 2, if app.tab == tab { ORANGE } else { color });
+        put(dc, s, NAV_X + 62, y + 16, NAV_W - 72, label, 17, SEMI, 0, Align::Left, color);
+    }
+    // A download still shows here from the other pages.
+    if app.tab == Tab::Download {
+        return;
+    }
+    let mut y = MINI_Y;
+    for pack in downloads::PACKS {
+        let view = downloads::view(pack);
+        if !view.running() {
+            continue;
+        }
+        let share = view.share().map_or(String::new(), percent);
+        put(dc, s, 24, y, SIDE_W - 100, pack_title(pack), 13, SEMI, 0, Align::Left, SOFT);
+        put(dc, s, SIDE_W - 24, y, 60, &share, 13, SEMI, 0, Align::Right, WHITE);
+        bar(dc, s, 24, y + 24, SIDE_W - 48, 8, app.bars[pack as usize], SIDE);
+        y += MINI_STEP;
+    }
+}
+
+/// A page's sign, drawn: a bolt, a falling arrow, a box.
+unsafe fn nav_icon(dc: HDC, s: f32, tab: Tab, cx: i32, cy: i32, color: COLORREF) {
+    let c = Canvas::new(dc);
+    let at = |x: f32, y: f32| ((cx as f32 + x) * s, (cy as f32 + y) * s);
+    match tab {
+        Tab::Inject => {
+            let bolt = [at(2.0, -11.0), at(-8.0, 2.0), at(-1.0, 2.0), at(-3.0, 11.0), at(8.0, -3.0), at(1.0, -3.0)];
+            c.polygon(&bolt, Fill::Flat(color));
+        }
+        Tab::Download => arrow(&c, s, cx as f32, cy as f32, 1.0, color),
+        Tab::Install => {
+            let w = 2.2 * s;
+            c.stroke(&[at(-9.0, -5.0), at(0.0, -10.0), at(9.0, -5.0), at(9.0, 5.0), at(0.0, 10.0), at(-9.0, 5.0), at(-9.0, -5.0)], color, w);
+            c.stroke(&[at(-9.0, -5.0), at(0.0, 0.0), at(9.0, -5.0)], color, w);
+            c.stroke(&[at(0.0, 0.0), at(0.0, 10.0)], color, w);
+        }
+    }
+}
+
+/// An arrow falling into a tray.
+unsafe fn arrow(c: &Canvas, s: f32, cx: f32, cy: f32, size: f32, color: COLORREF) {
+    let at = |x: f32, y: f32| ((cx + x * size) * s, (cy + y * size) * s);
+    let w = 2.4 * s * size;
+    c.stroke(&[at(0.0, -10.0), at(0.0, 3.0)], color, w);
+    c.stroke(&[at(-5.0, -2.0), at(0.0, 3.0), at(5.0, -2.0)], color, w);
+    c.stroke(&[at(-9.0, 4.0), at(-9.0, 9.0), at(9.0, 9.0), at(9.0, 4.0)], color, w);
+}
+
+/// The header: the page's title over the picture, the update and
+/// language pills on its right.
+unsafe fn draw_header(dc: HDC, s: f32, app: &App) {
+    let (title, line) = match app.tab {
+        Tab::Inject => (tr().tab_inject, tr().inject_explainer),
+        Tab::Download => (tr().tab_download, tr().download_explainer),
+        Tab::Install => (tr().tab_install, tr().tagline),
+    };
+    put(dc, s, X0, 52, 390, title, 36, BOLD, 0, Align::Left, WHITE);
+    let under = RECT { left: X0, top: 100, right: X0 + 360, bottom: 144 };
+    paragraph(dc, s, under, line, 15, 400, blend(SOFT, WHITE, 0.5));
+
+    // Not while a pack comes in: the update restarts the launcher.
+    let ready = app.update_rx.is_none() && !downloads::any_running();
+    let label = if app.update_rx.is_some() { "UPDATE…" } else { "UPDATE" };
+    pill(dc, s, UPD_X, UPD_W, app.fades[FADE_UPDATE] * f32::from(ready));
+    put(dc, s, UPD_X + UPD_W / 2, PILL_Y + 9, UPD_W - 20, label, 13, BOLD, 1, Align::Center, if ready { WHITE } else { MUTED });
+
+    pill(dc, s, LANG_X, LANG_W, app.fades[FADE_LANG]);
+    draw_flag(dc, s, LANG_X + 16, PILL_Y + 12, lang::current());
     let word = match lang::current() {
         Lang::En => "EN",
         Lang::Fr => "FR",
@@ -1162,351 +1456,315 @@ unsafe fn draw_header(dc: HDC, width: i32, s: f32, app: &App) {
         Lang::Ru => "RU",
         Lang::Ar => "AR",
     };
-    put(dc, s, LANG_X + 35, LANG_Y + 7, word, 13, SEMI, 1, Align::Left, blend(SOFT, WHITE, fade));
-    put(dc, s, LANG_X + LANG_W - 11, LANG_Y + 8, "▾", 11, 400, 0, Align::Right, SOFT);
-
-    let label = if app.update_rx.is_some() { "UPDATE…" } else { "UPDATE" };
-    button(dc, s, UPD_X, UPD_Y, UPD_W, UPD_H, label, false, app.fades[FADE_UPDATE]);
-
-    // The branding: wide-tracked caps, the second half in pink.
-    let size = px(s, 30);
-    let track = px(s, 6);
-    let (left, right) = ("CPTN", "TRAINER");
-    let wl = measure(dc, left, size, BOLD, track);
-    let wr = measure(dc, right, size, BOLD, track);
-    let x0 = width / 2 - (wl + wr) / 2;
-    put_px(dc, x0, px(s, 14), left, size, BOLD, track, Align::Left, WHITE);
-    put_px(dc, x0 + wl, px(s, 14), right, size, BOLD, track, Align::Left, PINK);
-    put_px(
-        dc,
-        width / 2,
-        px(s, 54),
-        &caps(tr().tagline),
-        px(s, 11),
-        SEMI,
-        px(s, 3),
-        Align::Center,
-        SOFT,
-    );
+    put(dc, s, LANG_X + 42, PILL_Y + 9, 30, word, 14, SEMI, 0, Align::Left, WHITE);
+    let c = Canvas::new(dc);
+    let at = |x: i32, y: i32| ((LANG_X + x) as f32 * s, (PILL_Y + y) as f32 * s);
+    c.stroke(&[at(73, 16), at(77, 20), at(81, 16)], SOFT, 1.8 * s);
 }
 
-/// The tab strip — spaced caps, a hairline, and a sunset underline that
-/// slides under the active tab.
-unsafe fn draw_tabs(dc: HDC, s: f32, app: &App) {
-    let line = RECT {
-        left: px(s, PAD),
-        top: px(s, TAB_Y + TAB_H - 1),
-        right: px(s, W - PAD),
-        bottom: px(s, TAB_Y + TAB_H),
-    };
-    fill(dc, &line, PANEL_EDGE);
-    for (tx, label, active, zone) in [
-        (TAB_INJ_X, tr().tab_inject, app.tab == Tab::Inject, Hover::TabInj),
-        (TAB_INS_X, tr().tab_install, app.tab == Tab::Install, Hover::TabIns),
-    ] {
-        put(
-            dc,
-            s,
-            tx + TAB_W / 2,
-            TAB_Y + 9,
-            &caps(label),
-            13,
-            SEMI,
-            2,
-            Align::Center,
-            if active || app.hover == zone { WHITE } else { MUTED },
-        );
-    }
-    // tab_pos eases between 0 (Injection) and 1 (Installation).
-    let slide = ((TAB_INS_X - TAB_INJ_X) as f32 * app.tab_pos) as i32;
-    let bar = RECT {
-        left: px(s, TAB_INJ_X + 14 + slide),
-        top: px(s, TAB_Y + TAB_H - 2),
-        right: px(s, TAB_INJ_X + TAB_W - 14 + slide),
-        bottom: px(s, TAB_Y + TAB_H),
-    };
-    gradient(dc, &bar, PINK, ORANGE, false);
+unsafe fn pill(dc: HDC, s: f32, x: i32, w: i32, fade: f32) {
+    let rect = area(s, x, PILL_Y, w, PILL_H);
+    let c = Canvas::new(dc);
+    c.round(&rect, px(s, PILL_H / 2), Fill::Flat(blend(BTN_IDLE, WHITE, 0.12 * fade)));
+    c.outline(&rect, px(s, PILL_H / 2), blend(PANEL_EDGE, PINK, 0.3 + 0.5 * fade), s);
 }
 
-/// The Injection page: the process list, the status strip, the big
+/// A panel of the page.
+unsafe fn card(dc: HDC, s: f32, x: i32, y: i32, w: i32, h: i32) {
+    let rect = area(s, x, y, w, h);
+    let c = Canvas::new(dc);
+    c.round(&rect, px(s, 16), Fill::Flat(PANEL));
+    c.outline(&rect, px(s, 16), PANEL_EDGE, s);
+}
+
+/// The Injection page: the process list, the status line, the big
 /// Inject button — the launcher's home.
-unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
-    put(dc, s, PAD, 132, tr().inject_explainer, 13, 400, 0, Align::Left, MUTED);
-
-    // The process rows.
+unsafe fn draw_inject_page(dc: HDC, s: f32, app: &App) {
+    card(dc, s, X0, TOP, PAGE_W, LIST_BOTTOM - TOP + 8);
     let end = (app.scroll + ROWS_SHOWN).min(app.shown.len());
     for (visible_i, i) in (app.scroll..end).enumerate() {
         let p = &app.shown[i];
         let y = LIST_TOP + visible_i as i32 * ROW_H;
-        let rect = RECT {
-            left: px(s, PAD),
-            top: px(s, y),
-            right: client.right - px(s, PAD),
-            bottom: px(s, y + ROW_H - 4),
-        };
         let selected = i == app.selected;
-        let body = if selected {
-            ROW_SELECTED
-        } else if app.hover == Hover::Row(i) {
-            blend(ROW, WHITE, 0.05)
-        } else {
-            ROW
-        };
-        round_fill(dc, &rect, px(s, 8), body);
-        if selected {
-            let marker = RECT {
-                left: px(s, PAD + 10),
-                top: px(s, y + 8),
-                right: px(s, PAD + 13),
-                bottom: px(s, y + ROW_H - 12),
-            };
-            gradient(dc, &marker, PINK, ORANGE, true);
-        }
         let fav = favorite(&p.exe);
         let game = app.ports.contains(&p.pid);
-        let (glyph, tint) = if fav {
-            ("★", ORANGE)
+        {
+            let c = Canvas::new(dc);
+            let rect = area(s, X0 + 8, y + 2, PAGE_W - 28, ROW_H - 4);
+            if selected {
+                c.round(&rect, px(s, 10), Fill::Across(blend(PANEL, PINK, 0.36), blend(PANEL, PINK, 0.10)));
+                let mark = area(s, X0 + 8, y + 12, 4, ROW_H - 24);
+                c.round(&mark, px(s, 2), Fill::Down(PINK, ORANGE));
+            } else if app.hover == Hover::Row(i) {
+                c.round(&rect, px(s, 10), Fill::Flat(blend(PANEL, WHITE, 0.06)));
+            }
+        }
+        match app.icons.get(&p.pid) {
+            Some((_, icon)) if !icon.is_null() => {
+                DrawIconEx(dc, px(s, X0 + 24), px(s, y + 9), *icon, px(s, 28), px(s, 28), 0, null_mut(), DI_NORMAL);
+            }
+            _ => {
+                let c = Canvas::new(dc);
+                c.round(&area(s, X0 + 24, y + 9, 28, 28), px(s, 8), Fill::Flat(blend(PANEL, WHITE, 0.10)));
+            }
+        }
+        let color = if selected || fav || game { WHITE } else { SOFT };
+        let weight = if selected || fav { SEMI } else { 400 };
+        put(dc, s, X0 + 66, y + 12, PAGE_W - 240, &p.exe, 17, weight, 0, Align::Left, color);
+        // A star for the known game programs, a diamond for what looks like one.
+        let (mx, my) = ((X1 - 124) as f32 * s, (y + ROW_H / 2) as f32 * s);
+        if fav {
+            let point = |i: i32| {
+                let (sin, cos) = (i as f32 * std::f32::consts::PI / 5.0).sin_cos();
+                let radius = if i % 2 == 0 { 9.0 } else { 3.9 } * s;
+                (mx + radius * sin, my - radius * cos)
+            };
+            Canvas::new(dc).polygon(&(0..10).map(point).collect::<Vec<_>>(), Fill::Flat(ORANGE));
         } else if game {
-            ("◆", PINK)
-        } else {
-            ("·", MUTED)
-        };
-        let name_color = if selected {
-            WHITE
-        } else if fav {
-            ORANGE
-        } else if game {
-            SOFT
-        } else {
-            MUTED
-        };
-        let mid = y + (ROW_H - 4) / 2;
-        put(dc, s, PAD + 24, mid - 8, glyph, 15, 400, 0, Align::Left, tint);
-        put(
-            dc,
-            s,
-            PAD + 48,
-            mid - 8,
-            &shorten(&p.exe, 44),
-            15,
-            if selected { SEMI } else { 400 },
-            0,
-            Align::Left,
-            name_color,
-        );
-        put(
-            dc,
-            s,
-            W - PAD - 16,
-            mid - 6,
-            &format!("PID {}", p.pid),
-            12,
-            400,
-            0,
-            Align::Right,
-            MUTED,
-        );
+            let d = 6.5 * s;
+            Canvas::new(dc).polygon(&[(mx, my - d), (mx + d, my), (mx, my + d), (mx - d, my)], Fill::Flat(PINK));
+        }
+        put(dc, s, X1 - 32, y + 15, 80, &p.pid.to_string(), 13, 400, 0, Align::Right, MUTED);
     }
     if app.shown.is_empty() {
-        put(dc, s, PAD + 8, LIST_TOP + 14, tr().no_processes, 15, 400, 0, Align::Left, MUTED);
+        let middle = (LIST_TOP + LIST_BOTTOM) / 2 - 12;
+        put(dc, s, (X0 + X1) / 2, middle, PAGE_W - 60, tr().no_processes, 18, 400, 0, Align::Center, MUTED);
     }
     // A slim scroll thumb, only when the list overflows.
     if app.shown.len() > ROWS_SHOWN {
-        let track_h = LIST_BOTTOM - LIST_TOP - 4;
-        let thumb_h = ((track_h as f32 * ROWS_SHOWN as f32 / app.shown.len() as f32) as i32).max(24);
+        let track_h = LIST_BOTTOM - LIST_TOP;
+        let thumb_h = ((track_h as f32 * ROWS_SHOWN as f32 / app.shown.len() as f32) as i32).max(30);
         let max_scroll = (app.shown.len() - ROWS_SHOWN) as f32;
         let top = LIST_TOP + ((track_h - thumb_h) as f32 * app.scroll as f32 / max_scroll) as i32;
-        let thumb = RECT {
-            left: px(s, W - 15),
-            top: px(s, top),
-            right: px(s, W - 12),
-            bottom: px(s, top + thumb_h),
-        };
-        round_fill(dc, &thumb, px(s, 2), blend(PANEL_EDGE, PINK, 0.45));
+        Canvas::new(dc).round(&area(s, X1 - 13, top, 5, thumb_h), px(s, 2), Fill::Flat(blend(PANEL_EDGE, PINK, 0.45)));
     }
 
-    // The status: a tone dot and one line, no box around it.
+    // The status: a tone dot and up to two lines.
     let dot = if app.busy { ORANGE } else { tone_color(&app.tone, MUTED) };
-    disc(
-        dc,
-        px(s, PAD + 6),
-        px(s, (STATUS_TOP + STATUS_BOTTOM) / 2),
-        px(s, 4),
-        dot,
-    );
-    put(
-        dc,
-        s,
-        PAD + 22,
-        STATUS_TOP + (STATUS_BOTTOM - STATUS_TOP - 13) / 2,
-        &shorten(&app.status, 120),
-        13,
-        400,
-        0,
-        Align::Left,
-        tone_color(&app.tone, SOFT),
-    );
+    status_line(dc, s, STATUS_Y, 42, &app.status, dot, tone_color(&app.tone, SOFT));
 
-    // The big Inject button — sunset gradient and a neon halo.
-    let enabled = app.injected.is_none();
-    let label = if app.injected.is_some() {
-        tr().injected_btn
+    let (label, enabled) = if app.injected.is_some() {
+        (tr().injected_btn, false)
     } else if app.busy {
-        tr().injecting_btn
+        (tr().injecting_btn, true)
     } else {
-        tr().inject_btn
+        (tr().inject_btn, true)
     };
-    let rect = RECT {
-        left: px(s, PAD),
-        top: px(s, INJBTN_Y),
-        right: client.right - px(s, PAD),
-        bottom: px(s, INJBTN_Y + INJBTN_H),
-    };
-    let fade = app.fades[FADE_INJECT];
-    let pill = px(s, INJBTN_H / 2);
-    if enabled {
-        round_gradient(
-            dc,
-            &rect,
-            pill,
-            blend(PINK, WHITE, 0.14 * fade),
-            blend(ORANGE, WHITE, 0.14 * fade),
-        );
-    } else {
-        round_fill(dc, &rect, pill, BTN_IDLE);
+    let look = if enabled { Look::Main } else { Look::Off };
+    button(dc, s, (X0, INJBTN_Y, PAGE_W, INJBTN_H), label, 21, look, app.fades[FADE_INJECT]);
+    put(dc, s, (X0 + X1) / 2, INJBTN_Y + INJBTN_H + 16, PAGE_W, tr().inject_hint, 14, 400, 0, Align::Center, MUTED);
+}
+
+/// A dot and its text, over at most `h`.
+unsafe fn status_line(dc: HDC, s: f32, y: i32, h: i32, text: &str, dot: COLORREF, color: COLORREF) {
+    Canvas::new(dc).disc((X0 + 10) as f32 * s, (y + 11) as f32 * s, 5.0 * s, Fill::Flat(dot));
+    paragraph(dc, s, RECT { left: X0 + 28, top: y, right: X1, bottom: y + h }, text, 16, 400, color);
+}
+
+fn pack_title(pack: Pack) -> &'static str {
+    match pack {
+        Pack::Previews => tr().previews_title,
+        Pack::Emotes => tr().emotes_title,
     }
-    put_px(
-        dc,
-        (rect.left + rect.right) / 2,
-        px(s, INJBTN_Y + (INJBTN_H - 17) / 2),
-        &caps(label),
-        px(s, 17),
-        BOLD,
-        px(s, 3),
-        Align::Center,
-        if enabled { WHITE } else { MUTED },
-    );
-    put(
-        dc,
-        s,
-        W / 2,
-        INJBTN_Y + INJBTN_H + 14,
-        tr().inject_hint,
-        12,
-        400,
-        0,
-        Align::Center,
-        MUTED,
-    );
+}
+
+fn percent(share: f32) -> String {
+    format!("{} %", (share * 100.0).floor() as i32)
+}
+
+fn megabytes(bytes: f64) -> String {
+    let text = format!("{:.1}", bytes / 1_048_576.0);
+    // The comma where the language writes one.
+    if matches!(lang::current(), Lang::En | Lang::Zh | Lang::ZhHant | Lang::Ar) { text } else { text.replace('.', ",") }
+}
+
+/// The Downloads page: a card per pack, each with its own bar.
+unsafe fn draw_download_page(dc: HDC, s: f32, app: &App) {
+    for pack in downloads::PACKS {
+        draw_pack(dc, s, app, pack, TOP + CARD_STEP * pack as i32);
+    }
+    let at = downloads::folder();
+    let line = tr().files_go_fmt.replace("{c}", &at.to_string_lossy());
+    put(dc, s, (X0 + X1) / 2, TOP + CARD_STEP * 2 + 2, PAGE_W, &line, 14, 400, 0, Align::Center, MUTED);
+}
+
+unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
+    let view = downloads::view(pack);
+    let running = view.running();
+    let have = app.have[pack as usize];
+    card(dc, s, X0, y, PAGE_W, CARD_H);
+    pack_picture(dc, s, pack, X0 + 22, y + 22);
+
+    let left = X0 + 112;
+    let room = DLBTN_X - 18 - left;
+    let about = match pack {
+        Pack::Previews => tr().previews_desc,
+        Pack::Emotes => tr().emotes_desc,
+    };
+    put(dc, s, left, y + 20, room, pack_title(pack), 22, BOLD, 0, Align::Left, WHITE);
+    paragraph(dc, s, RECT { left, top: y + 52, right: left + room, bottom: y + 116 }, about, 15, 400, SOFT);
+    let (label, look) = if running {
+        (tr().cancel_btn, Look::Quiet)
+    } else if have > 0 {
+        (tr().again_btn, Look::Quiet)
+    } else {
+        (tr().download_btn, Look::Main)
+    };
+    let fade = app.fades[FADE_PACKS + pack as usize];
+    button(dc, s, (DLBTN_X, y + DLBTN_DY, DLBTN_W, DLBTN_H), label, 15, look, fade);
+
+    let (l, r) = (X0 + 22, X1 - 22);
+    if running {
+        bar(dc, s, l, y + 132, r - l, 18, app.bars[pack as usize], PANEL);
+        let under = y + 162;
+        let share = view.share().map(percent);
+        match view.phase {
+            Phase::Downloading => {
+                let mb = tr().megabytes;
+                let done = megabytes(view.done as f64);
+                let size = if view.total > 0 {
+                    format!("{done} / {} {mb}", megabytes(view.total as f64))
+                } else {
+                    format!("{done} {mb}")
+                };
+                put(dc, s, l, under, 130, share.as_deref().unwrap_or("…"), 28, BOLD, 0, Align::Left, WHITE);
+                put(dc, s, (l + r) / 2, under + 8, 300, &size, 18, SEMI, 0, Align::Center, SOFT);
+                put(dc, s, r, under + 8, 180, &format!("{} {mb}/s", megabytes(view.speed)), 18, SEMI, 0, Align::Right, ORANGE);
+            }
+            Phase::Extracting => {
+                put(dc, s, l, under, 130, share.as_deref().unwrap_or("…"), 28, BOLD, 0, Align::Left, WHITE);
+                put(dc, s, (l + r) / 2, under + 8, 300, tr().extracting, 18, SEMI, 0, Align::Center, SOFT);
+            }
+            _ => put(dc, s, l, under + 4, r - l, tr().connecting, 18, SEMI, 0, Align::Left, SOFT),
+        }
+        return;
+    }
+    fill(dc, &area(s, l, y + 132, r - l, 1), PANEL_EDGE);
+    let has = match pack {
+        _ if have == 0 => tr().pack_none.to_owned(),
+        Pack::Previews => tr().previews_have_fmt.replace("{c}", &have.to_string()),
+        Pack::Emotes => tr().emotes_have.to_owned(),
+    };
+    let (text, color) = match view.phase {
+        Phase::Done if pack == Pack::Previews => (format!("{}\n{has}", tr().pack_done), GREEN),
+        Phase::Done => (tr().pack_done.to_owned(), GREEN),
+        Phase::DoneToImport => (tr().pack_import.to_owned(), GREEN),
+        Phase::NotOnline => (tr().not_online.to_owned(), ORANGE),
+        Phase::Cancelled => (tr().pack_cancelled.to_owned(), SOFT),
+        Phase::Failed(e) => (tr().pack_failed_fmt.replace("{e}", &e), RED),
+        _ => (has, if have > 0 { GREEN } else { MUTED }),
+    };
+    Canvas::new(dc).disc((l + 7) as f32 * s, (y + 161) as f32 * s, 5.0 * s, Fill::Flat(color));
+    let place = RECT { left: l + 26, top: y + 150, right: r, bottom: y + CARD_H - 10 };
+    paragraph(dc, s, place, &text, 16, 400, if color == MUTED { SOFT } else { color });
+}
+
+/// A pack's tile: a framed landscape, or a note.
+unsafe fn pack_picture(dc: HDC, s: f32, pack: Pack, x: i32, y: i32) {
+    let c = Canvas::new(dc);
+    let tile = area(s, x, y, 72, 72);
+    let at = |dx: f32, dy: f32| ((x as f32 + dx) * s, (y as f32 + dy) * s);
+    match pack {
+        Pack::Previews => {
+            c.round(&tile, px(s, 18), Fill::Down(rgb(88, 70, 214), PINK));
+            c.outline(&area(s, x + 16, y + 19, 40, 34), px(s, 6), WHITE, 3.0 * s);
+            let (sx, sy) = at(28.0, 30.0);
+            c.disc(sx, sy, 4.0 * s, Fill::Flat(WHITE));
+            c.polygon(&[at(20.0, 49.0), at(32.0, 37.0), at(38.0, 43.0), at(44.0, 34.0), at(53.0, 49.0)], Fill::Flat(WHITE));
+        }
+        Pack::Emotes => {
+            c.round(&tile, px(s, 18), Fill::Down(PINK, ORANGE));
+            c.stroke(&[at(29.0, 49.0), at(29.0, 24.0), at(50.0, 19.0), at(50.0, 44.0)], WHITE, 4.0 * s);
+            for (dx, dy) in [(24.0, 49.0), (45.0, 44.0)] {
+                let (nx, ny) = at(dx, dy);
+                c.disc(nx, ny, 7.0 * s, Fill::Flat(WHITE));
+            }
+        }
+    }
+}
+
+/// A progress bar, `share` full.
+#[allow(clippy::too_many_arguments)]
+unsafe fn bar(dc: HDC, s: f32, x: i32, y: i32, w: i32, h: i32, share: f32, behind: COLORREF) {
+    let c = Canvas::new(dc);
+    let track = area(s, x, y, w, h);
+    let radius = px(s, h) / 2;
+    c.round(&track, radius, Fill::Flat(blend(behind, WHITE, 0.10)));
+    let full = track.right - track.left;
+    let done = (full as f32 * share.clamp(0.0, 1.0)).round() as i32;
+    if done > 0 {
+        // Never narrower than its own round ends.
+        let right = track.left + done.max(track.bottom - track.top);
+        c.round(&RECT { right, ..track }, radius, Fill::Across(PINK, ORANGE));
+    }
+}
+
+/// Lines cut by hand, joined back into one text.
+fn joined(lines: &[&str]) -> String {
+    let gap = if matches!(lang::current(), Lang::Zh | Lang::ZhHant) { "" } else { " " };
+    lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join(gap)
+}
+
+/// The numbered steps, one paragraph each.
+fn steps(lines: &[&str]) -> String {
+    let mut out: Vec<Vec<&str>> = Vec::new();
+    for line in lines {
+        match out.last_mut() {
+            Some(step) if !line.starts_with(|c: char| c.is_ascii_digit()) => step.push(line),
+            _ => out.push(vec![line]),
+        }
+    }
+    out.iter().map(|step| joined(step)).collect::<Vec<_>>().join("\n")
 }
 
 /// The Installation page: how it works, what to do, the compatibility
 /// note, the status, and the two action buttons.
-unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
-    let x = PAD;
-
-    section(dc, s, client, HOW_TOP, tr().install_how_title);
-    for (i, line) in tr().install_how.iter().enumerate() {
-        put(dc, s, x, HOW_TOP + 32 + i as i32 * 19, line, 13, 400, 0, Align::Left, SOFT);
+unsafe fn draw_install_page(dc: HDC, s: f32, app: &App) {
+    let second = X0 + HALF_W + 16;
+    for (x, title, text) in [
+        (X0, tr().install_how_title, joined(&tr().install_how)),
+        (second, tr().install_do_title, steps(&tr().install_steps)),
+    ] {
+        card(dc, s, x, TOP, HALF_W, HOW_H);
+        put(dc, s, x + 20, TOP + 18, HALF_W - 40, &caps(title), 14, BOLD, 1, Align::Left, PINK);
+        let body = RECT { left: x + 20, top: TOP + 48, right: x + HALF_W - 18, bottom: TOP + HOW_H - 12 };
+        paragraph(dc, s, body, &text, 16, 400, SOFT);
     }
-
-    section(dc, s, client, DO_TOP, tr().install_do_title);
-    for (i, line) in tr().install_steps.iter().enumerate() {
-        put(dc, s, x, DO_TOP + 32 + i as i32 * 17, line, 13, 400, 0, Align::Left, SOFT);
-    }
-
     // The compatibility note — the honest caveat about ports.
-    for (i, line) in tr().install_note.iter().enumerate() {
-        put(dc, s, PAD, NOTE_Y + i as i32 * 17, line, 13, 400, 0, Align::Left, ORANGE);
-    }
+    let note = RECT { left: X0 + 4, top: NOTE_Y, right: X1, bottom: NOTE_Y + 44 };
+    paragraph(dc, s, note, &joined(&tr().install_note), 15, 400, ORANGE);
 
-    section(dc, s, client, ISTATUS_TOP, tr().install_status_title);
-    match &app.dir {
+    card(dc, s, X0, ISTATUS_Y, PAGE_W, ISTATUS_H);
+    let (head, head_color, path, foot, foot_color) = match &app.dir {
         Some(dir) if installed_in(dir) => {
-            let (state, colour) = if app.outdated {
-                (tr().outdated_status, ORANGE)
+            let (state, color) =
+                if app.outdated { (tr().outdated_status, ORANGE) } else { (tr().installed_status, GREEN) };
+            let (foot, foot_color) = if app.carriers.is_empty() {
+                (tr().no_loaders.to_owned(), ORANGE)
             } else {
-                (tr().installed_status, GREEN)
+                (tr().loaders_fmt.replace("{c}", &app.carriers.join(", ")), GREEN)
             };
-            put(dc, s, x, ISTATUS_TOP + 28, state, 13, SEMI, 0, Align::Left, colour);
-            put(
-                dc,
-                s,
-                x,
-                ISTATUS_TOP + 46,
-                &shorten(&dir.to_string_lossy(), 68),
-                13,
-                400,
-                0,
-                Align::Left,
-                WHITE,
-            );
-            if app.carriers.is_empty() {
-                put(dc, s, x, ISTATUS_TOP + 62, tr().no_loaders, 12, 400, 0, Align::Left, ORANGE);
-            } else {
-                put(
-                    dc,
-                    s,
-                    x,
-                    ISTATUS_TOP + 62,
-                    &shorten(&tr().loaders_fmt.replace("{c}", &app.carriers.join(", ")), 110),
-                    12,
-                    400,
-                    0,
-                    Align::Left,
-                    GREEN,
-                );
-            }
+            (state, color, dir.to_string_lossy().into_owned(), foot, foot_color)
         }
         Some(dir) => {
-            put(dc, s, x, ISTATUS_TOP + 28, tr().missing_status, 13, SEMI, 0, Align::Left, ORANGE);
-            put(
-                dc,
-                s,
-                x,
-                ISTATUS_TOP + 46,
-                &shorten(&dir.to_string_lossy(), 68),
-                13,
-                400,
-                0,
-                Align::Left,
-                MUTED,
-            );
-            put(dc, s, x, ISTATUS_TOP + 62, tr().place_again, 12, 400, 0, Align::Left, MUTED);
+            (tr().missing_status, ORANGE, dir.to_string_lossy().into_owned(), tr().place_again.to_owned(), MUTED)
         }
-        None => {
-            put(dc, s, x, ISTATUS_TOP + 28, tr().install_not_installed, 13, 400, 0, Align::Left, MUTED);
-        }
-    }
+        None => (tr().install_not_installed, SOFT, String::new(), String::new(), MUTED),
+    };
+    let (x, room) = (X0 + 20, PAGE_W - 40);
+    put(dc, s, x, ISTATUS_Y + 12, room, &caps(tr().install_status_title), 14, BOLD, 1, Align::Left, PINK);
+    put(dc, s, x, ISTATUS_Y + 34, room, head, 16, SEMI, 0, Align::Left, head_color);
+    put(dc, s, x, ISTATUS_Y + 56, room, &path, 14, 400, 0, Align::Left, WHITE);
+    put(dc, s, x, ISTATUS_Y + 77, room, &foot, 14, 400, 0, Align::Left, foot_color);
 
-    // ACTIONS
     // Over an older install the same button updates it in place.
     let label = if app.outdated { tr().update_install_btn } else { tr().install_btn };
-    button(dc, s, INSTALL_X, IBTN_Y, INSTALL_W, IBTN_H, label, true, app.fades[FADE_INSTALL]);
-    button(
-        dc,
-        s,
-        UNINSTALL_X,
-        IBTN_Y,
-        UNINSTALL_W,
-        IBTN_H,
-        tr().uninstall_btn,
-        false,
-        app.fades[FADE_UNINSTALL],
-    );
+    button(dc, s, (INSTALL_X, IBTN_Y, INSTALL_W, IBTN_H), label, 17, Look::Main, app.fades[FADE_INSTALL]);
+    let fade = app.fades[FADE_UNINSTALL];
+    button(dc, s, (UNINSTALL_X, IBTN_Y, UNINSTALL_W, IBTN_H), tr().uninstall_btn, 17, Look::Quiet, fade);
     if !app.install_status.is_empty() {
-        put(
-            dc,
-            s,
-            PAD,
-            IBTN_Y + IBTN_H + 10,
-            &shorten(&app.install_status, 120),
-            12,
-            400,
-            0,
-            Align::Left,
-            tone_color(&app.install_tone, SOFT),
-        );
+        let color = tone_color(&app.install_tone, SOFT);
+        put(dc, s, X0, IBTN_Y + IBTN_H + 10, PAGE_W, &app.install_status, 14, 400, 0, Align::Left, color);
     }
 }
 
@@ -1561,18 +1819,16 @@ fn update_line(lang: Lang, english: &str) -> Option<&'static str> {
 /// The language dropdown, open over the page: one row per language —
 /// flag, name — the current one highlighted.
 unsafe fn draw_dropdown(dc: HDC, s: f32, app: &App) {
-    let rows = lang::COUNT as i32;
     // The cascade: the card grows into its full height while the rows
     // drop in one after another.
-    let full = DROP_ROW * rows + DROP_PAD * 2;
+    let full = DROP_ROW * lang::COUNT as i32 + DROP_PAD * 2;
     let grown = (full as f32 * app.drop_anim).round() as i32;
-    let rect = RECT {
-        left: px(s, LANG_X),
-        top: px(s, DROP_TOP),
-        right: px(s, LANG_X + DROP_W),
-        bottom: px(s, DROP_TOP + grown.max(4)),
-    };
-    round_fill(dc, &rect, px(s, 10), POPUP);
+    {
+        let rect = area(s, DROP_X, DROP_TOP, DROP_W, grown.max(4));
+        let c = Canvas::new(dc);
+        c.round(&rect, px(s, 14), Fill::Flat(POPUP));
+        c.outline(&rect, px(s, 14), blend(PANEL_EDGE, PINK, 0.4), s);
+    }
     for (row, name) in lang::NAMES.iter().enumerate() {
         let offset = DROP_PAD + row as i32 * DROP_ROW;
         if offset + DROP_ROW > grown {
@@ -1581,23 +1837,18 @@ unsafe fn draw_dropdown(dc: HDC, s: f32, app: &App) {
         let lang = lang::at(row);
         let y = DROP_TOP + offset;
         let highlight = if lang::current() == lang {
-            Some(ROW_SELECTED)
+            Some(blend(POPUP, PINK, 0.3))
         } else if app.hover == Hover::Drop(row) {
             Some(blend(POPUP, WHITE, 0.10))
         } else {
             None
         };
         if let Some(color) = highlight {
-            let hl = RECT {
-                left: px(s, LANG_X + 4),
-                top: px(s, y),
-                right: px(s, LANG_X + DROP_W - 4),
-                bottom: px(s, y + DROP_ROW),
-            };
-            round_fill(dc, &hl, px(s, 6), color);
+            let rect = area(s, DROP_X + 6, y + 1, DROP_W - 12, DROP_ROW - 2);
+            Canvas::new(dc).round(&rect, px(s, 9), Fill::Flat(color));
         }
-        draw_flag(dc, s, LANG_X + 14, y + 10, lang);
-        put(dc, s, LANG_X + 42, y + (DROP_ROW - 14) / 2, name, 14, 400, 0, Align::Left, WHITE);
+        draw_flag(dc, s, DROP_X + 18, y + 12, lang);
+        put(dc, s, DROP_X + 48, y + 7, DROP_W - 60, name, 16, 400, 0, Align::Left, WHITE);
     }
 }
 
@@ -1820,7 +2071,7 @@ unsafe fn star(dc: HDC, cx: i32, cy: i32, radius: i32, color: COLORREF) {
     let old_brush = SelectObject(dc, brush as HGDIOBJ);
     let null_pen = GetStockObject(NULL_PEN as i32) as HGDIOBJ;
     let old_pen = SelectObject(dc, null_pen);
-    windows_sys::Win32::Graphics::Gdi::Polygon(dc, points.as_ptr(), 10);
+    gdi::Polygon(dc, points.as_ptr(), 10);
     SelectObject(dc, old_pen);
     SelectObject(dc, old_brush);
     DeleteObject(brush as HGDIOBJ);
@@ -1832,7 +2083,7 @@ unsafe fn disc(dc: HDC, cx: i32, cy: i32, radius: i32, color: COLORREF) {
     let old_brush = SelectObject(dc, brush as HGDIOBJ);
     let null_pen = GetStockObject(NULL_PEN as i32) as HGDIOBJ;
     let old_pen = SelectObject(dc, null_pen);
-    windows_sys::Win32::Graphics::Gdi::Ellipse(
+    gdi::Ellipse(
         dc,
         cx - radius,
         cy - radius,
@@ -1863,66 +2114,18 @@ fn caps(value: &str) -> String {
     }
 }
 
-/// A flat rounded rectangle (radius in device pixels).
-unsafe fn round_fill(dc: HDC, rect: &RECT, radius: i32, color: COLORREF) {
-    let rgn = gdi::CreateRoundRectRgn(
-        rect.left,
-        rect.top,
-        rect.right,
-        rect.bottom,
-        radius * 2,
-        radius * 2,
-    );
-    let brush = CreateSolidBrush(color);
-    gdi::FillRgn(dc, rgn, brush);
-    DeleteObject(brush as HGDIOBJ);
-    DeleteObject(rgn as HGDIOBJ);
+/// A logical rectangle in device pixels.
+fn area(s: f32, x: i32, y: i32, w: i32, h: i32) -> RECT {
+    RECT { left: px(s, x), top: px(s, y), right: px(s, x + w), bottom: px(s, y + h) }
 }
 
-/// A linear gradient laid down in thin strips — no msimg32 needed.
-unsafe fn gradient(dc: HDC, rect: &RECT, from: COLORREF, to: COLORREF, vertical: bool) {
-    let (start, end) = if vertical {
-        (rect.top, rect.bottom)
-    } else {
-        (rect.left, rect.right)
-    };
-    let len = (end - start).max(1) as f32;
-    let mut a = start;
-    while a < end {
-        let b = (a + 4).min(end);
-        let t = ((a + b) as f32 / 2.0 - start as f32) / len;
-        let strip = if vertical {
-            RECT { left: rect.left, top: a, right: rect.right, bottom: b }
-        } else {
-            RECT { left: a, top: rect.top, right: b, bottom: rect.bottom }
-        };
-        fill(dc, &strip, blend(from, to, t));
-        a = b;
+/// A gradient from top to bottom, one line at a time: no banding.
+unsafe fn gradient(dc: HDC, rect: &RECT, from: COLORREF, to: COLORREF) {
+    let len = (rect.bottom - rect.top).max(1) as f32;
+    for y in rect.top..rect.bottom {
+        let strip = RECT { top: y, bottom: y + 1, ..*rect };
+        fill(dc, &strip, blend(from, to, (y - rect.top) as f32 / len));
     }
-}
-
-/// A horizontal gradient clipped to a rounded rectangle.
-unsafe fn round_gradient(dc: HDC, rect: &RECT, radius: i32, from: COLORREF, to: COLORREF) {
-    let rgn = gdi::CreateRoundRectRgn(
-        rect.left,
-        rect.top,
-        rect.right,
-        rect.bottom,
-        radius * 2,
-        radius * 2,
-    );
-    gdi::SelectClipRgn(dc, rgn);
-    gradient(dc, rect, from, to, false);
-    gdi::SelectClipRgn(dc, null_mut());
-    DeleteObject(rgn as HGDIOBJ);
-}
-
-/// A section heading: a hairline across the page and a spaced pink title.
-unsafe fn section(dc: HDC, s: f32, client: &RECT, top: i32, title: &str) {
-    let y = px(s, top);
-    let line = RECT { left: px(s, PAD), top: y, right: client.right - px(s, PAD), bottom: y + 1 };
-    fill(dc, &line, PANEL_EDGE);
-    put(dc, s, PAD, top + 12, &caps(title), 11, BOLD, 2, Align::Left, PINK);
 }
 
 unsafe fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
@@ -1938,9 +2141,10 @@ enum Align {
     Right,
 }
 
+/// `size` is the letters' own height, not the line's.
 unsafe fn make_font(size: i32, weight: i32) -> HGDIOBJ {
     gdi::CreateFontW(
-        size,
+        -size,
         0,
         0,
         0,
@@ -1971,25 +2175,26 @@ fn tracking(value: &str, track: i32) -> i32 {
 unsafe fn measure(dc: HDC, value: &str, size: i32, weight: i32, track: i32) -> i32 {
     let font = make_font(size, weight);
     let old = SelectObject(dc, font);
-    let track = tracking(value, track);
-    gdi::SetTextCharacterExtra(dc, track);
+    gdi::SetTextCharacterExtra(dc, tracking(value, track));
     let w = wide(value);
-    let len = if w.last() == Some(&0) { w.len() - 1 } else { w.len() };
     let mut extent: windows_sys::Win32::Foundation::SIZE = std::mem::zeroed();
-    gdi::GetTextExtentPoint32W(dc, w.as_ptr(), len as i32, &mut extent);
+    gdi::GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32 - 1, &mut extent);
     gdi::SetTextCharacterExtra(dc, 0);
     SelectObject(dc, old);
     DeleteObject(font);
     extent.cx
 }
 
-/// Text at a device-pixel anchor: size and tracking in device pixels,
-/// the anchor being the left edge, the center or the right edge.
+/// One line at a logical anchor (its left edge, center or right edge), in
+/// at most `room`: too long for it (some languages are), it is written
+/// smaller, and only past the smallest readable size is it cut.
 #[allow(clippy::too_many_arguments)]
-unsafe fn put_px(
+unsafe fn put(
     dc: HDC,
+    s: f32,
     x: i32,
     y: i32,
+    room: i32,
     value: &str,
     size: i32,
     weight: i32,
@@ -1997,27 +2202,47 @@ unsafe fn put_px(
     align: Align,
     color: COLORREF,
 ) {
-    let font = make_font(size, weight);
-    let old = SelectObject(dc, font);
-    let track = tracking(value, track);
-    gdi::SetTextCharacterExtra(dc, track);
-    let w = wide(value);
-    let len = if w.last() == Some(&0) { w.len() - 1 } else { w.len() };
-    let mut extent: windows_sys::Win32::Foundation::SIZE = std::mem::zeroed();
-    gdi::GetTextExtentPoint32W(dc, w.as_ptr(), len as i32, &mut extent);
+    if value.is_empty() {
+        return;
+    }
+    let (room, track) = (px(s, room), px(s, track));
+    let mut fitted = size;
+    while fitted > 11 && measure(dc, value, px(s, fitted), weight, track) > room {
+        fitted -= 1;
+    }
+    // A smaller line keeps the middle of the one planned.
+    let y = px(s, y) + px(s, size - fitted) * 2 / 3;
+    let size = px(s, fitted);
+    let mut value = std::borrow::Cow::Borrowed(value);
+    if measure(dc, &value, size, weight, track) > room {
+        let mut kept: Vec<char> = value.chars().collect();
+        while kept.pop().is_some() {
+            let cut = kept.iter().collect::<String>() + "\u{2026}";
+            if measure(dc, &cut, size, weight, track) <= room {
+                value = cut.into();
+                break;
+            }
+        }
+    }
+    let track = tracking(&value, track);
     // The tracking trails the last letter too — taken off so a centered
     // label is truly centered.
+    let w = measure(dc, &value, size, weight, track) - track;
     let left = match align {
-        Align::Left => x,
-        Align::Center => x - (extent.cx - track) / 2,
-        Align::Right => x - (extent.cx - track),
+        Align::Left => px(s, x),
+        Align::Center => px(s, x) - w / 2,
+        Align::Right => px(s, x) - w,
     };
+    let font = make_font(size, weight);
+    let old = SelectObject(dc, font);
+    gdi::SetTextCharacterExtra(dc, track);
     SetTextColor(dc, color);
-    let arabic = is_arabic(value);
+    let arabic = is_arabic(&value);
     if arabic {
         gdi::SetTextAlign(dc, gdi::TA_RTLREADING);
     }
-    TextOutW(dc, left, y, w.as_ptr(), len as i32);
+    let text = wide(&value);
+    TextOutW(dc, left, y, text.as_ptr(), text.len() as i32 - 1);
     if arabic {
         gdi::SetTextAlign(dc, 0);
     }
@@ -2026,112 +2251,165 @@ unsafe fn put_px(
     DeleteObject(font);
 }
 
-/// Text at a logical anchor — the everyday call.
-#[allow(clippy::too_many_arguments)]
-unsafe fn put(
-    dc: HDC,
-    s: f32,
-    x: i32,
-    y: i32,
-    value: &str,
-    size: i32,
-    weight: i32,
-    track: i32,
-    align: Align,
-    color: COLORREF,
-) {
-    // A line longer than its place (some languages run long) is written
-    // smaller, and only past the smallest readable size is it cut.
-    let room = px(s, room_at(x, &align));
+/// A text wrapped in a logical rectangle, written smaller until it fits.
+unsafe fn paragraph(dc: HDC, s: f32, place: RECT, value: &str, size: i32, weight: i32, color: COLORREF) {
+    if value.is_empty() {
+        return;
+    }
+    let place = area(s, place.left, place.top, place.right - place.left, place.bottom - place.top);
+    let mut text = wide(value);
+    let len = text.len() as i32 - 1;
+    let mut flags = gdi::DT_WORDBREAK | gdi::DT_NOPREFIX | gdi::DT_EDITCONTROL;
+    if is_arabic(value) {
+        flags |= gdi::DT_RTLREADING;
+    }
+    SetTextColor(dc, color);
     let mut size = size;
-    while size > 10 && measure(dc, value, px(s, size), weight, px(s, track)) > room {
+    loop {
+        let font = make_font(px(s, size), weight);
+        let old = SelectObject(dc, font);
+        let mut need = RECT { bottom: place.top, ..place };
+        gdi::DrawTextW(dc, text.as_mut_ptr(), len, &mut need, flags | gdi::DT_CALCRECT);
+        let fits = need.bottom <= place.bottom && need.right <= place.right;
+        if fits || size <= 11 {
+            let mut place = place;
+            gdi::DrawTextW(dc, text.as_mut_ptr(), len, &mut place, flags | gdi::DT_END_ELLIPSIS);
+        }
+        SelectObject(dc, old);
+        DeleteObject(font);
+        if fits || size <= 11 {
+            return;
+        }
         size -= 1;
     }
-    let mut value = std::borrow::Cow::Borrowed(value);
-    if measure(dc, &value, px(s, size), weight, px(s, track)) > room {
-        let mut kept: Vec<char> = value.chars().collect();
-        while kept.pop().is_some() {
-            let cut = kept.iter().collect::<String>() + "\u{2026}";
-            if measure(dc, &cut, px(s, size), weight, px(s, track)) <= room {
-                value = cut.into();
-                break;
-            }
-        }
-    }
-    put_px(dc, px(s, x), px(s, y), &value, px(s, size), weight, px(s, track), align, color);
 }
 
-/// The width left to a line anchored at `x`, inside the window's margins.
-fn room_at(x: i32, align: &Align) -> i32 {
-    let room = match align {
-        Align::Left => W - PAD - x,
-        Align::Right => x - PAD,
-        Align::Center => 2 * (x - PAD).min(W - PAD - x),
-    };
-    room.max(24)
+/// How a button presents itself.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// The sunset gradient: what the page is for.
+    Main,
+    Quiet,
+    /// Nothing left to press.
+    Off,
 }
 
-/// An action button — the Installation page's pair. `primary` takes the
-/// sunset gradient; the other is a quiet outlined card.
+/// An action button at `(x, y, w, h)`.
 #[allow(clippy::too_many_arguments)]
 unsafe fn button(
     dc: HDC,
     s: f32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
+    (x, y, w, h): (i32, i32, i32, i32),
     label: &str,
-    primary: bool,
+    size: i32,
+    look: Look,
     fade: f32,
 ) {
-    let rect = RECT {
-        left: px(s, x),
-        top: px(s, y),
-        right: px(s, x + w),
-        bottom: px(s, y + h),
-    };
-    let pill = px(s, h / 2);
-    if primary {
-        round_gradient(
-            dc,
-            &rect,
-            pill,
-            blend(PINK, WHITE, 0.14 * fade),
-            blend(ORANGE, WHITE, 0.14 * fade),
-        );
-    } else {
-        round_fill(dc, &rect, pill, blend(BTN_IDLE, WHITE, 0.08 * fade));
+    let rect = area(s, x, y, w, h);
+    let radius = px(s, 14);
+    {
+        let c = Canvas::new(dc);
+        match look {
+            Look::Main => {
+                // The halo, brighter under the cursor.
+                for (grow, veil) in [(5, 0.10), (2, 0.16)] {
+                    let halo = area(s, x - grow, y - grow, w + grow * 2, h + grow * 2);
+                    c.round(&halo, radius + px(s, grow), Fill::Veil(PINK, veil * (0.6 + fade)));
+                }
+                let lit = |color| blend(color, WHITE, 0.16 * fade);
+                c.round(&rect, radius, Fill::Across(lit(PINK), lit(ORANGE)));
+            }
+            Look::Quiet => {
+                c.round(&rect, radius, Fill::Flat(blend(BTN_IDLE, WHITE, 0.10 * fade)));
+                c.outline(&rect, radius, blend(PANEL_EDGE, PINK, 0.35 + 0.5 * fade), s);
+            }
+            Look::Off => c.round(&rect, radius, Fill::Flat(BTN_IDLE)),
+        }
     }
-    put(dc, s, x + w / 2, y + (h - 13) / 2, &caps(label), 13, BOLD, 2, Align::Center, WHITE);
+    let color = if look == Look::Off { MUTED } else { WHITE };
+    let top = y + (h - size * 4 / 3) / 2;
+    put(dc, s, x + w / 2, top, w - 24, &caps(label), size, BOLD, 1, Align::Center, color);
 }
 
+/// The window's scale: a little under the screen's own (its DPI) or a
+/// share of its width, whichever is larger, and never more than about
+/// four fifths of the room above the taskbar.
 fn screen_scale() -> f32 {
     unsafe {
-        // Readable everywhere: 1.0 at 720p and below, 1.2 at 1080p,
-        // 1.6 at 2K, 2.2 at 4K — the fonts keep their size on the eye,
-        // not on the pixel grid.
-        let width = GetSystemMetrics(SM_CXSCREEN) as f32;
-        (width / 1600.0).clamp(1.0, 2.2)
+        let screen = gdi::GetDC(null_mut());
+        let dpi = gdi::GetDeviceCaps(screen, gdi::LOGPIXELSX as i32);
+        gdi::ReleaseDC(null_mut(), screen);
+        let mut work: RECT = std::mem::zeroed();
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) == 0 {
+            work = RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
+            };
+        }
+        fit_scale(dpi, work.right - work.left, work.bottom - work.top - GetSystemMetrics(SM_CYCAPTION) * 2)
     }
+}
+
+fn fit_scale(dpi: i32, width: i32, height: i32) -> f32 {
+    let wanted = (dpi as f32 / 96.0 * 0.85).max(width as f32 / 2000.0);
+    let fits = (width as f32 / W as f32).min(height as f32 / H as f32) * 0.82;
+    wanted.min(fits).max(0.6)
 }
 
 fn px(scale: f32, value: i32) -> i32 {
     (value as f32 * scale).round() as i32
 }
 
-fn shorten(value: &str, max_chars: usize) -> String {
-    let mut chars = value.chars();
-    let clipped: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!(
-            "{}…",
-            clipped
-                .chars()
-                .take(max_chars.saturating_sub(1))
-                .collect::<String>()
-        )
-    } else {
-        clipped
+/// A program's own icon, for the list; null when it cannot be read.
+unsafe fn exe_icon(pid: u32) -> HICON {
+    use windows_sys::Win32::System::Threading::{PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if process.is_null() {
+        return null_mut();
+    }
+    let mut path = [0u16; 1024];
+    // One short of the buffer: the path stays NUL-ended.
+    let mut len = path.len() as u32 - 1;
+    let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
+    CloseHandle(process);
+    let mut icon: HICON = null_mut();
+    if found {
+        windows_sys::Win32::UI::Shell::ExtractIconExW(path.as_ptr(), 0, &mut icon, null_mut(), 1);
+    }
+    icon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_always_fits_the_screen() {
+        // 1366x768, 1080p at 100, 125 and 150 %, 1440p, 4K at 150 %.
+        for (dpi, w, h) in
+            [(96, 1366, 728), (96, 1920, 1040), (120, 1920, 1030), (144, 1920, 1020), (96, 2560, 1400), (144, 3840, 2088)]
+        {
+            let height = h - 60;
+            let s = fit_scale(dpi, w, height);
+            assert!(px(s, W) <= w && px(s, H) <= height, "{dpi} {w}x{h}: {s}");
+            assert!(s > 0.75, "{dpi} {w}x{h}: {s}");
+        }
+    }
+
+    #[test]
+    fn the_steps_are_joined_by_number() {
+        let text = steps(&["1.  one", "     more", "2.  two"]);
+        assert_eq!(text.replace("onemore", "one more"), "1.  one more\n2.  two");
+    }
+
+    #[test]
+    fn the_downloads_buttons_answer_where_they_are_drawn() {
+        for pack in downloads::PACKS {
+            let y = TOP + CARD_STEP * pack as i32 + DLBTN_DY;
+            assert_eq!(pack_at(DLBTN_X + 5, y + 5), Some(pack));
+            assert_eq!(pack_at(DLBTN_X - 5, y + 5), None);
+        }
     }
 }

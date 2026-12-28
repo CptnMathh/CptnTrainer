@@ -87,7 +87,7 @@ Aşağıdaki tüm ekranlar trainer'ın kendi menü koduyla, temsili bir arka pla
 
 ## Genel Bakış
 
-CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 110 MB).
+CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 50 MB).
 
 - Değiştirilecek oyun dosyası yok.
 - Enjeksiyon hiçbir oyun dosyasını değiştirmez; **KUR** yalnızca runner klasörüne dosya ekler, **KALDIR** onları kaldırır.
@@ -99,7 +99,7 @@ CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan
 
 ## Kullanım
 
-0. `CptnTrainer-Injector.exe` dosyasını istediğiniz yere koyun — ihtiyacınız olan tek dosya budur (yaklaşık 110 MB: trainer içine gömülüdür, indirilecek ya da yanında tutulacak ayrı bir `.dll` yoktur). Yanında eski bir `CptnTrainer.dll` varsa silin: exe'nin yanındaki `.dll`, gömülü trainer'a göre önceliklidir.
+0. `CptnTrainer-Injector.exe` dosyasını istediğiniz yere koyun — ihtiyacınız olan tek dosya budur (yaklaşık 50 MB: trainer içine gömülüdür, indirilecek ya da yanında tutulacak ayrı bir `.dll` yoktur). Yanında eski bir `CptnTrainer.dll` varsa silin: exe'nin yanındaki `.dll`, gömülü trainer'a göre önceliklidir.
 1. `CptnTrainer-Injector.exe` dosyasını çalıştırın.
 2. Ok tuşlarıyla çalışan oyun işlemini seçin.
 3. Trainer'ı enjekte etmek için `Enter` tuşuna basın.
@@ -396,7 +396,7 @@ Trainer menüsü ve overlay panelleri, desteklenen ekran yakalama yöntemlerinin
 
 Sade ve dürüst bir injector:
 
-- Tek dosya: trainer `CptnTrainer-Injector.exe` içine gömülüdür (yaklaşık 110 MB); kopyalanacak, taşınacak ya da birlikte tutulacak başka bir şey yoktur.
+- Tek dosya: trainer `CptnTrainer-Injector.exe` içine gömülüdür (yaklaşık 50 MB); kopyalanacak, taşınacak ya da birlikte tutulacak başka bir şey yoktur.
 - Exe'nin yanında bırakılan bir `CptnTrainer.dll`, gömülü trainer yerine kullanılır (bir derlemeyi denemek için kullanışlıdır); log hangisinin yüklendiğini tam olarak söyler, bu yüzden eski bir kopya fark edilmeden kalmaz. Gömülü trainer'a dönmek için silin.
 - `↑ / ↓` ile çalışan oyun işlemini seçin, enjekte etmek için `Enter` tuşuna basın.
 - Yalnızca görünür uygulama pencereleri listelenir; sistem ve arka plan işlemleri dışarıda bırakılır.

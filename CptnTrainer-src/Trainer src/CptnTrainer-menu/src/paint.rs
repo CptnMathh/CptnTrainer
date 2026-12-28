@@ -203,6 +203,10 @@ pub struct Layers {
     pub depth: usize,
     /// The scale it was painted at.
     pub scale: f32,
+    /// The parts of the picture something was painted in, as
+    /// (x0, y0, x1, y1): every pixel outside them is clear. Empty when the
+    /// painter does not say, and any pixel may then be painted.
+    pub parts: Vec<(i32, i32, i32, i32)>,
 }
 
 impl Layers {
@@ -1433,6 +1437,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
 
     let [normal, chosen] = layers;
     Layers {
+        parts: Vec::new(),
         width: width as u32,
         height: height as u32,
         normal: Arc::new(normal.px),
@@ -1753,6 +1758,7 @@ pub fn pointer(scale: f32) -> (Layers, i32) {
     c.poly(&shape, 0.0, [250, 250, 252, 255]);
     let pixels = Arc::new(c.px);
     let layers = Layers {
+        parts: Vec::new(),
         width: w,
         height: h,
         normal: pixels.clone(),
@@ -2493,6 +2499,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     *PC_GEOM.lock().unwrap_or_else(|e| e.into_inner()) = Some(geom);
 
     Layers {
+        parts: Vec::new(),
         width: total as u32,
         height: height as u32,
         normal: Arc::new(normal.px),

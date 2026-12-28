@@ -33,6 +33,9 @@ pub fn note(text: String) {
     crate::logfile::note("objects: ", &text);
 }
 pub fn hud(_cmds: &mut Vec<Cmd>, _wide: f32) {}
+pub fn current_scene() -> String {
+    String::new()
+}
 
 pub(crate) mod keys {
     pub fn key(_id: &str) -> u8 {
@@ -52,5 +55,9 @@ pub(crate) mod catalog {
 
     pub(crate) fn body(_key: u64) -> Body {
         Body::Prop
+    }
+
+    pub(crate) fn categories() -> &'static [&'static str] {
+        &[]
     }
 }

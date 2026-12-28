@@ -36,9 +36,9 @@ impl Game {
             }
         });
     }
-    pub(super) unsafe fn spooner_job(&self, frame: u64) {
+    pub(super) unsafe fn spooner_job(&self, _frame: u64) {
         // SAFETY: on the game's script thread.
-        unsafe { self.obj_spawn_poll(frame) };
+        unsafe { self.obj_spawn_poll() };
     }
     pub(super) unsafe fn editor_landed(&self, _obj: [u64; 2], _spec: ObjSpec) {}
     pub(super) unsafe fn mobile_landed(&self, _obj: [u64; 2], _spec: ObjSpec) {}

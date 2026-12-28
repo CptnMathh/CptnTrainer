@@ -82,7 +82,7 @@ Todas las pantallas están dibujadas por el propio código del menú, sobre un f
 
 ## Visión general
 
-CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
+CptnTrainer es un inyector autónomo — un único `.exe` (unos 50 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
 
 - Ningún archivo del juego que modificar.
 - Inyectar no cambia ningún archivo del juego; **Install** añade archivos solo en la carpeta del runner y **Uninstall** los quita.
@@ -94,7 +94,7 @@ CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que llev
 
 ## Uso
 
-0. Pon `CptnTrainer-Injector.exe` donde quieras — es el único archivo necesario (unos 110 MB: el trainer va integrado, no hay una `.dll` aparte que descargar ni mantener al lado). Si una `CptnTrainer.dll` antigua está junto a él, bórrala: una `.dll` junto al exe tiene prioridad sobre el trainer integrado.
+0. Pon `CptnTrainer-Injector.exe` donde quieras — es el único archivo necesario (unos 50 MB: el trainer va integrado, no hay una `.dll` aparte que descargar ni mantener al lado). Si una `CptnTrainer.dll` antigua está junto a él, bórrala: una `.dll` junto al exe tiene prioridad sobre el trainer integrado.
 1. Ejecuta `CptnTrainer-Injector.exe`.
 2. Selecciona el proceso del juego en ejecución con las flechas.
 3. Pulsa `Enter` para inyectar el trainer.
@@ -393,7 +393,7 @@ El menú del trainer y los paneles superpuestos quedan excluidos de los métodos
 
 Un inyector simple y honesto:
 
-- Un solo archivo: el trainer está integrado en `CptnTrainer-Injector.exe` (unos 110 MB), así que no hay nada más que copiar, mover ni mantener junto.
+- Un solo archivo: el trainer está integrado en `CptnTrainer-Injector.exe` (unos 50 MB), así que no hay nada más que copiar, mover ni mantener junto.
 - Una `CptnTrainer.dll` dejada junto al exe se usa en lugar del trainer integrado (útil para probar una build); el log dice exactamente cuál se cargó, así que una copia obsoleta nunca pasa desapercibida. Bórrala para volver al trainer integrado.
 - Selecciona el proceso del juego en ejecución con `↑ / ↓`, pulsa `Enter` para inyectar.
 - Solo se listan las ventanas de aplicación visibles; los procesos de sistema y de fondo quedan excluidos.

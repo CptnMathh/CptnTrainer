@@ -22,14 +22,21 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::model::Id;
+use crate::privcrypto::{Place, Sealed};
 
-static PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/previews.bin"));
+/// The pack stays as it is in the module: a copy of it all was
+/// some 36 MB of memory for the whole session, hovered or not.
+fn pack() -> &'static Sealed {
+    static PACK: OnceLock<Sealed> = OnceLock::new();
+    PACK.get_or_init(|| Sealed::new(include_bytes!(concat!(env!("OUT_DIR"), "/previews.bin.enc"))))
+}
 
 struct Entry {
-    key: &'static str,
+    key: Box<str>,
     w: u16,
     h: u16,
-    data: &'static [u8],
+    at: Place,
+    len: usize,
 }
 
 /// One picture, inflated: `w`x`h` RGBA.
@@ -43,30 +50,28 @@ fn index() -> &'static [Entry] {
     static INDEX: OnceLock<Vec<Entry>> = OnceLock::new();
     INDEX.get_or_init(|| {
         let mut out = Vec::new();
-        let b = PACK;
-        if b.len() < 8 || &b[..4] != b"CPV1" {
+        let b = pack();
+        let Some((head, mut at)) = b.read(b.start(), 8) else { return out };
+        if &head[..4] != b"CPV1" {
             return out;
         }
-        let count = u32::from_le_bytes([b[4], b[5], b[6], b[7]]) as usize;
-        let mut at = 8;
+        let count = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
         for _ in 0..count {
-            let Some(&klen) = b.get(at) else { break };
-            let k0 = at + 1;
-            let k1 = k0 + klen as usize;
-            let Some(head) = b.get(k1..k1 + 8) else { break };
+            let Some((klen, next)) = b.read(at, 1) else { break };
+            let Some((key, next)) = b.read(next, klen[0] as usize) else { break };
+            let Some((head, data)) = b.read(next, 8) else { break };
             let (w, h) = (
                 u16::from_le_bytes([head[0], head[1]]),
                 u16::from_le_bytes([head[2], head[3]]),
             );
             let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
-            let (d0, d1) = (k1 + 8, k1 + 8 + len);
-            let (Ok(key), Some(data)) = (std::str::from_utf8(&b[k0..k1]), b.get(d0..d1)) else {
+            let (Ok(key), Some(next)) = (String::from_utf8(key), b.skip(data, len)) else {
                 break;
             };
-            out.push(Entry { key, w, h, data });
-            at = d1;
+            out.push(Entry { key: key.into(), w, h, at: data, len });
+            at = next;
         }
-        out.sort_by(|a, b| a.key.cmp(b.key));
+        out.sort_by(|a, b| a.key.cmp(&b.key));
         out
     })
 }
@@ -80,14 +85,14 @@ fn find(id: &str) -> Option<&'static Entry> {
         id
     };
     let idx = index();
-    if let Ok(i) = idx.binary_search_by(|e| e.key.cmp(id)) {
+    if let Ok(i) = idx.binary_search_by(|e| (*e.key).cmp(id)) {
         return Some(&idx[i]);
     }
     // The Spawn NPC catalogue rows mirror the Play-as catalogue: same
     // model, same face — the pictures live under the model key.
     if let Some(hex) = id.strip_prefix("people.spawnped_") {
         let alias = format!("people.model_{hex}");
-        if let Ok(i) = idx.binary_search_by(|e| e.key.cmp(alias.as_str())) {
+        if let Ok(i) = idx.binary_search_by(|e| (*e.key).cmp(alias.as_str())) {
             return Some(&idx[i]);
         }
     }
@@ -107,15 +112,16 @@ pub fn get(id: Id) -> Option<Arc<Picture>> {
     static LAST: Mutex<Vec<(&'static str, Arc<Picture>)>> = Mutex::new(Vec::new());
     let e = find(id)?;
     let mut last = LAST.lock().unwrap_or_else(|x| x.into_inner());
-    if let Some(i) = last.iter().position(|(k, _)| *k == e.key) {
+    if let Some(i) = last.iter().position(|(k, _)| **k == *e.key) {
         let kept = last.remove(i);
         let p = kept.1.clone();
         last.push(kept);
         return Some(p);
     }
     let (w, h) = (e.w as usize, e.h as usize);
+    let (data, _) = pack().read(e.at, e.len)?;
     let mut rgba = vec![0u8; w * h * 4];
-    let (out, rc) = zlib_rs::decompress_slice(&mut rgba, e.data, zlib_rs::InflateConfig::default());
+    let (out, rc) = zlib_rs::decompress_slice(&mut rgba, &data, zlib_rs::InflateConfig::default());
     if rc != zlib_rs::ReturnCode::Ok || out.len() != w * h * 4 {
         return None;
     }
@@ -123,7 +129,7 @@ pub fn get(id: Id) -> Option<Arc<Picture>> {
     if last.len() >= KEPT {
         last.remove(0);
     }
-    last.push((e.key, p.clone()));
+    last.push((&*e.key, p.clone()));
     Some(p)
 }
 
@@ -135,7 +141,7 @@ mod tests {
         let idx = super::index();
         assert!(idx.len() > 200, "{}", idx.len());
         assert!(idx.windows(2).all(|w| w[0].key < w[1].key));
-        let key = idx[0].key;
+        let key: &'static str = &idx[0].key;
         let p = super::get(key).expect("inflates");
         assert_eq!(p.rgba.len(), p.w * p.h * 4);
         assert!(!super::has("spawn.model.nope"));

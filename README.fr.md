@@ -82,7 +82,7 @@ Tous les écrans ci-dessous sont dessinés par le code du menu du trainer, sur u
 
 ## Vue d'ensemble
 
-CptnTrainer est un injecteur autonome — un seul `.exe` (environ 110 Mo) qui embarque le trainer, le charge dans un jeu en cours d'exécution et ouvre un menu complet directement dans le jeu.
+CptnTrainer est un injecteur autonome — un seul `.exe` (environ 50 Mo) qui embarque le trainer, le charge dans un jeu en cours d'exécution et ouvre un menu complet directement dans le jeu.
 
 - Aucun fichier du jeu à modifier.
 - L'injection ne modifie aucun fichier du jeu ; **Install** ajoute des fichiers dans le dossier du runner uniquement, et **Uninstall** les retire.
@@ -94,7 +94,7 @@ CptnTrainer est un injecteur autonome — un seul `.exe` (environ 110 Mo) qui em
 
 ## Utilisation
 
-0. Placez `CptnTrainer-Injector.exe` où vous voulez — c'est le seul fichier nécessaire (environ 110 Mo : le trainer est intégré, aucune `.dll` séparée à télécharger ni à garder à côté). Si une ancienne `CptnTrainer.dll` traîne à côté, supprimez-la : une `.dll` à côté de l'exe prend le pas sur le trainer intégré.
+0. Placez `CptnTrainer-Injector.exe` où vous voulez — c'est le seul fichier nécessaire (environ 50 Mo : le trainer est intégré, aucune `.dll` séparée à télécharger ni à garder à côté). Si une ancienne `CptnTrainer.dll` traîne à côté, supprimez-la : une `.dll` à côté de l'exe prend le pas sur le trainer intégré.
 1. Lancez `CptnTrainer-Injector.exe`.
 2. Sélectionnez le processus du jeu en cours avec les flèches.
 3. Appuyez sur `Entrée` pour injecter le trainer.
@@ -393,7 +393,7 @@ Le menu du trainer et les panneaux sont exclus des méthodes de capture d'écran
 
 Un injecteur simple et honnête :
 
-- Un seul fichier : le trainer est intégré dans `CptnTrainer-Injector.exe` (environ 110 Mo), rien d'autre à copier, déplacer ou garder ensemble.
+- Un seul fichier : le trainer est intégré dans `CptnTrainer-Injector.exe` (environ 50 Mo), rien d'autre à copier, déplacer ou garder ensemble.
 - Une `CptnTrainer.dll` laissée à côté de l'exe est utilisée à la place du trainer intégré (pratique pour tester une build) ; le log dit exactement laquelle a été chargée, une copie périmée ne passe donc jamais inaperçue. Supprimez-la pour revenir au trainer intégré.
 - Sélectionnez le processus du jeu avec `↑ / ↓`, `Entrée` pour injecter.
 - Seules les fenêtres d'application visibles sont listées ; les processus système et d'arrière-plan sont exclus.
