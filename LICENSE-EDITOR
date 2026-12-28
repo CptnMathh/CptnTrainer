@@ -1,0 +1,51 @@
+CptnTrainer Editor License - ALL RIGHTS RESERVED
+Copyright (C) 2025-2026 CptnMath. All rights reserved.
+https://github.com/CptnMathh/CptnTrainer
+
+1. WHAT IS COVERED ("the Editor")
+   The Editor Mode of CptnTrainer: its sources, which are not published
+   (under CptnTrainer-src/Trainer src/CptnTrainer-menu/src/ : spooner.rs,
+   spooner/, scenes.rs, race.rs, thumbs.rs, game/objects_data.inc,
+   game/actions/editor_game.rs, game/actions/editor_tools.rs), the Editor as
+   built into any released binary, and its code in any older copy of this
+   repository that carries this license.
+
+2. NOT OPEN SOURCE
+   The Editor is proprietary. It is not licensed under the GNU AGPL or any
+   other open-source license; the LICENSE file of this repository does not
+   apply to it.
+
+3. NOT PERMITTED without CptnMath's prior written consent
+   To copy, reproduce, modify, adapt, translate, port, decompile, merge,
+   publish, distribute, sublicense, sell or rent the Editor; to extract it,
+   or to export or import it into another project; to make a work derived
+   from it; in whole or in part, by hand or with any tool.
+
+4. PERMITTED
+   To read the source on GitHub (and what GitHub's own terms of service
+   allow on a public repository); to use official releases published by
+   CptnMath, and to build the unmodified source for your own personal use.
+   Creations you make with the Editor (your scenes and races) are yours.
+
+5. ARTIFICIAL INTELLIGENCE, TEXT AND DATA MINING
+   No license is given to use the Editor to train, fine-tune, evaluate or
+   feed artificial-intelligence models, nor for text and data mining. This
+   is an express reservation of rights, including under Article 4(3) of
+   Directive (EU) 2019/790.
+
+6. CONTRIBUTIONS
+   A contribution to the Editor is accepted only from an author who agrees
+   that CptnMath may use and license it on any terms, this one included.
+
+7. THIRD PARTIES AND EARLIER VERSIONS
+   Parts that come from other projects keep their own license and notices
+   (THIRD_PARTY_NOTICES.md). Versions of these files published under the
+   AGPL before this license remain under the AGPL as published.
+
+The Editor is provided "as is", without warranty of any kind.
+
+---------------------------------------------------------------------------
+RESUME EN FRANCAIS : TOUS DROITS RESERVES. Le mode Editeur n'est pas libre.
+Il est interdit de le copier, le modifier, l'extraire, le reprendre ou
+l'importer dans un autre projet, et de l'utiliser pour entrainer une IA,
+sans l'accord ecrit de CptnMath. (Le texte anglais ci-dessus fait foi.)

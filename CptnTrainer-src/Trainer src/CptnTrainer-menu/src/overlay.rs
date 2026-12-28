@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The overlay's draw list (`Cmd`) and the painter that turns it into a picture: what the Emote
+//! Wheel, the HUDs, the Editor Mode and mods draw on top of the game.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -35,13 +38,23 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// Pointer-compared RGBA buffer so static/cached sprites never force repaints.
+#[derive(Clone, Debug)]
+pub struct SpriteData(pub Arc<Vec<u8>>);
+
+impl PartialEq for SpriteData {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 use crate::app::{Frame, height, system_fonts};
 use crate::font::{Atlas, Face, FontSource};
 use crate::knobs;
 use crate::paint::{Canvas, Colour, Layers};
 
 /// Draw commands kept per frame at most; the rest are dropped.
-pub const MAX_COMMANDS: usize = 1024;
+pub const MAX_COMMANDS: usize = 4096;
 /// The picture's largest size, in pixels (an 8-bit 4K picture and a bit more).
 const MAX_W: i32 = 4096;
 const MAX_H: i32 = 2304;
@@ -50,7 +63,7 @@ pub const DEFAULT_SIZE: f32 = 20.0;
 const MIN_SIZE: f32 = 6.0;
 const MAX_SIZE: f32 = 200.0;
 /// Sizes kept as glyph atlases at once.
-const ATLASES: usize = 12;
+const ATLASES: usize = 24;
 
 /// One thing to draw. Colours are straight RGBA.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +97,36 @@ pub enum Cmd {
         radius: f32,
         colour: Colour,
     },
+    Sprite {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        src_w: u32,
+        src_h: u32,
+        alpha: u8,
+        pixels: SpriteData,
+    },
+    /// `text` in a box `w` wide whose top-left corner is (`x`, `y`):
+    /// aligned left (0), centred (1) or right (2), cut with "…" when it
+    /// does not fit.
+    Label {
+        x: f32,
+        y: f32,
+        w: f32,
+        text: String,
+        size: f32,
+        colour: Colour,
+        align: u8,
+    },
+    /// One of the trainer's own glyphs, `size` square, centred on (`x`, `y`).
+    Icon {
+        x: f32,
+        y: f32,
+        size: f32,
+        icon: crate::vector::Icon,
+        colour: Colour,
+    },
 }
 
 /// Paints draw lists; keeps the glyph atlases of the sizes it has met.
@@ -104,6 +147,14 @@ impl Painter {
             source,
             atlases: HashMap::new(),
         }
+    }
+
+    /// The width of `text` at `size` units, in units, for a picture whose
+    /// scale is `scale`: for the layouts that wrap their own lines.
+    pub(crate) fn width(&mut self, text: &str, size: f32, scale: f32) -> f32 {
+        let scale = if scale.is_finite() { scale.clamp(0.25, 8.0) } else { 1.0 };
+        let px = (size.clamp(MIN_SIZE, MAX_SIZE) * scale).round().max(6.0) as u32;
+        self.atlas(px).measure(text) as f32 / scale
     }
 
     fn atlas(&mut self, px: u32) -> &Atlas {
@@ -147,6 +198,21 @@ impl Painter {
                     let (x0, y0) = (int(*x), int(*y));
                     (x0, y0, x0 + w, y0 + h, ascent)
                 }
+                Cmd::Label { x, y, w, text, size, colour, align } => {
+                    if colour[3] == 0 || text.is_empty() || !(*w > 0.0) {
+                        continue;
+                    }
+                    let atlas = self.atlas(px_of(*size));
+                    let room = int(*w).max(1);
+                    let (_, width) = fit(atlas, text, room);
+                    let shift = match align {
+                        1 => (room - width) / 2,
+                        2 => room - width,
+                        _ => 0,
+                    };
+                    let (x0, y0) = (int(*x) + shift, int(*y));
+                    (x0, y0, x0 + width.max(1), y0 + atlas.height(), atlas.ascent)
+                }
                 Cmd::Rect { x, y, w, h, colour } => {
                     if colour[3] == 0 || !(*w > 0.0 && *h > 0.0) {
                         continue;
@@ -187,6 +253,21 @@ impl Painter {
                         0,
                     )
                 }
+                Cmd::Sprite { x, y, w, h, alpha, .. } => {
+                    if *alpha == 0 || !(*w > 0.0 && *h > 0.0) {
+                        continue;
+                    }
+                    let (x0, y0) = (int(*x), int(*y));
+                    (x0, y0, x0 + int(*w).max(1) + 1, y0 + int(*h).max(1) + 1, 0)
+                }
+                Cmd::Icon { x, y, size, colour, .. } => {
+                    if colour[3] == 0 || !(*size > 0.0) {
+                        continue;
+                    }
+                    let half = int(*size / 2.0) + 3;
+                    let (cx, cy) = (int(*x), int(*y));
+                    (cx - half, cy - half, cx + half + 1, cy + half + 1, 0)
+                }
             });
         }
         // The union of what is drawn, kept on the picture (no negative
@@ -221,6 +302,17 @@ impl Painter {
                     };
                     let atlas = self.atlas(px_of(*size));
                     canvas.text(atlas, a - x0, b - y0 + ascent, text, *colour);
+                }
+                Cmd::Label { w, text, size, colour, .. } => {
+                    if colour[3] == 0 || text.is_empty() || !(*w > 0.0) {
+                        continue;
+                    }
+                    let Some(&(a, b, _, _, ascent)) = at.next() else {
+                        break;
+                    };
+                    let atlas = self.atlas(px_of(*size));
+                    let (shown, _) = fit(atlas, text, int(*w).max(1));
+                    canvas.text(atlas, a - x0, b - y0 + ascent, &shown, *colour);
                 }
                 Cmd::Rect { w, h, colour, .. } => {
                     if colour[3] == 0 || !(*w > 0.0 && *h > 0.0) {
@@ -268,6 +360,37 @@ impl Painter {
                     );
                     let _ = (a, b);
                 }
+                Cmd::Sprite { x, y, w, h, src_w, src_h, alpha, pixels } => {
+                    if *alpha == 0 || !(*w > 0.0 && *h > 0.0) {
+                        continue;
+                    }
+                    let Some(_) = at.next() else { break; };
+                    canvas.blit_rgba(
+                        int(*x) - x0,
+                        int(*y) - y0,
+                        int(*w).max(1),
+                        int(*h).max(1),
+                        *src_w,
+                        *src_h,
+                        *alpha,
+                        &pixels.0,
+                    );
+                }
+                Cmd::Icon { x, y, size, icon, colour } => {
+                    if colour[3] == 0 || !(*size > 0.0) {
+                        continue;
+                    }
+                    let Some(_) = at.next() else { break; };
+                    let side = (*size * scale).clamp(4.0, 512.0);
+                    canvas.vector(
+                        *icon,
+                        *x * scale - x0 as f32,
+                        *y * scale - y0 as f32,
+                        side,
+                        (side / 12.0).max(1.2),
+                        *colour,
+                    );
+                }
             }
         }
         // There is no highlight band here: both layers share the same
@@ -285,6 +408,36 @@ impl Painter {
             },
         })
     }
+}
+
+/// `text` cut with "…" to fit `room` pixels, and its width.
+fn fit<'a>(atlas: &Atlas, text: &'a str, room: i32) -> (std::borrow::Cow<'a, str>, i32) {
+    let width = atlas.measure(text);
+    if width <= room {
+        return (text.into(), width);
+    }
+    // Joined letters do not add up one by one: measure each cut whole.
+    if crate::rtl::needed(text) {
+        for (end, _) in text.char_indices().rev() {
+            let cut = format!("{}…", text[..end].trim_end());
+            let width = atlas.measure(&cut);
+            if width <= room || end == 0 {
+                return (cut.into(), width);
+            }
+        }
+    }
+    let dots = atlas.advance('…');
+    let mut used = dots;
+    let mut end = 0;
+    for (i, c) in text.char_indices() {
+        let next = used + atlas.advance(c);
+        if next > room {
+            break;
+        }
+        used = next;
+        end = i + c.len_utf8();
+    }
+    (format!("{}…", text[..end].trim_end()).into(), used)
 }
 
 /// The newest picture of the overlay and its number.
@@ -328,9 +481,13 @@ fn publish_with(cmds: &[Cmd], height: u32, source: impl FnOnce() -> Box<dyn Font
     }
     let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
     let painter = painter.get_or_insert_with(|| Painter::new(source()));
-    let painted = painter
-        .paint(cmds, height.max(1) as f32 / 1080.0)
-        .map(|p| (Arc::new(p.layers), p.origin));
+    // A panic while painting must not leave the last picture frozen over
+    // the game: nothing is shown until the list changes.
+    let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        painter.paint(cmds, height.max(1) as f32 / 1080.0)
+    }))
+    .unwrap_or_default()
+    .map(|p| (Arc::new(p.layers), p.origin));
     now.from = Some((cmds.to_vec(), height));
     now.version += 1;
     let seen = painted.is_some();
@@ -436,6 +593,17 @@ mod tests {
         // Partly off: what is on it.
         let p = painter.paint(&[rect(-5.0, -5.0, 10.0, 10.0)], 1.0).unwrap();
         assert_eq!((p.origin, p.layers.width, p.layers.height), ((0, 0), 5, 5));
+    }
+
+    #[test]
+    fn a_rounded_box_off_the_side_of_the_picture_is_left_out() {
+        // The editor's handles follow objects that leave the screen.
+        let mut painter = Painter::new(Box::new(Dots));
+        let round = |x: f32| Cmd::RoundRect { x, y: 2.0, w: 16.0, h: 16.0, radius: 3.0, colour: [255; 4] };
+        let seen = rect(0.0, 0.0, 100.0, 40.0);
+        for x in [-900.0, -40.0, -18.0, -17.0, -16.0, 5000.0, 1e9] {
+            assert!(painter.paint(&[seen.clone(), round(x)], 1.0).is_some(), "{x}");
+        }
     }
 
     #[test]

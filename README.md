@@ -24,6 +24,33 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 
 </div>
 
+## Presentation
+
+Every screen below is drawn by the trainer's own menu code, on a stand-in backdrop.
+
+![hero](docs/presentation/01-hero.jpg)
+
+![four menus](docs/presentation/02-four-menus.jpg)
+
+![colour themes](docs/presentation/03-colour-themes.jpg)
+
+![classic themes](docs/presentation/04-classic-themes.jpg)
+
+![player and vehicle](docs/presentation/05-player-and-vehicle.jpg)
+
+![world and sandbox](docs/presentation/06-world-and-sandbox.jpg)
+
+![editor](docs/presentation/07-editor.jpg)
+
+![editor tools](docs/presentation/08-editor-tools.jpg)
+
+<details>
+<summary><b>Full feature list, A to Z</b></summary>
+
+![all features A to Z](docs/presentation/09-all-features-a-z.jpg)
+
+</details>
+
 # PROJECT IS NOW OPEN SOURCES, MAKE IT TOGETHER !!
 > [!WARNING]
 > For all merge request keep in mind : 
@@ -44,31 +71,36 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
   - [Vehicle](#vehicle)
   - [Teleport](#teleport)
   - [World](#world)
+  - [Mod Shop](#mod-shop)
+  - [Editor Mode](#editor-mode)
+  - [Sandbox](#sandbox)
+  - [Emotes](#emotes)
   - [Overlay Panels](#overlay-panels)
   - [Injector](#injector)
 - [Status](#status)
+- [Credits](#credits)
 - [Feedback](#feedback)
 
 ---
 
 ## Overview
 
-CptnTrainer is a standalone injector that loads a trainer DLL into a running `.exe` and opens a full menu directly inside the game.
+CptnTrainer is a standalone injector — a single `.exe` (about 110 MB) that carries the trainer inside it, loads it into a running game and opens a full menu directly inside the game.
 
 - No game files to modify.
-- No game folder touched.
+- Injecting changes no file of the game; **Install** adds files to the runner's folder only, and **Uninstall** removes them.
 - No traditional installation required.
 - Settings, saved positions and logs stored separately.
-- Full menu in **English, French, Spanish, Turkish, Simplified Chinese and Traditional Chinese**.
+- Full menu in **English, French, Spanish, Turkish, Simplified Chinese, Traditional Chinese, German, Portuguese, Russian and Arabic**.
 
 ---
 
 ## Usage
 
-0. Put `CptnTrainer-Injector.exe` and `CptnTrainer.dll` in the same folder — any folder, they just have to stay together. The DLL sitting next to the injector is always the one injected (the injector also carries a fallback copy inside itself, used only when no DLL sits beside it).
+0. Put `CptnTrainer-Injector.exe` anywhere you like — it is the only file you need (about 110 MB: the trainer is built into it, there is no separate `.dll` to download or keep beside it). If an older `CptnTrainer.dll` lies next to it, delete it: a `.dll` beside the exe wins over the built-in trainer.
 1. Run `CptnTrainer-Injector.exe`.
 2. Select the running game process using the arrow keys.
-3. Press `Enter` to inject `CptnTrainer.dll`.
+3. Press `Enter` to inject the trainer.
 4. Open the in-game menu:
 
 | Device | Input |
@@ -82,6 +114,10 @@ CptnTrainer is a standalone injector that loads a trainer DLL into a running `.e
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Settings live in `CptnTrainer-Setting.toml` — a structured, hand-editable TOML file with typed values and sections. Writes are atomic (a crash mid-save can never truncate it), a corrupted file is set aside as a backup instead of being lost, and flat `key=value` files from older versions migrate automatically on first launch — nothing is lost.
+
+### Install (load at every start, needed for mods)
+
+In the injector's **Install** tab, press Install and pick the runner's folder (the one holding its launcher, `larp.exe` or `vodka.exe`). Close the game first. After an update, press it again. Mods that change textures need this: injecting into a running game is too late for them. **Uninstall** removes what was added; your mods stay.
 
 ---
 
@@ -113,17 +149,17 @@ A reorganized menu designed around frequently used features:
 Navigation, every way you like:
 
 - **Keyboard** — arrow keys, Enter, Backspace and Delete.
-- **Gamepad** — D-pad and A/B, `Y` for favourites, `RB + A` to open/close.
+- **Gamepad** — D-pad and A/B, right-stick click for favourites, `RB + A` to open/close.
 - **Mouse** — full support: hover, click, wheel scrolling, sliders. Clicks meant for your other windows pass through normally — the trainer never traps your cursor.
 
 Built-in tools:
 
 - **Search** — `Ctrl+F` searches every cheat, vehicle, weapon and place from anywhere.
-- **Favourites** — star any row with `F3`, `F`, the pad's `Y` or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
-- **Three layouts** — the classic list, the icon-rail style made for the pad, and the PC panel (columns, sliders, mouse-first).
+- **Favourites** — star any row with `H`, the pad's right-stick click or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
+- **Four layouts** — **Nexus** (the default: a large panel with a sidebar, preview pictures, catalogue grids, sliders and a detail card, fully usable with mouse, keyboard or pad), **Old** (the classic list), **Horizon** (no window: tabs across the screen, rows hung below the chosen one and a detail card, made for the pad — `LB`/`RB` or `PgUp`/`PgDn` change tab) and **New** (the PC panel). Pick one in `Settings → Menu look → Visual`.
 - **Deep customization** — colour themes, menu size, row density, opacity, banner, toggle style, and a picture-size slider (50–300%) with a live preview.
 - **High-definition pictures** — vehicles, weapons, NPC portraits and animals rendered from full-resolution sources, sharp even at large sizes.
-- **Six languages** — the entire menu (pages, buttons, toggles, help texts, choice values) in English, French, Spanish, Turkish, Simplified Chinese and Traditional Chinese. Icons never change with the language.
+- **Ten languages** — the entire menu (pages, buttons, toggles, help texts, choice values) in English, French, Spanish, Turkish, Simplified Chinese, Traditional Chinese, German, Portuguese, Russian and Arabic. Icons never change with the language.
 - While the menu is open, the game receives nothing — keyboard, mouse and controller inputs are all filtered out (the pad is masked right at the point where the game merges every controller source, so XInput, SDL and native-HID pads are covered alike), while clicks and keys meant for your other applications keep working.
 - **Discord Rich Presence** — shows the game in your Discord status: who you play, on foot or driving what, the in-game time. On by default, one toggle in Settings, needs the Discord app running.
 - **No input tax** — input filtering and the hook scans are engineered for zero micro-stutter: nothing heavy runs on the rendering path, and the mouse is never routed through the trainer while you play.
@@ -194,6 +230,7 @@ A complete weapon management system covering the game's full catalog, organized 
 - Ammunition options.
 - Weapon damage options.
 - **One-hit kills** — everything you hit dies at once: the damage numbers pushed past every health pool, alongside the gentler damage multiplier.
+- **Give all / Refill all / Remove all** — bulk arsenal actions: the whole catalog granted progressively, ammunition topped up on everything you carry, or the inventory emptied in one press.
 
 ### Vehicle
 
@@ -210,6 +247,7 @@ A complete weapon management system covering the game's full catalog, organized 
 Vehicles spawn approximately 4 meters in front of the player, on the ground, for supported cars, bikes and motorcycles. Other vehicle types retain their native spawning behaviour.
 
 - **Performance ratings** — under the vehicle preview, the Speed / Acceleration / Grip / Braking ratings out of 10 (from the community-tuned [Palmshift](https://github.com/Piixell/Palmshift) data), shown only for the vehicles the data covers — an unknown rating simply leaves its row out.
+- **Special & Standout** — 282 story, gang, mission and unique custom builds in five categories: the vehicle spawns with its special kit, parts and livery already on.
 
 #### Vehicle Mods
 
@@ -227,6 +265,7 @@ Everything for your ride in one submenu:
 - **Brake power** — the brakes bite harder: Stock / x2 / x3 / Instant, the deceleration scaled per frame.
 - **Weightless, No collision, Opacity, Steering bias** — the physics toggles: a floating car, a ghost car, a transparent one, or one that pulls to one side.
 - **Spawn inside** — after a vehicle spawns you are put straight into the driver's seat.
+- **Summon last vehicle** — your last driven vehicle teleports in front of you, settling on its wheels. **Hop into nearest vehicle** — straight into the driver's seat of the closest one within 100 m. **Dirt level & Lock doors** — the care controls: how filthy the car looks, and whether its doors stay locked.
 
 ### Teleport
 
@@ -276,6 +315,28 @@ Found in `Vehicle → Mod Shop` — the port of Kerosene's research, driven thro
 - **Factory Versions** — police, taxi, coast guard, military, lifeguard and special versions: the game builds them from presets (a police Lowline is the plain model on its police kit), and the shop applies them to the car you're in — 3,344 factory presets over 327 models, the service ones by name. The rare preset that would leave the car without a body is watched and the body put back on.
 - **Parts for This Vehicle** — every part the model's other versions carry (light bars, push bars, service liveries…) joins the slot's list automatically, fitted like any other part.
 
+### Editor Mode
+
+**Editor Mode** (`World → Editor Mode`): a full scene editor laid out like a game engine's, driven by mouse and keyboard (AZERTY or QWERTY) or by a pad.
+
+- **Toolbar and menus** — Scene, Edit, View, Race, Options and Help; hand / move / rotate tools, world or object handles, snapping and step size; right-click menus, drag and drop, resizable panels.
+- **Hierarchy** — every object of the scene with a filter, show/hide, lock, multi-selection with `Ctrl + click`, names (`F2`) and groups (`Ctrl + G`).
+- **Inspector** — editable position and rotation, visible / frozen / collision / locked switches, copies in a row, a circle or a square, align, space evenly, random turn.
+- **Library** — 4,760 objects by category, plus vehicles, characters and animals, with search, favourites and recently used; preview in the world on hover; replace the selection with another model.
+- **Thumbnails** — taken from the game's own picture once per object, one at a time while you are idle, then kept in `%LOCALAPPDATA%\victory\CptnTrainer\thumbnails`. `Options → Thumbnails` downloads the published pack, imports one or exports yours.
+- **Editing** — undo / redo, copy, cut and paste of objects, copy and paste of position and rotation, drop to ground, up to 300 objects.
+- **Props already in the world** can be selected, moved, turned, frozen, hidden and put back. Only objects with their own entity: buildings and fixed scenery cannot be picked.
+- **Scenes** — save, automatic backup, rename, import, export and copy through the clipboard, including your changes to the game's props. Save a selection as a prefab and drop it anywhere with **Add here**.
+- **Race** — place a start and checkpoints, then drive the course.
+- **Options** — your own shortcuts, AZERTY / QWERTY, language.
+- **Test** or **Play from here** leaves the editor to try your scene. Press `H` in the editor for every control.
+
+### Mods
+
+- `Spawn vehicle → Mod vehicles`: appears when modded vehicles are found, one button each. `Spawn vehicle → Type a model name` spawns any model by name.
+- CptnTrainer works alongside [VISE](https://github.com/letilav0/VISE) but does not include it: install VISE on its own for mods that need it. The trainer only reads the mods' files and never switches them off.
+- VISE's own menu (`vise-menu.asi`) clashes with CptnTrainer, so it is moved to `plugins\.disabled`; Uninstall puts it back.
+
 ### Sandbox
 
 Found in `Fun → Sandbox` — the physics toys, built on one core: the peds and vehicles around you are scanned on the game's own pools, and pushed with the game's own impulse native (mass-scaled, so one strength number moves a person and a truck alike).
@@ -295,8 +356,21 @@ Found in `Fun → Sandbox` — the physics toys, built on one core: the peds and
 - **Ejector seat** — out of the vehicle and straight up.
 - **Fire trail** — fires behind you as you move.
 - **Ignition touch** — people you brush against catch fire.
+- **Money Gun**: cash drops where your shots land — the spooner-loot props that pay when picked up. **Ground Slam**: in the air on foot, straight down fast, and everything around the landing is thrown away, no fall damage.
+- **Slingshot gun**: what you shoot is thrown the way you look. **Teleport gun**: a shot takes you to what it hits, once a second.
+- **Car rain / Ped rain**: vehicles and people fall out of the sky around you — thirty kept each. **Zombie mode**: half the people around turn, fists only, after the nearest unturned and you. **Vehicle gun**: every shot fires a vehicle the way you look. **Vehicle stunts**: dash forward, big jump and side jump — Menyoo's own kicks.
 
 The toys do not start by themselves after a restart (only the chosen fun-gun mode is remembered) — like the other menus, the destructive ones are opt-in every session.
+
+### Emotes
+
+Found in `Fun → Emote Wheel` — a full emote suite ported from [VI-Emotes](https://github.com/skicarver522/VI-Emotes), driven by a native skeletal pose engine:
+
+- **Emote Wheel** — your favorites on eight tiles, GTA-style (RB + B on a controller, Z on keyboard; Y or Tab switches to all emotes): 115 core emotes bundled in, ready out of the box.
+- **Emotes Locker** — the browser: every emote with its preview, favorites a click away.
+- **Party Mode** — nearby NPCs dance in sync with you; radius and headcount your choice.
+- **Emote music** — every emote's own track, intro and loop.
+- **Full Emotes Pack** — an optional in-menu download (with a progress bar at the bottom right, even with the menu closed) adds the community pack (1,391 emotes) on top of the bundled ones.
 
 ### Overlay Panels
 
@@ -306,8 +380,9 @@ Found in `Settings → Overlay`:
 |---|---|
 | **FPS** | Real in-game frame rate, plus frame-generation rate while generation is active. |
 | **CptnTrainer Details** | CPU, GPU and RAM usage, GPU 3D load and VRAM, console and build information, upscaler, frame-generation and ray-tracing state, window resolution and panel performance cost. |
+| **Trainer Perf** | What the trainer costs: milliseconds and share of each frame, FPS, a 30-second graph, each part of the work, its own threads, caught errors. On the right of the picture. |
 | **Speedometer** | A responsive speed bar while driving. |
-| **Logs** | Writes `CptnTrainer.log` while enabled. |
+| **Logs** | Writes `CptnTrainer.log` while enabled: the last four sessions, each with a size limit. |
 | **Save Screenshot** | Captures the next frame as a PNG, without the trainer menu. |
 
 The Details panel automatically adjusts to its content and is always rendered underneath the main menu.
@@ -318,8 +393,8 @@ The trainer menu and overlay panels are excluded from supported screen-capture m
 
 A plain, honest injector:
 
-- Reads `CptnTrainer.dll` from its own folder, wherever that folder is — move the pair anywhere, they just stay together. The DLL sitting next to the injector is always the one injected.
-- Carries a fallback copy of the DLL inside itself: if no DLL sits beside it, the embedded one is staged next to the log and used — the game never gets a silent stale copy, the log says exactly what was loaded.
+- One file only: the trainer is embedded in `CptnTrainer-Injector.exe` (about 110 MB), so there is nothing else to copy, move or keep together.
+- A `CptnTrainer.dll` left beside the exe is used instead of the built-in trainer (handy to test a build); the log says exactly which one was loaded, so a stale copy never goes unnoticed. Delete it to go back to the built-in trainer.
 - Select the running game process using `↑ / ↓`, press `Enter` to inject.
 - Only visible application windows are listed; system and background processes are excluded.
 - Double-injection protection — refuses to inject twice into the same process, or into a second process while one already runs the trainer.
@@ -342,6 +417,35 @@ A plain, honest injector:
 - The **DualSens Controller** backend is newly shipped — if your PlayStation pad stays silent in that mode, please report it (see below), it helps more than anything.
 
 ---
+
+## Credits
+
+CptnTrainer builds on the work of:
+
+- **[SPIN0ZAi](https://github.com/SPIN0ZAi)** — the Special & Standout vehicles ([#33](../../pull/33)), the vehicle summon & care controls ([#39](../../pull/39)), the weapon arsenal bulk actions ([#40](../../pull/40)), the whole emote suite: wheel, locker, party mode and Fortnite HUD ([#41](../../pull/41)), injection into elevated games ([#47](../../pull/47)), running alongside ViceHook ([#49](../../pull/49)) and the Tequila port ([#59](../../pull/59)).
+- **[bugycugy](https://github.com/bugycugy)** (Buğra Çağlar) — the Turkish language ([#20](../../pull/20), [#44](../../pull/44), [#63](../../pull/63)).
+- **[zamblas](https://github.com/zamblas)** (André Pereira) — repository hygiene and reproducible builds ([#43](../../pull/43)).
+- **[woshicaidan](https://github.com/woshicaidan)** — Simplified and Traditional Chinese ([#16](../../pull/16), [#45](../../pull/45)).
+- **[VI-Emotes](https://github.com/skicarver522/VI-Emotes)** — the emote engine and pose format the emote suite is ported from (MIT).
+- **[Kerosene](https://github.com/ACDevkit/Kerosene)** — the mod shop research and the object creation the Editor Mode is ported from.
+- **[Save Garage](https://github.com/NotHGM/save-garage) & [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — the verified special-vehicle preset data (GPL-3.0).
+- **[Palmshift](https://github.com/Piixell/Palmshift)** — the community-tuned vehicle performance ratings.
+
+## Build from source
+
+Run `CptnTrainer-src\BUILD ALL.cmd` on Windows (Rust MSVC, Git, Visual Studio C++ and CMake tools). Details in [CONTRIBUTING](CONTRIBUTING.md) and [ARCHITECTURE](ARCHITECTURE.md).
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## License
+
+[GNU AGPL v3 with additional attribution terms](LICENSE).
+
+**Except the Editor Mode: it is proprietary, all rights reserved** ([Editor License](LICENSE-EDITOR)). It may not be copied, modified, reused or imported into another project without CptnMath's written consent. Work from other projects keeps its own license ([third-party notices](THIRD_PARTY_NOTICES.md)).
+
+The sources of the Editor Mode and of the Nexus and Horizon layouts are not in this repository: a build made from it has the Old and New layouts and no Editor Mode.
 
 ## Feedback
 

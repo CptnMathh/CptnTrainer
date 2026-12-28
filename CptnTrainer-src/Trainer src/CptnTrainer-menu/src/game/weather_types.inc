@@ -1,3 +1,8 @@
+// Part of CptnTrainer - distributed under the GNU Affero General Public
+// License v3 with additional terms (LICENSE at the repository root). What
+// this file takes from another project keeps that project's license:
+// see THIRD_PARTY_NOTICES.md.
+
 // Every extended weather type of GTA VI 1.0.2.1 beyond the main 33
 // (data/levels/americas/weather.xml, 168 WeatherTypes, less the main list,
 // OVERCAST and HAIL which the remap table redirects, and CALIBRATION which

@@ -12,7 +12,7 @@ description = "The MFReadWrite.dll the injector's Install drops beside the title
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.88"
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-only"
 publish = false
 
 # Standalone project: not part of the parent workspace.

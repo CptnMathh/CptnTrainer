@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The menu tree: every page and item with its id, label and help text. This is where a row is
+//! added (its translation goes in `lang`, what it does in `game::actions`).
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -146,7 +149,11 @@ const WX_MORE: usize = BODY_GROUP_FIRST + crate::game::bodyshape::GROUPS;
 const WX_GROUP_FIRST: usize = WX_MORE + 1;
 /// Fun > Sandbox: the physics toys.
 const SANDBOX: usize = WX_GROUP_FIRST + 6;
-pub const MODS: usize = SANDBOX + 1;
+/// Spawn vehicle > Special & Standout: the root page and its five category pages.
+const SPAWN_SPECIAL: usize = SANDBOX + 1;
+const SPAWN_SPECIAL_FIRST: usize = SPAWN_SPECIAL + 1;
+const EMOTE_HUD: usize = SPAWN_SPECIAL_FIRST + 5;
+pub const MODS: usize = EMOTE_HUD + 1;
 
 /// The weapon catalog's category names, in `weapon_catalog.inc` order.
 const WPN_CATS: [&str; WPN_PAGES] = [
@@ -178,8 +185,8 @@ fn weapon_pages() -> &'static [Vec<Item>] {
             if category >= pages.len() {
                 continue;
             }
-            let id: &'static str = Box::leak(format!("gm.weapon_{hash:08X}").into_boxed_str());
-            let label: &'static str = Box::leak(name.to_string().into_boxed_str());
+            let id: &'static str = leak(format!("gm.weapon_{hash:08X}"));
+            let label: &'static str = leak(name.to_string());
             pages[category].push(Item::new(
                 id,
                 label,
@@ -200,7 +207,7 @@ fn body_pages() -> &'static [Vec<Item>] {
         let mut pages = vec![Vec::new(); crate::game::bodyshape::GROUPS];
         for c in crate::game::bodyshape::CONTROLS.iter() {
             let id: &'static str =
-                Box::leak(format!("player.bodyctl.{}", c.key).into_boxed_str());
+                leak(format!("player.bodyctl.{}", c.key));
             pages[c.group as usize].push(Item::new(
                 id,
                 c.label,
@@ -246,14 +253,14 @@ fn ped_catalog_pages(play: bool) -> &'static [Vec<Item>] {
                     .filter(|model| model.category == category)
                     .map(|model| {
                         let pretty: &'static str =
-                            Box::leak(npc_label(model.name, true).into_boxed_str());
+                            leak(npc_label(model.name, true));
                         let (id_prefix, help) = if play {
                             ("people.model_", "Play as this model. The title checks it before loading.")
                         } else {
                             ("people.spawnped_", "Spawn this model nearby as a plain person. The title checks it before loading.")
                         };
                         Item::new(
-                            Box::leak(format!("{id_prefix}{:016X}", model.key).into_boxed_str()),
+                            leak(format!("{id_prefix}{:016X}", model.key)),
                             pretty,
                             help,
                             Kind::Action,
@@ -306,7 +313,7 @@ const DENSITY_NAMES: [&str; 7] = [
     "x2",
 ];
 const GRAVITY_NAMES: [&str; 4] = ["Normal", "Low", "Very Low", "None"];
-const SBX_GUN_NAMES: [&str; 5] = ["Off", "Freeze", "Gravity", "Ragdoll", "Delete"];
+const SBX_GUN_NAMES: [&str; 9] = ["Off", "Freeze", "Gravity", "Ragdoll", "Delete", "Money", "Slingshot", "Teleport", "Vehicle"];
 const SEA_NAMES: [&str; 9] = [
     "Normal",
     "+2 m",
@@ -327,12 +334,23 @@ const SNOW_NAMES: [&str; 6] = [
     "Blizzard",
 ];
 
-const LAYOUTS: [&str; 3] = ["Base", "New Controller", "New PC"];
+#[cfg(visuals)]
+const LAYOUTS: [&str; 4] = ["Old", "Horizon", "New", "Nexus"];
+#[cfg(not(visuals))]
+const LAYOUTS: [&str; 2] = ["Old", "New"];
+#[cfg(visuals)]
+const LAYOUTS_HELP: &str = "The menu's arrangement: Old (the classic list), Horizon (tabs across the screen, made for the pad), New (the PC panel), or Nexus — a large panel with pictures, for mouse, keys and pad.";
+#[cfg(not(visuals))]
+const LAYOUTS_HELP: &str = "The menu's arrangement: Old (the classic list) or New (the PC panel).";
 const TOGGLE_STYLES: [&str; 2] = ["ON / OFF", "CheckBox"];
 const PALETTES: [&str; 3] = ["Discord", "Base", "GTA 6 New"];
 /// The New PC layout's own colour themes, in the same order: the
 /// classic grey and orange, the GTA 6 sunset, the retro look.
 const PC_PALETTES: [&str; 3] = ["Classic", "GTA", "Old School"];
+/// The Horizon layout's accents, in the same order.
+const HORIZON_PALETTES: [&str; 3] = ["Sunset", "Aurora", "Neon"];
+/// The Nova layout's accents, in the same order.
+const NOVA_PALETTES: [&str; 3] = ["Ocean", "Vice", "Emerald"];
 const BANNERS: [&str; 2] = ["Old", "New"];
 const DENSITIES: [&str; 2] = ["Compact", "Comfortable"];
 /// The pad backends: automatic reads XInput and Windows.Gaming.Input
@@ -364,18 +382,18 @@ const fn page(id: Id, label: &'static str, help: &'static str, to: usize) -> Ite
 /// (`prefix` is the class's singular tag, `n` the row's number there).
 fn vehicle_item(v: &crate::vehicles::Vehicle, _prefix: &str, _n: usize) -> Item {
     Item::new(
-        Box::leak(format!("spawn.model.{}", v.model).into_boxed_str()),
-        Box::leak(v.name.to_string().into_boxed_str()),
-        Box::leak(format!("Asks the title's spawn for \"{}\".", v.model).into_boxed_str()),
+        leak(format!("spawn.model.{}", v.model)),
+        leak(v.name.to_string()),
+        leak(format!("Asks the title's spawn for \"{}\".", v.model)),
         Kind::Action,
     )
 }
 
 fn variant_item(v: &crate::vehicles::Vehicle, _prefix: &str, _n: usize) -> Item {
     Item::new(
-        Box::leak(format!("spawn.model.{}", v.model).into_boxed_str()),
-        Box::leak(format!("{} ({})", v.name, v.model).into_boxed_str()),
-        Box::leak(format!("Asks the title's spawn for \"{}\".", v.model).into_boxed_str()),
+        leak(format!("spawn.model.{}", v.model)),
+        leak(format!("{} ({})", v.name, v.model)),
+        leak(format!("Asks the title's spawn for \"{}\".", v.model)),
         Kind::Action,
     )
 }
@@ -435,33 +453,33 @@ fn car_class(name: &str) -> &'static str {
         ("tahoma", "SUVs"),
         ("futo", "SUVs"),
         ("mesa", "SUVs"),
-        // Ultra sportives first: the fastest names win over "sports".
-        ("osiris", "Ultra sportives"),
-        ("zentorno", "Ultra sportives"),
-        ("t20", "Ultra sportives"),
-        ("prototipo", "Ultra sportives"),
-        ("italirsx", "Ultra sportives"),
-        ("italigtb", "Ultra sportives"),
-        ("nero", "Ultra sportives"),
-        ("pariah", "Ultra sportives"),
-        ("reaper", "Ultra sportives"),
-        ("tyrus", "Ultra sportives"),
-        ("entity xf", "Ultra sportives"),
-        ("vacca", "Ultra sportives"),
-        ("infernus", "Ultra sportives"),
-        ("turismo", "Ultra sportives"),
-        ("sultan rs", "Ultra sportives"),
-        ("jester rr", "Ultra sportives"),
-        ("comet sr", "Ultra sportives"),
-        ("elegy rh8", "Ultra sportives"),
-        ("pfister", "Ultra sportives"),
-        ("emerus", "Ultra sportives"),
-        ("lazer", "Ultra sportives"),
-        ("thrax", "Ultra sportives"),
-        ("tigon", "Ultra sportives"),
-        ("visione", "Ultra sportives"),
-        ("ninef", "Ultra sportives"),
-        ("811", "Ultra sportives"),
+        // Supercars first: the fastest names win over "sports".
+        ("osiris", "Supercars"),
+        ("zentorno", "Supercars"),
+        ("t20", "Supercars"),
+        ("prototipo", "Supercars"),
+        ("italirsx", "Supercars"),
+        ("italigtb", "Supercars"),
+        ("nero", "Supercars"),
+        ("pariah", "Supercars"),
+        ("reaper", "Supercars"),
+        ("tyrus", "Supercars"),
+        ("entity xf", "Supercars"),
+        ("vacca", "Supercars"),
+        ("infernus", "Supercars"),
+        ("turismo", "Supercars"),
+        ("sultan rs", "Supercars"),
+        ("jester rr", "Supercars"),
+        ("comet sr", "Supercars"),
+        ("elegy rh8", "Supercars"),
+        ("pfister", "Supercars"),
+        ("emerus", "Supercars"),
+        ("lazer", "Supercars"),
+        ("thrax", "Supercars"),
+        ("tigon", "Supercars"),
+        ("visione", "Supercars"),
+        ("ninef", "Supercars"),
+        ("811", "Supercars"),
         // Muscle.
         ("hermes", "Muscle"),
         ("manana", "Muscle"),
@@ -746,9 +764,9 @@ fn spot_items(which: &str, spots: &[crate::spots::Spot], prefix: &str) -> Vec<It
         .map(|(i, spot)| {
             let n = i + 1;
             Item::new(
-                Box::leak(format!("{prefix}.{n}").into_boxed_str()),
-                Box::leak(spot.name.clone().into_boxed_str()),
-                Box::leak(format!("Teleport to {which} spot {n}.").into_boxed_str()),
+                leak(format!("{prefix}.{n}")),
+                leak(spot.name.clone()),
+                leak(format!("Teleport to {which} spot {n}.")),
                 Kind::Action,
             )
         })
@@ -767,11 +785,8 @@ fn weather_group_pages() -> &'static [Vec<Item>; 6] {
                 continue;
             }
             let item_id: &'static str =
-                Box::leak(format!("weather.more.{id}").into_boxed_str());
-            let help: &'static str = Box::leak(
-                format!("{} weather ({id}), forced now and kept.", crate::game::WEATHER_GROUPS[group])
-                    .into_boxed_str(),
-            );
+                leak(format!("weather.more.{id}"));
+            let help: &'static str = leak(format!("{} weather ({id}), forced now and kept.", crate::game::WEATHER_GROUPS[group]));
             pages[group - 1].push(Item::new(item_id, label, help, Kind::Action));
         }
         pages
@@ -954,9 +969,9 @@ pub fn pages() -> Vec<Page> {
                 "Everyone ignores the player: nobody flees, stares or reacts (the wanted level still works — Invisible covers that).",
             ),
             toggle(
-                "player.wip_regen",
-                "[WIP] Fast regen",
-                "Health recharge multiplier x10.",
+                "player.regen",
+                "Fast health regen",
+                "A moment and a half after the last hit, health climbs back: empty to full in about 13 seconds.",
             ),
             toggle(
                 "player.super_jump",
@@ -1090,8 +1105,8 @@ pub fn pages() -> Vec<Page> {
             .enumerate()
             .map(|(i, (name, _))| {
                 Item::new(
-                    Box::leak(format!("code.{i}").into_boxed_str()),
-                    Box::leak(name.to_string().into_boxed_str()),
+                    leak(format!("code.{i}")),
+                    leak(name.to_string()),
                     "Enter shows the code.",
                     Kind::Action,
                 )
@@ -1123,6 +1138,16 @@ pub fn pages() -> Vec<Page> {
                 "Flip upright",
                 "Put the current vehicle back on its wheels.",
             ),
+            action(
+                "vehicle.summon_last",
+                "Summon last vehicle",
+                "Teleports your last driven vehicle 4 m in front of you.",
+            ),
+            action(
+                "vehicle.warp_nearest",
+                "Hop into nearest vehicle",
+                "Warps you into the driver's seat of the closest vehicle within 100 m.",
+            ),
             toggle(
                 "vehicle.autopilot",
                 "Autopilot to waypoint",
@@ -1136,9 +1161,21 @@ pub fn pages() -> Vec<Page> {
             ),
             page(
                 "go.vehicle_mods",
-                "Vehicle mods",
-                "Boost, fuel, nitro, seatbelt and the rest.",
+                "Performance",
+                "Top speed, engine and brake power, nitro, fuel, drift and tyres.",
                 VEHICLE_MODS,
+            ),
+            page(
+                "go.vehicle_stunts",
+                "Driving & stunts",
+                "Jumps, dashes, doors, seatbelt, keys and tracker.",
+                VEHICLE_CARE,
+            ),
+            page(
+                "go.vehicle_look",
+                "Look & physics",
+                "See-through, invisible, no collision, no gravity.",
+                VEHICLE_CONTROLS,
             ),
         ],
     };
@@ -1184,23 +1221,8 @@ pub fn pages() -> Vec<Page> {
         ],
     };
     pages[VEHICLE_MODS] = Page {
-        title: "Vehicle mods",
+        title: "Performance",
         items: vec![
-            action(
-                "vehicle.remove_tracker",
-                "Remove tracker",
-                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell.",
-            ),
-            toggle(
-                "vehicle.nitro",
-                "Nitro",
-                "Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.",
-            ),
-            toggle(
-                "vehicle.seatbelt",
-                "Seatbelt",
-                "Never thrown through the windscreen.",
-            ),
             toggle(
                 "vehicle.top_speed",
                 "Unlock Top speed",
@@ -1212,15 +1234,21 @@ pub fn pages() -> Vec<Page> {
                 "The engine's power multiplier — stronger acceleration and pull, held every frame in every vehicle you drive.",
                 Kind::Choice(&BOOST_MULTS),
             ),
-            toggle(
-                "vehicle.no_key",
-                "No key needed",
-                "The vehicle you're in never asks for the Key Cloner: its engine starts at once — stolen or spawned, every vehicle you enter while on.",
+            Item::new(
+                "vehicle.brake_power",
+                "Brake power",
+                "The brakes bite harder — x2, x3 or instant: the car stops dead the moment you brake.",
+                Kind::Choice(&BRAKE_POWERS),
             ),
             toggle(
-                "vehicle.wip_tyres",
-                "Tyres never burst",
-                "The vehicle's tyres cannot burst.",
+                "vehicle.nitro",
+                "Nitro",
+                "Installs the nitro mod on the vehicle and keeps it charged; every new vehicle gets it while on.",
+            ),
+            toggle(
+                "vehicle.fuel",
+                "Infinite fuel",
+                "Fuel and nitro never run out.",
             ),
             toggle(
                 "vehicle.drift",
@@ -1232,39 +1260,6 @@ pub fn pages() -> Vec<Page> {
                 "Drift Level",
                 "Which of the game's five drift tyres is fitted — applied while Drift tyres is on, refitted when changed.",
                 Kind::Choice(&DRIFT_TIERS),
-            ),
-            toggle(
-                "vehicle.fuel",
-                "Infinite fuel",
-                "Fuel and nitro never run out.",
-            ),
-            action(
-                "vehicle.bring_nearest",
-                "Bring nearest vehicle",
-                "The closest vehicle within 60 m is moved 3 m in front of you, on its wheels.",
-            ),
-            action(
-                "vehicle.doors",
-                "Doors open/shut",
-                "Any door open shuts them all, otherwise they all open — hood and trunk too.",
-            ),
-            Item::new(
-                "vehicle.brake_power",
-                "Brake power",
-                "The brakes bite harder — x2, x3 or instant: the car stops dead the moment you brake.",
-                Kind::Choice(&BRAKE_POWERS),
-            ),
-            Item::new(
-                "vehicle.opacity",
-                "Opacity",
-                "How see-through the current vehicle is — 100% is its own look, lower fades it.",
-                Kind::Number {
-                    min: 0.0,
-                    max: 100.0,
-                    step: 5.0,
-                    decimals: 0,
-                    suffix: "%",
-                },
             ),
             Item::new(
                 "vehicle.steer_bias",
@@ -1278,10 +1273,35 @@ pub fn pages() -> Vec<Page> {
                     suffix: "",
                 },
             ),
+            toggle(
+                "vehicle.wip_tyres",
+                "Tyres never burst",
+                "The vehicle's tyres cannot burst.",
+            ),
+        ],
+    };
+    pages[VEHICLE_CARE] = Page {
+        title: "Driving & stunts",
+        items: vec![
             action(
-                "vehicle.break_doors",
-                "Break doors off",
-                "Tears every door off the current vehicle.",
+                "vehicle.launch",
+                "Launch forward",
+                "Pushes the vehicle to 30 m/s at once.",
+            ),
+            action(
+                "vehicle.dashfwd",
+                "Dash forward",
+                "The vehicle is kicked ahead along its nose — Menyoo's stunt, a burst of speed on demand.",
+            ),
+            action(
+                "vehicle.bigjump",
+                "Big jump",
+                "The vehicle leaps into the air, nose up — clears traffic, walls, most of a block.",
+            ),
+            action(
+                "vehicle.sidejump",
+                "Side jump",
+                "The vehicle hops sideways — a dodge, right of the way it faces.",
             ),
             action(
                 "vehicle.stop_dead",
@@ -1293,15 +1313,89 @@ pub fn pages() -> Vec<Page> {
                 "Burnout",
                 "The vehicle spins its tyres in place, held while on.",
             ),
+            action(
+                "vehicle.bring_nearest",
+                "Bring nearest vehicle",
+                "The closest vehicle within 60 m is moved 3 m in front of you, on its wheels.",
+            ),
+            action(
+                "vehicle.doors",
+                "Doors open/shut",
+                "Any door open shuts them all, otherwise they all open — hood and trunk too.",
+            ),
+            action(
+                "vehicle.break_doors",
+                "Break doors off",
+                "Tears every door off the current vehicle.",
+            ),
             toggle(
-                "vehicle.no_collision",
-                "No collision",
-                "The current vehicle passes through everything.",
+                "vehicle.seatbelt",
+                "Seatbelt",
+                "Never thrown through the windscreen.",
+            ),
+            toggle(
+                "vehicle.no_key",
+                "No key needed",
+                "The vehicle you're in never asks for the Key Cloner: its engine starts at once — stolen or spawned, every vehicle you enter while on.",
+            ),
+            action(
+                "vehicle.remove_tracker",
+                "Remove tracker",
+                "Strips the anti-theft tracker from the car you are in or next to — it is yours to keep or sell.",
+            ),
+            action(
+                "vehicle.clean",
+                "Wash vehicle",
+                "Washes all dirt off the current vehicle.",
+            ),
+            toggle(
+                "vehicle.always_clean",
+                "Keep vehicle clean",
+                "Automatically keeps the current vehicle spotless while driving.",
+            ),
+            Item::new(
+                "vehicle.dirt",
+                "Dirt level",
+                "Set dirt level on the current vehicle (0 spotless to 15 muddy).",
+                Kind::Number {
+                    min: 0.0,
+                    max: 15.0,
+                    step: 1.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            toggle(
+                "vehicle.lock_doors",
+                "Lock doors",
+                "Locks or unlocks the doors of the current vehicle.",
+            ),
+        ],
+    };
+    pages[VEHICLE_CONTROLS] = Page {
+        title: "Look & physics",
+        items: vec![
+            Item::new(
+                "vehicle.opacity",
+                "Opacity",
+                "How see-through the current vehicle is — 100% is its own look, lower fades it.",
+                Kind::Number {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
             ),
             toggle(
                 "vehicle.invisible",
                 "Invisible vehicle",
                 "The current vehicle cannot be seen.",
+            ),
+            toggle(
+                "vehicle.no_collision",
+                "No collision",
+                "The current vehicle passes through everything.",
             ),
             toggle(
                 "vehicle.gravity_off",
@@ -1392,6 +1486,12 @@ pub fn pages() -> Vec<Page> {
                 "Army & Emergency",
                 "Military, police, fire and medical.",
                 SPAWN_EMERGENCY,
+            ),
+            page(
+                "go.spawn_special",
+                "Special & Standout",
+                "Story, gang, mission, and unique custom vehicles.",
+                SPAWN_SPECIAL,
             ),
             page("go.spawn_other", "Other", "The rest.", SPAWN_OTHER),
         ],
@@ -1523,7 +1623,7 @@ pub fn pages() -> Vec<Page> {
         (SPAWN_BOAT_SMALL, "Small"),
     ] {
         pages[to] = Page {
-            title: Box::leak(format!("{} boats", class).into_boxed_str()),
+            title: leak(format!("{} boats", class)),
             items: crate::vehicles::VEHICLES
                 .iter()
                 .filter(|v| v.kind == "Boats" && boat_class(v) == class)
@@ -1539,7 +1639,7 @@ pub fn pages() -> Vec<Page> {
         (SPAWN_AIR_SMALL, "Small planes"),
     ] {
         pages[to] = Page {
-            title: Box::leak(class.to_string().into_boxed_str()),
+            title: leak(class.to_string()),
             items: crate::vehicles::VEHICLES
                 .iter()
                 .filter(|v| v.kind == "Aircraft" && air_class(v) == class)
@@ -1603,8 +1703,8 @@ pub fn pages() -> Vec<Page> {
             .filter(|v| variant_family(v) == Some(*name))
             .count();
         other.push(Item::new(
-            Box::leak(format!("go.spawn_v_{slug}").into_boxed_str()),
-            Box::leak(format!("{name} ({count})").into_boxed_str()),
+            leak(format!("go.spawn_v_{slug}")),
+            leak(format!("{name} ({count})")),
             *help,
             Kind::Submenu(*to),
         ));
@@ -1613,7 +1713,7 @@ pub fn pages() -> Vec<Page> {
             .filter(|v| variant_family(v) == Some(*name))
             .collect();
         pages[*to] = Page {
-            title: Box::leak(name.to_string().into_boxed_str()),
+            title: leak(name.to_string()),
             items: variants
                 .into_iter()
                 .enumerate()
@@ -1641,7 +1741,7 @@ pub fn pages() -> Vec<Page> {
         (SPAWN_BIKE_STANDARD, "Standard"),
     ] {
         pages[to] = Page {
-            title: Box::leak(format!("{} bikes", class).into_boxed_str()),
+            title: leak(format!("{} bikes", class)),
             items: crate::vehicles::VEHICLES
                 .iter()
                 .filter(|v| {
@@ -1697,7 +1797,7 @@ pub fn pages() -> Vec<Page> {
             ),
             page(
                 "go.spawn_car_super",
-                "Ultra sportives",
+                "Supercars",
                 "The fastest supercars.",
                 SPAWN_CAR_SUPER,
             ),
@@ -1725,7 +1825,7 @@ pub fn pages() -> Vec<Page> {
         (SPAWN_CAR_SUV, "SUVs"),
         (SPAWN_CAR_MUSCLE, "Muscle"),
         (SPAWN_CAR_RACE, "Race cars"),
-        (SPAWN_CAR_SUPER, "Ultra sportives"),
+        (SPAWN_CAR_SUPER, "Supercars"),
         (SPAWN_CAR_OFFROAD, "Off-road"),
         (SPAWN_CAR_CITY, "City cars"),
         (SPAWN_CAR_OTHER, "Other cars"),
@@ -1733,7 +1833,7 @@ pub fn pages() -> Vec<Page> {
         let prefix = match class {
             "SUVs" => "SUV",
             "Race cars" => "Race",
-            "Ultra sportives" => "Ultra",
+            "Supercars" => "Ultra",
             "City cars" => "City",
             "Other cars" => "Car",
             c => c,
@@ -1743,7 +1843,7 @@ pub fn pages() -> Vec<Page> {
             .filter(|v| v.kind == "Cars" && car_class(v.model) == class)
             .collect();
         pages[to] = Page {
-            title: Box::leak(class.to_string().into_boxed_str()),
+            title: leak(class.to_string()),
             items: of_class
                 .into_iter()
                 .enumerate()
@@ -1908,11 +2008,6 @@ pub fn pages() -> Vec<Page> {
                 "How far the ESP sees around the player.",
                 Kind::Choice(&ESP_RANGES),
             ),
-            toggle(
-                "world.clear_area_loop",
-                "Clear area continuously",
-                "Keeps the area around you empty: the sweep runs twice a second at the radius below.",
-            ),
             Item::new(
                 "world.clear_area",
                 "Clear area",
@@ -1924,6 +2019,11 @@ pub fn pages() -> Vec<Page> {
                     decimals: 0,
                     suffix: " m",
                 },
+            ),
+            toggle(
+                "world.clear_area_loop",
+                "Clear area continuously",
+                "Keeps the area around you empty: the sweep runs twice a second at the radius below.",
             ),
             toggle("world.no_peds", "No pedestrians", "Empty pavements."),
             toggle("world.no_traffic", "No traffic", "No ambient, random or parked vehicles."),
@@ -2117,6 +2217,11 @@ pub fn pages() -> Vec<Page> {
             ),
             action("sbx.dash", "Dash", "A short jump the way you look, stopped before walls."),
             action(
+                "sbx.slam",
+                "Ground slam",
+                "In the air on foot: straight down fast, and everything around the landing is thrown away.",
+            ),
+            action(
                 "sbx.eject",
                 "Ejector seat",
                 "Out of the vehicle and straight up.",
@@ -2130,6 +2235,21 @@ pub fn pages() -> Vec<Page> {
                 "sbx.ignition",
                 "Ignition touch",
                 "People you brush against catch fire.",
+            ),
+            toggle(
+                "sbx.carrain",
+                "Car rain",
+                "Vehicles fall out of the sky around you — thirty kept, the oldest removed past that.",
+            ),
+            toggle(
+                "sbx.pedrain",
+                "Ped rain",
+                "People fall out of the sky around you — thirty kept, the oldest removed past that.",
+            ),
+            toggle(
+                "sbx.zombie",
+                "Zombie mode",
+                "Half the people around turn — fists only, after the nearest unturned, and you. Off lets them go.",
             ),
         ],
     };
@@ -2427,22 +2547,6 @@ pub fn pages() -> Vec<Page> {
             items: rows.clone(),
         };
     }
-    // Retired slots, unreachable from any menu: the rows live in
-    // Vehicle mods now (the care ones are indestructible's job).
-    for (slot, id) in [
-        (VEHICLE_CARE, "go.vehicle_mods_care"),
-        (VEHICLE_CONTROLS, "go.vehicle_mods_controls"),
-    ] {
-        pages[slot] = Page {
-            title: "Moved",
-            items: vec![page(
-                id,
-                "Vehicle mods",
-                "Everything vehicle lives here now.",
-                VEHICLE_MODS,
-            )],
-        };
-    }
     pages[PEOPLE_MODEL_ROOT] = Page {
         title: "Model catalogue",
         items: vec![
@@ -2467,7 +2571,7 @@ pub fn pages() -> Vec<Page> {
             .enumerate()
             .map(|(i, family)| {
                 page(
-                    Box::leak(format!("go.animal_group_{i}").into_boxed_str()),
+                    leak(format!("go.animal_group_{i}")),
                     family,
                     "Browse this family's models; the global search also finds every animal.",
                     PEOPLE_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i,
@@ -2482,7 +2586,7 @@ pub fn pages() -> Vec<Page> {
             .enumerate()
             .map(|(i, category)| {
                 page(
-                    Box::leak(format!("go.people_model_group_{i}").into_boxed_str()),
+                    leak(format!("go.people_model_group_{i}")),
                     category,
                     "Browse named models in this category; the global search also finds every model.",
                     PEOPLE_MODEL_FIRST + i,
@@ -2534,7 +2638,7 @@ pub fn pages() -> Vec<Page> {
             .enumerate()
             .map(|(i, family)| {
                 page(
-                    Box::leak(format!("go.spawn_animal_group_{i}").into_boxed_str()),
+                    leak(format!("go.spawn_animal_group_{i}")),
                     family,
                     "Browse this family's models; the global search also finds every animal.",
                     SPAWN_MODEL_FIRST + crate::peds::PED_CATEGORIES.len() + 1 + i,
@@ -2549,7 +2653,7 @@ pub fn pages() -> Vec<Page> {
             .enumerate()
             .map(|(i, category)| {
                 page(
-                    Box::leak(format!("go.spawn_model_group_{i}").into_boxed_str()),
+                    leak(format!("go.spawn_model_group_{i}")),
                     category,
                     "Browse named models in this category; the global search also finds every model.",
                     SPAWN_MODEL_FIRST + i,
@@ -2612,6 +2716,12 @@ pub fn pages() -> Vec<Page> {
                 "The physics toys: shockwaves, fun guns, tornado, black hole, telekinesis and more.",
                 SANDBOX,
             ),
+            page(
+                "go.emote_hud",
+                "Emote Wheel",
+                "Toggle the Emote Wheel overlay and its audio.",
+                EMOTE_HUD,
+            ),
             action(
                 "preset.drive",
                 "Preset: Drive",
@@ -2649,11 +2759,10 @@ pub fn pages() -> Vec<Page> {
                 "Pause game",
                 "The world's time stops entirely — everything freezes in place while the menu keeps working.",
             ),
-            toggle("world.moon_gravity", "Moon gravity", "Low gravity."),
-            action(
-                "vehicle.launch",
-                "Launch forward",
-                "Pushes the vehicle to 30 m/s at once.",
+            toggle(
+                "world.moon_gravity",
+                "Weightless player",
+                "Your character's own gravity switched off. For low gravity everywhere, use World gravity.",
             ),
             action(
                 "world.nuke",
@@ -2831,7 +2940,7 @@ pub fn pages() -> Vec<Page> {
             page("go.display", "Overlay", "The panels and the log.", DISPLAY),
             page(
                 "go.menu",
-                "Display",
+                "Menu look",
                 "The menu's size and place on the picture.",
                 MENU,
             ),
@@ -2875,8 +2984,13 @@ pub fn pages() -> Vec<Page> {
         ],
     };
     pages[MENU] = Page {
-        title: "Display",
+        title: "Menu look",
         items: vec![
+            action(
+                "menu.layout_reset",
+                "Reset the layout",
+                "Nexus: puts the dragged buttons back in their own order and the window back in its place.",
+            ),
             action(
                 "menu.favourites_clear",
                 "Clear favourites",
@@ -2897,7 +3011,7 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "menu.visual",
                 "Visual",
-                "The menu's arrangement: the classic list, the icon-rail style made for the pad, or the PC panel — mouse and keyboard, columns and sliders.",
+                LAYOUTS_HELP,
                 Kind::Choice(&LAYOUTS),
             ),
             Item::new(
@@ -2909,12 +3023,20 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "menu.colors",
                 "Colours",
-                if crate::knobs::pc_layout() {
-                    "The New PC colour theme: the classic grey and orange, the GTA 6 sunset or the retro look."
+                if crate::knobs::band_layout() {
+                    "Horizon's colour: sunset orange, aurora green or neon violet."
+                } else if crate::knobs::nova_layout() {
+                    "Nexus's accent colour: ocean blue, Vice pink or emerald green."
+                } else if crate::knobs::pc_layout() {
+                    "The New colour theme: the classic grey and orange, the GTA 6 sunset or the retro look."
                 } else {
                     "The colour profile: Discord dark, the base trainer palette or the GTA6 style."
                 },
-                Kind::Choice(if crate::knobs::pc_layout() {
+                Kind::Choice(if crate::knobs::band_layout() {
+                    &HORIZON_PALETTES
+                } else if crate::knobs::nova_layout() {
+                    &NOVA_PALETTES
+                } else if crate::knobs::pc_layout() {
                     &PC_PALETTES
                 } else {
                     &PALETTES
@@ -2950,7 +3072,8 @@ pub fn pages() -> Vec<Page> {
                 "The menu's size against the picture's height.",
                 Kind::Number {
                     min: 0.6,
-                    max: 1.6,
+                    // Horizon takes the whole picture at 1.
+                    max: if crate::knobs::band_layout() { 1.0 } else { 1.6 },
                     step: 0.05,
                     decimals: 2,
                     suffix: "x",
@@ -3000,7 +3123,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "settings.logs",
                 "Logs",
-                "Writes the trainer's log to %LOCALAPPDATA%\\CptnTrainer\\CptnTrainer.log while on.",
+                "Writes the trainer's log to %LOCALAPPDATA%\\victory\\CptnTrainer\\CptnTrainer.log while on.",
             ),
             toggle(
                 "settings.discord",
@@ -3011,6 +3134,101 @@ pub fn pages() -> Vec<Page> {
                 "settings.open_cache",
                 "Open caches folder",
                 "Where the trainer's caches, save, logs, screenshot are saved.",
+            ),
+        ],
+    };
+    const STANDOUT_CATS: [(&str, &str, &str); 5] = [
+        ("Story & Garage Standouts", "story", "Unique story-mode and garage standout builds."),
+        ("Game Variants", "variants", "Custom variants and special editions from the game data."),
+        ("Mission Looks", "mission", "Mission-specific vehicle configurations."),
+        ("Special Configurations", "configs", "Special factory configurations."),
+        ("Aircraft Standouts", "aircraft", "Unique aircraft builds."),
+    ];
+    let mut special_root = Vec::with_capacity(STANDOUT_CATS.len());
+    for (i, &(cat, slug, help)) in STANDOUT_CATS.iter().enumerate() {
+        let items: Vec<Item> = crate::vehshop::standout::STANDOUT_VEHICLES
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind == cat)
+            .map(|(idx, s)| {
+                action(
+                    leak(format!("spawn.standout.{idx}")),
+                    s.name,
+                    leak(format!("Spawns {} ({}) with its special configuration.", s.name, s.model)),
+                )
+            })
+            .collect();
+        special_root.push(page(
+            leak(format!("go.spawn_special_{slug}")),
+            leak(format!("{cat} ({})", items.len())),
+            help,
+            SPAWN_SPECIAL_FIRST + i,
+        ));
+        pages[SPAWN_SPECIAL_FIRST + i] = Page {
+            title: cat,
+            items,
+        };
+    }
+    pages[SPAWN_SPECIAL] = Page {
+        title: "Special & Standout",
+        items: special_root,
+    };
+    pages[EMOTE_HUD] = Page {
+        title: "Emote Wheel",
+        items: vec![
+            toggle(
+                "fun.emote_wheel",
+                "Emote Wheel",
+                "Turn on/off the Emote Wheel. Press RB + B (controller) or Z (keyboard) to open it; press it again, B, or pick an emote to close it.",
+            ),
+            action(
+                "fun.emote_locker",
+                "Emotes Locker (Browse & Favorites)",
+                "Open the full-screen Emotes Locker to search, filter by rarity/sound/traversal, play emotes, and star Favorites for your dynamic Wheel.",
+            ),
+            action(
+                "fun.emote_download_pack",
+                "Download Full Emotes Pack (1,391)",
+                "Download & install 1,276+ extended Fortnite emotes, MP3 music & HD Locker icons (~569 MiB) from VEmotesPack.",
+            ),
+            toggle(
+                "fun.emote_music",
+                "Emote music",
+                "Play each emote's intro and looping music through Windows audio.",
+            ),
+            toggle(
+                "fun.emote_party",
+                "Party Mode (NPC Sync)",
+                "Make nearby pedestrians dance in sync with your active emote (hotkey: Y).",
+            ),
+            Item::new(
+                "fun.emote_party_radius",
+                "Party sync radius",
+                "Search radius in metres for recruiting nearby pedestrians into Party Mode.",
+                Kind::Number {
+                    min: 10.0,
+                    max: 500.0,
+                    step: 10.0,
+                    decimals: 0,
+                    suffix: " m",
+                },
+            ),
+            Item::new(
+                "fun.emote_party_max",
+                "Party max NPCs",
+                "Maximum number of nearby pedestrians synced to dance at once.",
+                Kind::Number {
+                    min: 1.0,
+                    max: 500.0,
+                    step: 8.0,
+                    decimals: 0,
+                    suffix: "",
+                },
+            ),
+            action(
+                "fun.emote_stop",
+                "Stop emote",
+                "Stops active emote animation, Party Mode NPCs, and music.",
             ),
         ],
     };
@@ -3030,16 +3248,86 @@ fn translate(pages: &mut [Page]) {
     for page in pages.iter_mut() {
         page.title = crate::lang::tr(page.title);
         for item in page.items.iter_mut() {
-            item.label = crate::lang::tr(item.label);
-            item.help = crate::lang::tr(item.help);
+            item.label = translate_counted(item.label);
+            item.help = translate_built(item.id, item.help);
         }
     }
+}
+
+/// A label such as "Game Variants (184)": its words are looked up, the
+/// count stays.
+fn translate_counted(label: &'static str) -> &'static str {
+    let whole = crate::lang::tr(label);
+    if whole != label {
+        return whole;
+    }
+    let counted = label
+        .strip_suffix(')')
+        .and_then(|l| l.rsplit_once(" ("))
+        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    match counted {
+        Some((words, n)) => leak(format!("{} ({n})", crate::lang::tr(words))),
+        None => label,
+    }
+}
+
+/// The help lines made from a template: the tables hold the template.
+fn translate_built(id: &str, help: &'static str) -> &'static str {
+    if id.starts_with("weather.more.")
+        && let Some((season, rest)) = help.split_once(" weather (")
+        && let Some(code) = rest.strip_suffix("), forced now and kept.")
+    {
+        return leak(crate::lang::trf(
+            "{season} weather ({code}), forced now and kept.",
+            &[("season", crate::lang::tr(season).to_owned()), ("code", code.to_owned())],
+        ));
+    }
+    if id.starts_with("spawn.standout.")
+        && let Some(what) = help
+            .strip_prefix("Spawns ")
+            .and_then(|h| h.strip_suffix(" with its special configuration."))
+    {
+        return leak(crate::lang::trf(
+            "Spawns {what} with its special configuration.",
+            &[("what", what.to_owned())],
+        ));
+    }
+    crate::lang::tr(help)
 }
 
 pub fn pages_with_mods() -> Vec<Page> {
     let mut all = with_mods(pages(), crate::mods::enabled());
     translate(&mut all);
     all
+}
+
+/// A runtime-built label as a `&'static str`, kept once per distinct text:
+/// the tree is rebuilt often, and leaking each time grew without end.
+fn leak(s: String) -> &'static str {
+    crate::vehshop::intern(&s)
+}
+
+/// The spawn menu's page of the modded vehicles found.
+fn vehicle_page(found: &[crate::installed::Vehicle]) -> Page {
+    let tr = crate::lang::tr;
+    let items = found
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut about = format!("{}: {}", tr("Model"), v.model);
+            if let Some(game) = v.replaces {
+                about.push_str(&format!(" · {}: {game}", tr("Replaces")));
+            }
+            action(leak(format!("spawn.mod.{i}")), leak(v.name.clone()), leak(about))
+        })
+        .collect();
+    Page { title: "Mod vehicles", items }
+}
+
+/// The spawn of the mod vehicle a row's id names.
+fn mod_spawn(id: &str) -> Option<&'static str> {
+    let v = crate::installed::list().get(id.strip_prefix("spawn.mod.")?.parse::<usize>().ok()?)?;
+    Some(leak(format!("spawn.model.{}", v.model)))
 }
 
 fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
@@ -3056,14 +3344,62 @@ fn with_mods(mut all: Vec<Page>, on: bool) -> Vec<Page> {
     // whatever index the vec is at, the slot pages after it — the
     // mods' own contract, the vshop namespace.
     let vshop_first = all.len();
-    all[VEHICLE].items.push(page(
+    // Right under "Spawn vehicle": it is what is opened most.
+    all[VEHICLE].items.insert(1, page(
         "go.vshop",
         "Mod Shop",
         "Every slot the vehicle you're in has, every part the game lists for it — fitted live with left and right. Full upgrade, back to stock.",
         vshop_first,
     ));
     all.extend(crate::vehshop::pages(vshop_first));
+    // First of the spawn menu: any model by its name, and the modded
+    // vehicles when there are some.
+    all[SPAWN].items.insert(0, action(
+        "spawn.type_name",
+        "Type a model name",
+        "Enter, type the model's name, Enter again: it is spawned.",
+    ));
+    let found = crate::installed::list();
+    if !found.is_empty() {
+        let at = all.len();
+        all[SPAWN].items.insert(0, page(
+            "go.spawn_mods",
+            "Mod vehicles",
+            "The vehicles your mods add or change.",
+            at,
+        ));
+        all.push(vehicle_page(found));
+    }
+    #[cfg(editor)]
+    editor_entries(&mut all);
     all
+}
+
+#[cfg(editor)]
+fn editor_entries(all: &mut [Page]) {
+    // The Editor Mode leads the World page: the one place objects are
+    // made from.
+    let label = if crate::spooner::editor_on() { "Editor Mode - turn off" } else { "Editor Mode" };
+    all[WORLD].items.insert(
+        0,
+        Item::new(
+            "spooner.editor",
+            label,
+            "Build your own scene the way Unity's scene view works: hold the right mouse button to look and fly, left click to select, drag the handles to move and turn, pick one of 4760 objects and click to place it. Gamepad works too.",
+            Kind::Action,
+        ),
+    );
+    // Right under it: a race on the markers of the scene.
+    let race_label = if crate::race::active() { "Race - stop" } else { "Race - start" };
+    all[WORLD].items.insert(
+        1,
+        Item::new(
+            "spooner.race",
+            race_label,
+            "Race the scene: in the Editor Mode, open the Race markers folder of the library and place a Spawn / TP point, a start line, checkpoints and a finish line, then start here or from the editor's Race menu. You are put on the start line, a countdown runs, the checkpoints count in the order they were placed, then the finish line; there you go back to the spawn. F10 puts you back on the last checkpoint.",
+            Kind::Action,
+        ),
+    );
 }
 
 /// Why a runtime feature is missing.
@@ -3071,9 +3407,9 @@ const NO_PANEL: &str =
     "Not in this build: the details panel is part of diagnostics builds (--features diagnostics).";
 static REC_FPSES: [&str; 4] = ["24", "30", "60", "120"];
 /// The speedometer's modes.
-static SPEEDO_MODES: [&str; 3] = ["None", "Basic", "Complet"];
+static SPEEDO_MODES: [&str; 3] = ["None", "Basic", "Full"];
 /// The speedometer's display styles.
-static SPEEDO_STYLES: [&str; 3] = ["Only Value", "Compteur Old School", "Luxury Sport Digital"];
+static SPEEDO_STYLES: [&str; 3] = ["Only Value", "Old School Gauge", "Luxury Sport Digital"];
 /// The speedometer's interface accent colours.
 static SPEEDO_COLOURS: [&str; 8] = [
     "Cyan",
@@ -3097,7 +3433,7 @@ static ESP_MODES: [&str; 4] = ["Off", "People", "Vehicles", "People & vehicles"]
 static ESP_RANGES: [&str; 4] = ["50 m", "100 m", "200 m", "400 m"];
 
 const NO_RECORD: &str =
-    "Not available: screen recording is the injected trainer's (CptnTrainer.dll in the game).";
+    "Not available: screen recording needs the trainer running inside the game.";
 const NO_CLOCK: &str = "Not available: the title's clock is not the runtime's in this run (CPTNTRAINER_MENU=0, or no title loaded).";
 const NO_SHARPNESS: &str = "Not available: the game does not upscale with DLSS in this run.";
 const NO_CAP: &str = "Not available: nothing is presented by this runtime yet.";
@@ -3179,6 +3515,8 @@ impl Backend for CptnTrainer {
             id if id.starts_with("mod.") => crate::mods::value(id),
             id if id.starts_with("vshop.") => crate::vehshop::value(id),
             "world.speed" => Value::Number(knobs::clock::rate()),
+            "spawn.type_name" => Value::None,
+            id if id.starts_with("spawn.mod.") => Value::None,
             id if id.starts_with("go.")
                 || id == "misc.screenshot"
                 || id == "settings.about"
@@ -3285,7 +3623,7 @@ impl Backend for CptnTrainer {
                 let folder = knobs::screenshot_folder();
                 let path = folder.join(format!("CptnTrainer-{}.png", stamp()));
                 knobs::ask_screenshot(path.clone());
-                return Ok(Some(format!("Saving {}", path.display())));
+                return Ok(Some(crate::lang::trf("Saving {}", &[("", path.display().to_string())])));
             }
             ("settings.about", _) => {
                 return Ok(Some(format!(
@@ -3303,9 +3641,15 @@ impl Backend for CptnTrainer {
                 crate::set_trainer(false);
                 crate::knobs::ask_uninject();
                 crate::settings::save_current();
-                return Ok(Some("Trainer actions off; removing the injection…".into()));
+                return Ok(Some(crate::lang::tr("Trainer actions off; removing the injection…").into()));
+            }
+            (id, value) if id.starts_with("spawn.mod.") => {
+                let spawn = mod_spawn(id).ok_or_else(|| crate::lang::tr("This mod is gone.").to_string())?;
+                return self.game.apply(spawn, value);
             }
             (id, value) if id.starts_with("vshop.") => return crate::vehshop::apply(id, value),
+            ("spooner.editor", _) => return Ok(Some(crate::spooner::toggle_from_menu())),
+            ("spooner.race", _) => return crate::game::race_toggle().map(Some),
             (id, value) if id.starts_with("mod.") => return crate::mods::apply(id, value),
             (id, value) if !id.starts_with("go.") => return self.game.apply(id, value),
             _ => {}
@@ -3338,8 +3682,12 @@ impl Backend for CptnTrainer {
     }
 
     fn available(&self, id: Id) -> Result<(), String> {
-        match id {
+        let answer: Result<(), String> = match id {
             id if id.starts_with("go.") => Ok(()),
+            // Ready when the title's spawn is.
+            id if id == "spawn.type_name" || id.starts_with("spawn.mod.") => {
+                self.game.available("spawn.model.adder")
+            }
             "menu.scale"
             | "menu.pad_input"
             | "menu.language"
@@ -3359,12 +3707,13 @@ impl Backend for CptnTrainer {
             | "settings.open_cache"
             | "menu.search"
             | "menu.favourites"
-            | "menu.favourites_clear" => Ok(()),
+            | "menu.favourites_clear"
+            | "menu.layout_reset" => Ok(()),
             "settings.uninject" => {
                 if crate::knobs::uninject_there() {
                     Ok(())
                 } else {
-                    Err("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.".into())
+                    Err(crate::lang::tr("Only in the injected build (CptnTrainer.dll); the standalone runtime has nothing to remove.").into())
                 }
             }
             id if id.starts_with("mod.") => Ok(()),
@@ -3379,7 +3728,10 @@ impl Backend for CptnTrainer {
             "world.speed" if !knobs::clock::HOOKED.load(Ordering::Relaxed) => Err(NO_CLOCK.into()),
             "world.speed" => Ok(()),
             id => self.game.available(id),
-        }
+        };
+        // The reasons are a fixed set of lines: each kept once, then shown
+        // in the player's language.
+        answer.map_err(|why| crate::lang::tr(crate::vehshop::intern(&why)).to_owned())
     }
 
     fn label_suffix(&self, id: Id) -> Option<String> {
@@ -3391,6 +3743,9 @@ impl Backend for CptnTrainer {
     }
 
     fn renamable(&self, id: Id) -> bool {
+        if id == "spawn.type_name" {
+            return true;
+        }
         #[cfg(windows)]
         return crate::game::renamable(id);
         #[cfg(not(windows))]
@@ -3401,12 +3756,19 @@ impl Backend for CptnTrainer {
     }
 
     fn rename(&mut self, id: Id, name: &str) -> Result<Option<String>, String> {
+        if id == "spawn.type_name" {
+            if name.is_empty() {
+                return Err(crate::lang::tr("Type a model's name first.").into());
+            }
+            let spawn = leak(format!("spawn.model.{}", name.to_ascii_lowercase()));
+            return self.game.apply(spawn, Value::None);
+        }
         #[cfg(windows)]
         return crate::game::rename_slot(id, name);
         #[cfg(not(windows))]
         {
             let _ = (id, name);
-            Err("no slots here".into())
+            Err(crate::lang::tr("no slots here").into())
         }
     }
 }
@@ -3418,7 +3780,7 @@ fn open_for_user(path: &std::path::Path) -> Result<Option<String>, String> {
         .arg(path)
         .spawn()
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    Ok(Some(format!("Opened {}", path.display())))
+    Ok(Some(crate::lang::trf("Opened {}", &[("", path.display().to_string())])))
 }
 
 /// The local time as `YYYYMMDD-HHMMSS-mmm`, from the system clock (UTC: the
@@ -3455,6 +3817,14 @@ mod tests {
     use crate::model::{Input, Menu};
 
     #[test]
+    fn each_mod_vehicle_has_its_row() {
+        let found = [crate::installed::Vehicle { name: "bike".into(), model: "tnr700".into(), replaces: None }];
+        let page = vehicle_page(&found);
+        assert_eq!((page.items.len(), page.items[0].id, page.items[0].label), (1, "spawn.mod.0", "bike"));
+    }
+
+    #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn every_submenu_points_at_a_page_and_ids_are_unique() {
         let pages = pages();
         let mut ids = std::collections::HashSet::new();
@@ -3498,6 +3868,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn model_catalogue_exposes_every_candidate_under_role_filters() {
         let all = pages();
         assert_eq!(
@@ -3540,18 +3911,19 @@ mod tests {
                 kind: crate::mods::ModKind::Action,
             }],
         }]);
-        // The Mod Shop appends its own pages after everything static
-        // and after the mods': with no car to read — the tests never
-        // sit in one — that is exactly one root page.
+        // The Mod Shop appends one root page after everything static
+        // (no car to read — the tests never sit in one).
         assert_eq!(with_mods(pages(), false).len(), MODS + 1);
         let all = with_mods(pages(), true);
         assert_eq!(all.len(), MODS + 3);
-        // The mods' link is the main page's last, the shop's lives on
-        // the vehicle page.
+        // The mods' link ends the main page; the shop's lives on the
+        // vehicle page.
         assert_eq!(all[MAIN].items.last().unwrap().kind, Kind::Submenu(MODS));
         assert_eq!(all[MODS].title, "Mods");
         assert_eq!(all[MODS + 1].title, "Mine");
         assert_eq!(all[MODS + 2].title, "Mod Shop");
+        // No modded vehicle beside the tests: no page for them.
+        assert_eq!(all[SPAWN].items[0].id, "spawn.type_name");
         // Through the menu: Mods > Mine > Go reaches the mods' queue.
         let mut b = CptnTrainer::new(Box::new(NotYet));
         let mut m = Menu::new(all, 11);
@@ -3571,6 +3943,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn script_features_say_why_they_are_not_there() {
         let mut b = CptnTrainer::new(Box::new(NotYet));
         let mut m = Menu::new(pages(), 11);

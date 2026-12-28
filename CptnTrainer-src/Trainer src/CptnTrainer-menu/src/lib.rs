@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The menu library's root: its modules and the few entry points the injected DLL calls
+//! (`is_open`, `game_side_start`, `work`, `shutdown`).
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -33,6 +36,8 @@
 //! ============================================================================
 
 pub mod actions;
+pub mod emotewheel;
+mod holdkey;
 mod app;
 pub mod dones;
 pub mod font;
@@ -43,12 +48,27 @@ pub mod gdi;
 pub mod input;
 pub mod knobs;
 pub mod lang;
+pub mod logfile;
 pub mod model;
+#[cfg_attr(not(visuals), path = "public/horizon.rs")]
+pub mod horizon;
+pub mod rtl;
+#[cfg_attr(not(visuals), path = "public/nova.rs")]
+pub mod nova;
 pub mod mods;
+pub mod installed;
+pub mod crashguard;
 pub mod vehshop;
+#[cfg_attr(not(editor), path = "public/spooner.rs")]
+pub mod spooner;
+#[cfg_attr(not(editor), path = "public/scenes.rs")]
+pub mod scenes;
+#[cfg_attr(not(editor), path = "public/race.rs")]
+pub mod race;
 pub mod overlay;
 pub mod paint;
 pub mod peds;
+pub mod perf;
 pub mod png;
 pub mod pins;
 pub mod discord;
@@ -56,9 +76,12 @@ pub mod discord;
 pub mod poll;
 pub mod previews;
 pub mod vstats;
+mod wheelgfx;
 pub mod probe;
 pub mod settings;
 pub mod spots;
+#[cfg_attr(not(editor), path = "public/thumbs.rs")]
+pub mod thumbs;
 pub mod sysinfo;
 pub mod tree;
 mod vector;
@@ -67,6 +90,7 @@ pub mod vehicles;
 pub use app::{
     App, Frame, VISIBLE, enabled, frame, game_side_failed, is_open, preview, scale_for,
     set_height, set_output, set_trainer, start, system_fonts, trainer_enabled, world_reached,
+    request_activation, waiting_activation,
 };
 #[cfg(windows)]
 pub use app::game_side_start;

@@ -6,6 +6,10 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! State shared by the menu, the hooks and the game side without locks: atomics, the bits that
+//! say what a present must do, injected keys, and the accessors by which menu rows read and
+//! write live values.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -60,6 +64,8 @@ pub const DRAW: u32 = 1;
 pub const SHOT: u32 = 2;
 /// [`work`]: a Lua mod's overlay (`crate::overlay`) has something to draw.
 pub const LUA_DRAW: u32 = 4;
+/// [`work`]: a picture of an object or a menu entry is asked for.
+pub const THUMB: u32 = 8;
 
 /// What a present has to do for the menu: 0 while it is closed and no
 /// screenshot is asked for, so that such a present pays this one load.
@@ -140,7 +146,7 @@ impl<T> Owned<T> {
     pub fn set(&self, value: T) -> Result<(), String> {
         match self.access.get() {
             Some((_, set)) => set(value),
-            None => Err("Not available in this run.".into()),
+            None => Err(crate::lang::tr("Not available in this run.").into()),
         }
     }
 }
@@ -366,7 +372,7 @@ static UI_STYLE: AtomicU64 = AtomicU64::new(u64::MAX);
 fn ui_load() -> u64 {
     let doc = crate::settings::Settings::load();
     let num = |path: &str| doc.integer(path).map(|i| i.max(0) as usize);
-    let layout = num("ui.layout").unwrap_or(2).min(2);
+    let layout = num("ui.layout").unwrap_or(DEFAULT_LAYOUT).min(VISUALS.len() - 1);
     let toggle = num("ui.toggle").unwrap_or(1).min(1);
     let colors = num("ui.palette").unwrap_or(1).min(2);
     let banner = num("ui.banner").map(|v| if v == 1 { 0 } else { v }).unwrap_or(0).min(1);
@@ -391,8 +397,8 @@ fn ui_word() -> u64 {
 }
 
 /// The menu's look switches now: (layout, toggle, colours, banner,
-/// opacity %, density) — layout (Base, New Controller, New PC) and
-/// colours run 0..=2, toggle/banner 0..=1,
+/// opacity %, density) — layout (Base, New Controller, New PC, Nova) runs
+/// 0..=3, colours 0..=2, toggle/banner 0..=1,
 /// opacity 10..=100, density 0 compact / 1 comfortable.
 pub fn ui_look() -> [usize; 6] {
     let w = ui_word();
@@ -422,13 +428,81 @@ pub fn take_tree_stale() -> bool {
 }
 
 /// Sets one look switch — 0 visual, 1 toggle, 2 colours, 3 banner,
-/// 4 accent, 5 density — and keeps it for the next run.
+/// 4 accent, 5 density — and keeps it for the next run. Another visual
+/// brings its own size, place, opacity and the rest with it.
 pub fn set_ui_look(which: usize, value: usize) {
+    let other = which == 0 && value != ui_look()[0];
+    if other {
+        // What the one left has now is what it comes back to.
+        crate::settings::save_current();
+    }
+    store_look(which, value as u64);
+    if other {
+        take_visual(&crate::settings::Settings::load(), value);
+    }
+    crate::settings::save_current();
+}
+
+fn store_look(which: usize, value: u64) {
     ui_word();
     let shift = which.min(7) * 8;
-    let w = (UI_STYLE.load(Ordering::Relaxed) & !(0xFFu64 << shift)) | ((value as u64) << shift);
+    let w = (UI_STYLE.load(Ordering::Relaxed) & !(0xFFu64 << shift)) | ((value & 0xFF) << shift);
     UI_STYLE.store(w, Ordering::Relaxed);
-    crate::settings::save_current();
+}
+
+/// The visuals' names in the settings file, in `ui.layout`'s order.
+#[cfg(visuals)]
+pub const VISUALS: [&str; 4] = ["old", "horizon", "new", "nexus"];
+#[cfg(not(visuals))]
+pub const VISUALS: [&str; 2] = ["old", "new"];
+
+/// The look switches each visual keeps for itself: name, place in
+/// [`ui_look`], least, most, when never set.
+const OWN_LOOK: [(&str, usize, i64, i64, i64); 5] = [
+    ("toggle", 1, 0, 1, 1),
+    ("palette", 2, 0, 2, 1),
+    ("banner", 3, 0, 1, 0),
+    ("opacity", 4, 10, 100, 100),
+    ("density", 5, 0, 1, 0),
+];
+
+/// Writes the live look under the visual picked, into `doc`: size, place,
+/// opacity, colours and the other switches are each visual's own.
+pub(crate) fn keep_visual(doc: &mut crate::settings::Settings) {
+    use crate::settings::{float, integer};
+    let look = ui_look();
+    let name = VISUALS[look[0].min(VISUALS.len() - 1)];
+    let (top, side) = menu_pos();
+    doc.set(&format!("visual.{name}.scale"), float(f64::from(MENU_SCALE.get())));
+    doc.set(&format!("visual.{name}.top"), integer(top as i64));
+    doc.set(&format!("visual.{name}.side"), integer(side as i64));
+    for (key, at, ..) in OWN_LOOK {
+        doc.set(&format!("visual.{name}.{key}"), integer(look[at] as i64));
+    }
+    let preview = (preview_size() * 100.0).round() as i64;
+    doc.set(&format!("visual.{name}.preview_size"), integer(preview));
+}
+
+/// Brings in what `visual` was left with, or what it starts with.
+fn take_visual(doc: &crate::settings::Settings, visual: usize) {
+    let name = VISUALS[visual.min(VISUALS.len() - 1)];
+    let number = |key: &str| doc.number(&format!("visual.{name}.{key}"));
+    for (key, at, least, most, unset) in OWN_LOOK {
+        let v = number(key).map_or(unset, |v| v as i64).clamp(least, most);
+        store_look(at, v as u64);
+    }
+    let preview = number("preview_size").map_or(100, |v| v as i64).clamp(50, 300);
+    store_look(7, (preview / 10) as u64);
+    // The size first: the place allowed depends on it.
+    let scale = number("scale").map_or(1.0, |v| v as f32);
+    MENU_SCALE.set(if scale.is_finite() { scale.clamp(0.6, 1.6) } else { 1.0 });
+    menu_pos_ready();
+    let (top, side) = clamp_menu_pos(
+        number("top").unwrap_or(0.0) as f32,
+        number("side").unwrap_or(0.0) as f32,
+    );
+    MENU_TOP.store(top.to_bits(), Ordering::Relaxed);
+    MENU_SIDE.store(side.to_bits(), Ordering::Relaxed);
 }
 
 /// A transient note the game side posts for the HUD (an async action's
@@ -484,6 +558,26 @@ pub fn ask_screenshot(path: PathBuf) {
 pub fn take_screenshot() -> Option<PathBuf> {
     let mut asked = SCREENSHOT.lock().unwrap_or_else(|e| e.into_inner());
     set_work(SHOT, false);
+    asked.take()
+}
+
+/// A picture to take of the next frame: its name (`crate::thumbs`) and the
+/// square to keep — centre across and down, side of the height.
+static THUMB_ASKED: Mutex<Option<ThumbAsk>> = Mutex::new(None);
+
+/// A picture asked for: its name, the square, and which frame it is.
+pub type ThumbAsk = (String, [f32; 3], crate::thumbs::Shot);
+
+/// Asks for a picture of the next frame.
+pub fn ask_thumbnail(name: String, at: [f32; 3], shot: crate::thumbs::Shot) {
+    *THUMB_ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((name, at, shot));
+    set_work(THUMB, true);
+}
+
+/// The picture asked for, taken.
+pub fn take_thumbnail() -> Option<ThumbAsk> {
+    let mut asked = THUMB_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    set_work(THUMB, false);
     asked.take()
 }
 
@@ -619,6 +713,68 @@ pub mod clock {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(visuals)]
+    #[test]
+    fn each_visual_keeps_its_own_size_place_and_opacity() {
+        use super::*;
+        let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // An earlier run's file may be waiting under the same thread number.
+        let _ = std::fs::remove_file(crate::settings::settings_file());
+        let before = (ui_look(), MENU_SCALE.get(), menu_pos(), preview_size());
+        set_ui_look(0, LAYOUT_NOVA);
+        MENU_SCALE.set(1.25);
+        set_ui_look(4, 70);
+        set_ui_look(2, 2);
+        set_menu_pos(40.0, 25.0);
+        // One never used starts from its own defaults.
+        set_ui_look(0, LAYOUT_HORIZON);
+        assert_eq!((ui_look()[4], ui_look()[2]), (100, 1));
+        assert_eq!((MENU_SCALE.get(), menu_pos()), (1.0, (0.0, 0.0)));
+        MENU_SCALE.set(0.8);
+        set_ui_look(4, 55);
+        set_ui_look(7, 15);
+        // Each finds its own again.
+        set_ui_look(0, LAYOUT_NOVA);
+        assert_eq!((ui_look()[4], ui_look()[2]), (70, 2));
+        assert_eq!((MENU_SCALE.get(), menu_pos()), (1.25, (40.0, 25.0)));
+        assert_eq!(preview_size(), 1.0);
+        set_ui_look(0, LAYOUT_HORIZON);
+        assert_eq!((ui_look()[4], MENU_SCALE.get(), preview_size()), (55, 0.8, 1.5));
+        // As it was, for the other tests.
+        for (at, v) in before.0.iter().enumerate().skip(1) {
+            store_look(at, *v as u64);
+        }
+        store_look(0, before.0[0] as u64);
+        store_look(7, (before.3 * 10.0) as u64);
+        MENU_SCALE.set(before.1);
+        set_menu_pos(before.2.0, before.2.1);
+    }
+
+    #[test]
+    fn a_key_kept_from_the_title_is_remembered_as_such() {
+        use super::*;
+        // Codes no key uses: the view is shared with the other tests.
+        let (a, b) = (0xE8u8, 0xE9u8);
+        // Kept from its first press: the key state never hears of it.
+        assert!(ll_event(a, true, || true));
+        assert!(ll_seen(a) && ll_kept(a));
+        // Its repeats change nothing.
+        assert!(ll_event(a, true, || true));
+        assert!(ll_kept(a));
+        ll_event(a, false, || true);
+        assert!(!ll_seen(a) && !ll_kept(a));
+        // Pressed before it was kept: the key state knows it is down.
+        assert!(!ll_event(b, true, || false));
+        assert!(ll_event(b, true, || true));
+        assert!(ll_seen(b) && !ll_kept(b));
+        // Kept, then passed again (the editor closed while it was held).
+        ll_event(b, false, || false);
+        assert!(ll_event(b, true, || true));
+        assert!(!ll_event(b, true, || false));
+        assert!(!ll_kept(b));
+        ll_event(b, false, || false);
+    }
+
     use super::*;
 
     #[test]
@@ -701,8 +857,28 @@ mod tests {
     }
 }
 
+/// The Horizon layout's index among the `menu.visual` choices.
+#[cfg(visuals)]
+pub const LAYOUT_HORIZON: usize = 1;
+/// Not in this build: no choice reaches it.
+#[cfg(not(visuals))]
+pub const LAYOUT_HORIZON: usize = 254;
 /// The New PC layout's index among the `menu.visual` choices.
+#[cfg(visuals)]
 pub const LAYOUT_PC: usize = 2;
+#[cfg(not(visuals))]
+pub const LAYOUT_PC: usize = 1;
+/// The Nova layout's: the centred panel with pictures.
+#[cfg(visuals)]
+pub const LAYOUT_NOVA: usize = 3;
+#[cfg(not(visuals))]
+pub const LAYOUT_NOVA: usize = 255;
+
+/// The visual of a first run.
+#[cfg(visuals)]
+pub const DEFAULT_LAYOUT: usize = LAYOUT_NOVA;
+#[cfg(not(visuals))]
+pub const DEFAULT_LAYOUT: usize = LAYOUT_PC;
 
 /// Whether the menu's text entry is taking typed keys: the input hooks
 /// keep the letters from the title then (no walking while typing).
@@ -713,7 +889,7 @@ pub fn set_typing(on: bool) {
 }
 
 pub fn typing() -> bool {
-    TYPING.load(Ordering::Relaxed)
+    TYPING.load(Ordering::Relaxed) || crate::emotewheel::locker_open()
 }
 
 /// The New PC layout animates (toggles, hovers, page fades): always —
@@ -734,10 +910,126 @@ pub fn pc_layout() -> bool {
     ui_look()[0] == LAYOUT_PC
 }
 
-/// Whether the New PC menu is open — the mouse belongs to the menu
+/// Whether the Nova layout is the one picked.
+pub fn nova_layout() -> bool {
+    ui_look()[0] == LAYOUT_NOVA
+}
+
+/// Whether the Horizon layout is the one picked.
+pub fn band_layout() -> bool {
+    ui_look()[0] == LAYOUT_HORIZON
+}
+
+/// Whether the layout picked is worked with the mouse.
+pub fn mouse_layout() -> bool {
+    pc_layout() || nova_layout()
+}
+
+/// Whether a menu made for the mouse is open — the mouse belongs to it
 /// then, and the input hooks keep it from the title.
 pub fn pc_open() -> bool {
-    work() & DRAW != 0 && pc_layout()
+    work() & DRAW != 0 && mouse_layout()
+}
+
+/// The editor's mouse pointer, set free to click in the library.
+static EDITOR_CURSOR: AtomicBool = AtomicBool::new(false);
+
+pub fn set_editor_cursor(free: bool) {
+    EDITOR_CURSOR.store(free, Ordering::Relaxed);
+}
+
+/// Whether the editor's pointer is free right now (never under the menu).
+pub fn editor_cursor() -> bool {
+    EDITOR_CURSOR.load(Ordering::Relaxed)
+        && crate::spooner::editor_on()
+        && work() & DRAW == 0
+}
+
+/// Whether the mouse is the trainer's: the New PC menu is open, the
+/// editor's pointer is free, or the Emote Wheel is open.
+pub fn mouse_ours() -> bool {
+    pc_open()
+        || editor_cursor()
+        || crate::emotewheel::wheel_open()
+        || crate::emotewheel::locker_open()
+}
+
+/// Whether the low-level mouse hook must run: the mouse is the trainer's,
+/// or the editor is on. The editor needs it while the right button holds
+/// the camera too: the press was kept from the title, so the key state
+/// never shows it down, and only the hook's view tells a hold from a tap.
+/// It swallows nothing then; `mouse_ours` alone decides that.
+pub fn mouse_hook_wanted() -> bool {
+    mouse_ours() || (crate::spooner::editor_on() && work() & DRAW == 0)
+}
+
+/// The keyboard layout chosen: 0 the one Windows uses, 1 AZERTY, 2 QWERTY.
+static KEYBOARD: AtomicU8 = AtomicU8::new(0);
+
+/// The settings file's words for the choices, in their order.
+pub const KEYBOARD_KEYS: [&str; 3] = ["auto", "azerty", "qwerty"];
+
+pub fn keyboard() -> usize {
+    usize::from(KEYBOARD.load(Ordering::Relaxed)).min(2)
+}
+
+pub fn set_keyboard(i: usize) {
+    KEYBOARD.store(i.min(2) as u8, Ordering::Relaxed);
+}
+
+/// Whether the keyboard is read as ZQSD.
+pub fn zqsd() -> bool {
+    match keyboard() {
+        1 => true,
+        2 => false,
+        _ => azerty_detected(),
+    }
+}
+
+/// Whether the layout typed with is an AZERTY one: the key at Q's place
+/// writes A. Asked again once a second (the player may switch).
+#[cfg(all(windows, not(test)))]
+pub fn azerty_detected() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, MAPVK_VSC_TO_VK, MapVirtualKeyExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, yes)) = *last
+        && at.elapsed() < Duration::from_secs(1)
+    {
+        return yes;
+    }
+    // SAFETY: plain queries; a null window asks for this thread's layout.
+    let vk = unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        MapVirtualKeyExW(0x10, MAPVK_VSC_TO_VK, GetKeyboardLayout(thread))
+    };
+    // No answer: the language is the best guess.
+    let yes = match vk {
+        0 => matches!(crate::lang::current(), crate::lang::Lang::Fr),
+        vk => vk == u32::from(b'A'),
+    };
+    *last = Some((Instant::now(), yes));
+    yes
+}
+
+/// Without Windows (and under test) the language decides.
+#[cfg(any(test, not(windows)))]
+pub fn azerty_detected() -> bool {
+    matches!(crate::lang::current(), crate::lang::Lang::Fr)
+}
+
+/// The flight keys: forward, back, left, right.
+pub fn move_keys() -> [u8; 4] {
+    if zqsd() {
+        [b'Z', b'S', b'Q', b'D']
+    } else {
+        [b'W', b'S', b'A', b'D']
+    }
 }
 
 /// Nothing packed: no place known.
@@ -870,23 +1162,76 @@ pub fn ll_gone() {
 /// would be blind to the very keys it keeps for itself.
 static LL_KEYS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-pub fn set_ll_key(vk: u8, down: bool) {
+/// The presses among them the hook kept from the title, first press on:
+/// the key state never heard of those keys, and says "up" however long
+/// they are held.
+static LL_KEPT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+fn set_bit(keys: &[AtomicU64; 4], vk: u8, on: bool) {
     let (word, bit) = (usize::from(vk >> 6), 1u64 << (vk & 63));
-    if down {
-        LL_KEYS[word].fetch_or(bit, Ordering::Relaxed);
+    if on {
+        keys[word].fetch_or(bit, Ordering::Relaxed);
     } else {
-        LL_KEYS[word].fetch_and(!bit, Ordering::Relaxed);
+        keys[word].fetch_and(!bit, Ordering::Relaxed);
     }
+}
+
+fn bit_of(keys: &[AtomicU64; 4], vk: u8) -> bool {
+    keys[usize::from(vk >> 6)].load(Ordering::Relaxed) & (1u64 << (vk & 63)) != 0
+}
+
+pub fn set_ll_key(vk: u8, down: bool) {
+    set_bit(&LL_KEYS, vk, down);
+    if !down {
+        set_bit(&LL_KEPT, vk, false);
+    }
+}
+
+/// One key event as the keyboard hook saw it; `keeps` says whether a
+/// press is kept from the title. Whether this one is.
+pub fn ll_event(vk: u8, down: bool, keeps: impl FnOnce() -> bool) -> bool {
+    let was = bit_of(&LL_KEYS, vk);
+    set_ll_key(vk, down);
+    if !down {
+        return false;
+    }
+    let kept = keeps();
+    if !kept {
+        set_bit(&LL_KEPT, vk, false);
+    } else if !was {
+        set_bit(&LL_KEPT, vk, true);
+    }
+    kept
+}
+
+/// Exactly this key in the hook's view (no left and right sides).
+pub fn ll_seen(vk: u8) -> bool {
+    bit_of(&LL_KEYS, vk)
+}
+
+/// Whether exactly this key is held and unknown to the key state.
+pub fn ll_kept(vk: u8) -> bool {
+    bit_of(&LL_KEPT, vk)
 }
 
 /// Whether the keyboard hook last saw `vk` go down.
 pub fn ll_key(vk: u8) -> bool {
-    LL_KEYS[usize::from(vk >> 6)].load(Ordering::Relaxed) & (1u64 << (vk & 63)) != 0
+    let one = |k: u8| bit_of(&LL_KEYS, k);
+    // The hook sees the left and right modifiers (0xA0..=0xA5), never the
+    // generic Shift, Ctrl and Alt: a query for the generic key asks for
+    // either side. Without this a swallowed Ctrl was invisible to every
+    // `key_is_down(0x11)`, and Ctrl+Z never read as a chord.
+    match vk {
+        0x10 => one(0x10) || one(0xA0) || one(0xA1),
+        0x11 => one(0x11) || one(0xA2) || one(0xA3),
+        0x12 => one(0x12) || one(0xA4) || one(0xA5),
+        _ => one(vk),
+    }
 }
 
 /// The hook's view forgotten — re-armed or gone, it starts over.
 pub fn clear_ll_keys() {
-    for word in &LL_KEYS {
+    for word in LL_KEYS.iter().chain(&LL_KEPT) {
         word.store(0, Ordering::Relaxed);
     }
 }

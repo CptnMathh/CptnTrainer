@@ -6,6 +6,10 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The keys and pad buttons the menu reads: virtual-key and XInput constants, their mapping to
+//! menu inputs, the key-repeat timing, and which buttons stay hidden from the title after the
+//! menu closes.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -82,6 +86,8 @@ pub const PAD_LEFT: u16 = 0x0004;
 pub const PAD_RIGHT: u16 = 0x0008;
 pub const PAD_RB: u16 = 0x0200;
 pub const PAD_LB: u16 = 0x0100;
+pub const PAD_START: u16 = 0x0010;
+pub const PAD_BACK: u16 = 0x0020;
 pub const PAD_X: u16 = 0x4000;
 pub const PAD_Y: u16 = 0x8000;
 pub const PAD_A: u16 = 0x1000;
@@ -289,6 +295,49 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The buttons the title must not see while the menu is open: LB joins
+/// them on the Horizon layout, where it changes tab.
+pub fn open_mask() -> u16 {
+    if crate::knobs::band_layout() { PAD_MENU | PAD_LB } else { PAD_MENU }
+}
+
+/// The shoulder buttons and Page Up / Page Down as "previous" and "next".
+/// A shoulder button counts when it is let go with nothing else pressed
+/// meanwhile, so RB + A and RB + B stay what they are.
+#[derive(Debug, Default)]
+pub struct Bumpers {
+    pad: u16,
+    spoilt: u16,
+    keys: (bool, bool),
+}
+
+impl Bumpers {
+    /// `Some(true)` for next, `Some(false)` for previous.
+    pub fn step(&mut self, pad: u16, page_up: bool, page_down: bool) -> Option<bool> {
+        let mut out = None;
+        for (bit, forward) in [(PAD_LB, false), (PAD_RB, true)] {
+            if pad & bit != 0 && pad & !bit != 0 {
+                self.spoilt |= bit;
+            }
+            if self.pad & bit != 0 && pad & bit == 0 {
+                if self.spoilt & bit == 0 {
+                    out = Some(forward);
+                }
+                self.spoilt &= !bit;
+            }
+        }
+        if page_up && !self.keys.0 {
+            out = Some(false);
+        }
+        if page_down && !self.keys.1 {
+            out = Some(true);
+        }
+        self.pad = pad;
+        self.keys = (page_up, page_down);
+        out
+    }
+}
+
 /// The menu thread at the close: the menu buttons physically down now
 /// stay hidden from the title until let go.
 pub fn pad_closed(buttons: u16) {
@@ -410,5 +459,25 @@ mod tests {
         assert_eq!(m, 0);
         // Pressed again with the menu closed: the title sees it.
         assert_eq!(w.update(false, enter), 0);
+    }
+
+    #[test]
+    fn a_shoulder_button_changes_tab_only_when_pressed_alone() {
+        let mut b = Bumpers::default();
+        assert_eq!(b.step(PAD_RB, false, false), None);
+        assert_eq!(b.step(0, false, false), Some(true));
+        assert_eq!(b.step(PAD_LB, false, false), None);
+        assert_eq!(b.step(0, false, false), Some(false));
+        // RB + A opens or closes the menu: no tab change, in either order.
+        for held in [[PAD_RB, PAD_RB | PAD_A, PAD_RB], [PAD_A, PAD_RB | PAD_A, PAD_RB]] {
+            for pad in held {
+                assert_eq!(b.step(pad, false, false), None);
+            }
+            assert_eq!(b.step(0, false, false), None);
+        }
+        // The keys count once per press.
+        assert_eq!(b.step(0, true, false), Some(false));
+        assert_eq!(b.step(0, true, false), None);
+        assert_eq!(b.step(0, false, true), Some(true));
     }
 }

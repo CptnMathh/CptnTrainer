@@ -1,3 +1,8 @@
+// Part of CptnTrainer - distributed under the GNU Affero General Public
+// License v3 with additional terms (LICENSE at the repository root). What
+// this file takes from another project keeps that project's license:
+// see THIRD_PARTY_NOTICES.md.
+
 // Generated from Kerosene's vehicle_parts.txt / vehicle_model_parts.txt / vehicles.txt
 // (build 1.0.2.1, tools/re/gen_vehicle_data.py). Model keys are the game's own: the
 // low 64 bits of MurmurHash3_x64_128 (seed 0) of the model name.

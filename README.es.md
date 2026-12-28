@@ -24,6 +24,33 @@ Puedes previsualizar todo el menú aquí; perdón, no da dinero en la vida real.
 
 </div>
 
+## Presentación
+
+Todas las pantallas están dibujadas por el propio código del menú, sobre un fondo de muestra.
+
+![hero](docs/presentation/01-hero.jpg)
+
+![four menus](docs/presentation/02-four-menus.jpg)
+
+![colour themes](docs/presentation/03-colour-themes.jpg)
+
+![classic themes](docs/presentation/04-classic-themes.jpg)
+
+![player and vehicle](docs/presentation/05-player-and-vehicle.jpg)
+
+![world and sandbox](docs/presentation/06-world-and-sandbox.jpg)
+
+![editor](docs/presentation/07-editor.jpg)
+
+![editor tools](docs/presentation/08-editor-tools.jpg)
+
+<details>
+<summary><b>Todas las funciones de la A a la Z</b></summary>
+
+![all features A to Z](docs/presentation/09-all-features-a-z.jpg)
+
+</details>
+
 # EL PROYECTO AHORA ES DE CÓDIGO ABIERTO, ¡HAGÁMOSLO JUNTOS!
 > [!WARNING]
 > Para toda merge request, ten en cuenta:
@@ -53,22 +80,22 @@ Puedes previsualizar todo el menú aquí; perdón, no da dinero en la vida real.
 
 ## Visión general
 
-CptnTrainer es un inyector autónomo que carga una DLL de trainer en un `.exe` en ejecución y abre un menú completo directamente dentro del juego.
+CptnTrainer es un inyector autónomo — un único `.exe` (unos 110 MB) que lleva el trainer dentro, lo carga en un juego en ejecución y abre un menú completo directamente dentro del juego.
 
 - Ningún archivo del juego que modificar.
-- La carpeta del juego no se toca.
+- Inyectar no cambia ningún archivo del juego; **Install** añade archivos solo en la carpeta del runner y **Uninstall** los quita.
 - No se requiere instalación tradicional.
 - Ajustes, posiciones guardadas y logs almacenados aparte.
-- Menú completo en **inglés, francés, español, turco, chino simplificado y chino tradicional**.
+- Menú completo en **inglés, francés, español, turco, chino simplificado, chino tradicional, alemán, portugués, ruso y árabe**.
 
 ---
 
 ## Uso
 
-0. Pon `CptnTrainer-Injector.exe` y `CptnTrainer.dll` en la misma carpeta — cualquier carpeta, solo tienen que permanecer juntos. La DLL junto al inyector es siempre la que se inyecta (el inyector también lleva una copia de reserva en su interior, usada solo cuando no hay ninguna DLL a su lado).
+0. Pon `CptnTrainer-Injector.exe` donde quieras — es el único archivo necesario (unos 110 MB: el trainer va integrado, no hay una `.dll` aparte que descargar ni mantener al lado). Si una `CptnTrainer.dll` antigua está junto a él, bórrala: una `.dll` junto al exe tiene prioridad sobre el trainer integrado.
 1. Ejecuta `CptnTrainer-Injector.exe`.
 2. Selecciona el proceso del juego en ejecución con las flechas.
-3. Pulsa `Enter` para inyectar `CptnTrainer.dll`.
+3. Pulsa `Enter` para inyectar el trainer.
 4. Abre el menú dentro del juego:
 
 | Dispositivo | Entrada |
@@ -82,6 +109,10 @@ CptnTrainer es un inyector autónomo que carga una DLL de trainer en un `.exe` e
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Los ajustes viven en `CptnTrainer-Setting.toml` — un archivo TOML estructurado, editable a mano, con valores tipados y secciones. Las escrituras son atómicas (un cierre en mitad del guardado jamás puede truncarlo), un archivo corrupto se aparta como copia de seguridad en lugar de perderse, y los archivos planos `clave=valor` de versiones antiguas migran automáticamente en el primer arranque — nada se pierde.
+
+### Instalación (se carga en cada arranque, necesaria para mods)
+
+En la pestaña **Install** del inyector, pulsa Install y elige la carpeta del runner (la que tiene su lanzador, `larp.exe` o `vodka.exe`), con el juego cerrado. Tras actualizar, repítelo. Los mods de texturas lo necesitan: inyectar con el juego en marcha llega tarde para ellos. **Uninstall** quita lo añadido; tus mods se quedan.
 
 ---
 
@@ -113,17 +144,17 @@ Un menú reorganizado en torno a las características más usadas:
 La navegación, como prefieras:
 
 - **Teclado** — flechas, Enter, Retroceso y Suprimir.
-- **Mando** — cruceta y A/B, `Y` para favoritos, `RB + A` para abrir/cerrar.
+- **Mando** — cruceta y A/B, pulsación del stick derecho para favoritos, `RB + A` para abrir/cerrar.
 - **Ratón** — soporte completo: pasar por encima, clic, desplazamiento con la rueda, deslizadores. Los clics destinados a tus otras ventanas pasan con normalidad — el trainer nunca atrapa tu cursor.
 
 Herramientas integradas:
 
 - **Búsqueda** — `Ctrl+F` busca cada truco, vehículo, arma y lugar desde cualquier parte.
-- **Favoritos** — marca cualquier fila con `F3`, `F`, el `Y` del mando o un clic del botón central: encabeza su página y llega a la página de Favoritos, conservado entre sesiones.
-- **Tres diseños** — la lista clásica, el estilo de riel de iconos hecho para el mando, y el panel de PC (columnas, deslizadores, pensado para el ratón).
+- **Favoritos** — marca cualquier fila con `H`, la pulsación del stick derecho del mando o un clic del botón central: encabeza su página y llega a la página de Favoritos, conservado entre sesiones.
+- **Cuatro diseños** — **Nova** (por defecto: un panel grande con barra lateral, imágenes de vista previa, cuadrículas de catálogo, deslizadores y ficha de detalle, con ratón, teclado o mando), la lista clásica, el estilo de riel de iconos para el mando y el panel de PC. Se elige en `Ajustes → Apariencia del menú → Visual`.
 - **Personalización profunda** — temas de color, tamaño del menú, densidad de filas, opacidad, banner, estilo de interruptores y un deslizador de tamaño de imagen (50–300 %) con vista previa en vivo.
 - **Imágenes en alta definición** — vehículos, armas, retratos de NPC y animales renderizados desde fuentes de resolución completa, nítidos incluso en tamaños grandes.
-- **Seis idiomas** — todo el menú (páginas, botones, interruptores, textos de ayuda, valores de opciones) en inglés, francés, español, turco, chino simplificado y chino tradicional. Los iconos nunca cambian con el idioma.
+- **Diez idiomas** — todo el menú (páginas, botones, interruptores, textos de ayuda, valores de opciones) en inglés, francés, español, turco, chino simplificado, chino tradicional, alemán, portugués, ruso y árabe. Los iconos nunca cambian con el idioma.
 - Con el menú abierto, el juego no recibe nada — las entradas de teclado, ratón y mando se filtran todas (el mando se enmascara justo en el punto donde el juego fusiona cada fuente de controladores: XInput, SDL y HID nativo quedan cubiertos por igual) — mientras los clics y teclas destinados a tus otras aplicaciones siguen funcionando.
 - **Discord Rich Presence** — muestra el juego en tu estado de Discord: a quién interpretas, a pie o conduciendo qué, la hora dentro del juego. Activado por defecto, un interruptor en Ajustes, necesita la app de Discord en ejecución.
 - **Sin coste de entrada** — el filtrado de entradas y los escaneos de hooks están diseñados para cero microtirones: nada pesado corre en la ruta de renderizado, y el ratón nunca se enruta por el trainer mientras juegas.
@@ -194,6 +225,7 @@ Un sistema completo de gestión de armas que cubre todo el catálogo del juego, 
 - Opciones de munición.
 - **Muertes de un golpe** — todo lo que golpeas muere al instante: el daño elevado por encima de toda reserva de vida, junto al multiplicador de daño más moderado.
 - Opciones de daño de armas.
+- **Dar todo / Recargar todo / Quitar todo** — acciones de arsenal en masa: todo el catálogo concedido progresivamente, munición rellenada en todo lo que llevas, o el inventario vaciado de una vez.
 
 ### Vehículos
 
@@ -210,6 +242,7 @@ Un sistema completo de gestión de armas que cubre todo el catálogo del juego, 
 Los vehículos aparecen a unos 4 metros delante del jugador, en el suelo, para los coches, motos y bicis soportados. Los demás tipos conservan su comportamiento de generación nativo.
 
 - **Calificaciones de rendimiento** — bajo la vista previa del vehículo, las calificaciones sobre 10 de Velocidad / Aceleración / Agarre / Frenado (de los datos de [Palmshift](https://github.com/Piixell/Palmshift) ajustados por la comunidad), mostradas solo para los vehículos que los datos cubren — una calificación desconocida simplemente deja fuera su fila.
+- **Special & Standout** — 282 configuraciones únicas de historia, bandas y misiones en cinco categorías: el vehículo aparece con su kit especial, piezas y pintura ya montados.
 
 #### Modificaciones de vehículos
 
@@ -227,6 +260,7 @@ Todo para tu montura en un submenú:
 - **Potencia de frenado** — los frenos muerden más fuerte: Original / x2 / x3 / Instantáneo, la deceleración aplicada cuadro a cuadro.
 - **Ingrávido, Sin colisión, Opacidad, Sesgo de dirección** — los toggles de física: un coche flotante, fantasma, transparente, o que tira hacia un lado.
 - **Subir tras el spawn** — después de aparecer el vehículo, se te coloca directamente en el asiento del conductor.
+- **Invocar último vehículo** — tu último vehículo conducido se teletransporta frente a ti, asentado sobre sus ruedas. **Subir al vehículo más cercano** — directo al asiento del conductor del más cercano en 100 m. **Nivel de suciedad y Bloqueo de puertas** — los controles de cuidado: cuán sucio se ve el coche y si sus puertas permanecen bloqueadas.
 
 ### Teletransporte
 
@@ -278,6 +312,28 @@ En `Vehículo → Taller de tuning` — el port de la investigación de Kerosene
 - **Versiones de fábrica** — versiones policía, taxi, guardacostas, militar, lifeguard y especiales: el juego las construye desde presets (una Lowline policial es el modelo base en su kit policial), y el taller las aplica al coche en el que estás — 3.344 presets de fábrica sobre 327 modelos, las de servicio con nombre. El raro preset que dejaría el coche sin carrocería es vigilado y la carrocería se repone.
 - **Piezas de este vehículo** — cada pieza de las demás versiones del modelo (barras de luces, defensas, pinturas de servicio…) se une automáticamente a la lista del hueco, montada como cualquier otra pieza.
 
+### Modo Editor
+
+**Modo Editor** (`World → Editor Mode`): un editor de escenas completo, organizado como el de un motor de juego, con ratón y teclado (AZERTY o QWERTY) o con mando.
+
+- **Barra de herramientas y menús** — Escena, Edición, Ver, Carrera, Opciones y Ayuda; herramientas mano / mover / girar, controles de mundo o de objeto, imán y tamaño del paso; menús de clic derecho, arrastrar y soltar, paneles redimensionables.
+- **Jerarquía** — todos los objetos de la escena con filtro, mostrar/ocultar, bloqueo, selección múltiple con `Ctrl + clic`, nombres (`F2`) y grupos (`Ctrl + G`).
+- **Inspector** — posición y rotación editables, interruptores visible / congelado / colisión / bloqueado, copias en fila, en círculo o en cuadrado, alineación, separación igual, giro al azar.
+- **Biblioteca** — 4.760 objetos por categoría, además de vehículos, personajes y animales, con búsqueda, favoritos y recientes; vista previa en el mundo al pasar por encima; reemplazo de la selección por otro modelo.
+- **Miniaturas** — tomadas de la imagen del juego una vez por objeto, una a una mientras no haces nada, y guardadas en `%LOCALAPPDATA%\victory\CptnTrainer\thumbnails`. `Opciones → Miniaturas` descarga el paquete publicado, importa uno o exporta el tuyo.
+- **Edición** — deshacer / rehacer, copiar, cortar y pegar objetos, copiar y pegar posición y rotación, poner en el suelo, hasta 300 objetos.
+- **Objetos que ya están en el mundo**: seleccionar, mover, girar, congelar, ocultar y devolver. Solo los objetos con entidad propia: los edificios y el decorado fijo no se pueden elegir.
+- **Escenas** — guardar, copia automática, renombrar, importar, exportar y portapapeles, con tus cambios en los objetos del juego. Guarda una selección como prefab y colócala donde quieras con **Añadir aquí**.
+- **Carrera** — coloca una salida y puntos de control, y recorre el circuito.
+- **Opciones** — tus atajos, AZERTY / QWERTY, idioma.
+- **Probar** o **Jugar desde aquí** sale del editor para probar la escena. `H` en el editor muestra todos los controles.
+
+### Mods
+
+- `Spawn de vehiculo → Vehículos de mods`: aparece cuando se encuentran vehículos de mods, un botón por cada uno. `Spawn de vehiculo → Escribir un nombre de modelo` genera cualquier modelo.
+- CptnTrainer funciona junto a [VISE](https://github.com/letilav0/VISE) pero no lo incluye: instala VISE aparte para los mods que lo necesiten. El trainer solo lee los archivos de los mods y nunca los desactiva.
+- El menú de VISE (`vise-menu.asi`) choca con CptnTrainer: se mueve a `plugins\.disabled` y la desinstalación lo restaura.
+
 ### Sandbox
 
 En `Diversión → Sandbox` — los juguetes de física, sobre un mismo núcleo: los peatones y vehículos cercanos se escanean en los pools del juego y se empujan con el impulso nativo del juego (escalado por masa, así que el mismo número mueve a una persona y a un camión).
@@ -297,8 +353,21 @@ En `Diversión → Sandbox` — los juguetes de física, sobre un mismo núcleo:
 - **Asiento eyectable** — fuera del vehículo y directo hacia arriba.
 - **Estela de fuego** — fuegos detrás de ti al moverte.
 - **Toque incendiario** — la gente que rozas prende fuego.
+- **Money Gun**: cae dinero donde aterrizan tus tiros — los props de botin que pagan al recogerlos. **Golpe al suelo**: en el aire a pie, directo hacia abajo, y todo alrededor del aterrizaje sale despedido, sin dano de caida.
+- **Tirachinas**: lo que disparas sale lanzado hacia donde miras. **Teletransporte**: un disparo te lleva a lo que toca, una vez por segundo.
+- **Lluvia de coches / peatones**: vehiculos y gente caen del cielo a tu alrededor — treinta guardados cada uno. **Modo zombi**: la mitad de la gente se convierte, solo punos. **Vehicle gun**: cada disparo lanza un vehiculo hacia donde miras. **Stunts**: dash, gran salto y salto lateral — los kicks de Menyoo.
 
 Los juguetes no arrancan solos tras reiniciar (solo se recuerda el modo de arma elegido) — como en los demás menús, los destructivos piden opt-in cada sesión.
+
+### Emotes
+
+En `Fun → Emote Wheel` — una suite completa de emotes portada de [VI-Emotes](https://github.com/skicarver522/VI-Emotes), impulsada por un motor nativo de poses esqueléticas:
+
+- **Emote Wheel** — una rueda radial (pulsa RB + B en mando, Z en teclado): 115 emotes integrados, listos desde el inicio.
+- **Emotes Locker** — el navegador: cada emote con su vista previa, favoritos a un clic.
+- **Party Mode** — los NPC cercanos bailan en sincronía contigo; radio y cantidad a elegir.
+- **Música de emote** — cada emote con su propia pista, intro y bucle.
+- **Full Emotes Pack** — una descarga opcional en el menú añade el pack comunitario (1.391 emotes) a los integrados.
 
 ### Paneles superpuestos
 
@@ -320,8 +389,8 @@ El menú del trainer y los paneles superpuestos quedan excluidos de los métodos
 
 Un inyector simple y honesto:
 
-- Lee `CptnTrainer.dll` desde su propia carpeta, dondequiera que esté — mueve la pareja a cualquier parte, solo tienen que permanecer juntos. La DLL junto al inyector es siempre la que se inyecta.
-- Lleva dentro una copia de reserva de la DLL: si no hay DLL a su lado, la copia integrada se extrae junto al log y se usa — el juego nunca recibe una copia vieja en silencio, el log dice exactamente qué se cargó.
+- Un solo archivo: el trainer está integrado en `CptnTrainer-Injector.exe` (unos 110 MB), así que no hay nada más que copiar, mover ni mantener junto.
+- Una `CptnTrainer.dll` dejada junto al exe se usa en lugar del trainer integrado (útil para probar una build); el log dice exactamente cuál se cargó, así que una copia obsoleta nunca pasa desapercibida. Bórrala para volver al trainer integrado.
 - Selecciona el proceso del juego en ejecución con `↑ / ↓`, pulsa `Enter` para inyectar.
 - Solo se listan las ventanas de aplicación visibles; los procesos de sistema y de fondo quedan excluidos.
 - Protección contra doble inyección — se niega a inyectar dos veces en el mismo proceso, o en un segundo proceso mientras otro ya ejecuta el trainer.
@@ -344,6 +413,34 @@ Un inyector simple y honesto:
 - El backend **Mando DualSens** es recién llegado — si tu mando de PlayStation se queda mudo en ese modo, repórtalo (ver abajo), nada ayuda más que eso.
 
 ---
+
+## Créditos
+
+CptnTrainer se apoya en el trabajo de:
+
+- **[SPIN0ZAi](https://github.com/SPIN0ZAi)** — los vehículos Special & Standout ([#33](../../pull/33)), la invocación y el cuidado de vehículos ([#39](../../pull/39)), las acciones de arsenal en masa ([#40](../../pull/40)), toda la suite de emotes: rueda, locker, party mode y Fortnite HUD ([#41](../../pull/41)), la inyección en juegos abiertos como administrador ([#47](../../pull/47)), la convivencia con ViceHook ([#49](../../pull/49)) y el port Tequila ([#59](../../pull/59)).
+- **[bugycugy](https://github.com/bugycugy)** (Buğra Çağlar) — el idioma turco ([#20](../../pull/20), [#44](../../pull/44), [#63](../../pull/63)).
+- **[woshicaidan](https://github.com/woshicaidan)** — chino simplificado y tradicional ([#16](../../pull/16), [#45](../../pull/45)).
+- **[VI-Emotes](https://github.com/skicarver522/VI-Emotes)** — el motor de emotes y el formato de poses del que se porta la suite (MIT).
+- **[Kerosene](https://github.com/ACDevkit/Kerosene)** — la investigación del taller de tuning y la creación de objetos de la que se porta el Modo Editor.
+- **[Save Garage](https://github.com/NotHGM/save-garage) y [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — los datos verificados de presets de vehículos especiales (GPL-3.0).
+- **[Palmshift](https://github.com/Piixell/Palmshift)** — las valoraciones de rendimiento de vehículos ajustadas por la comunidad.
+
+## Compilar
+
+Ejecuta `CptnTrainer-src\BUILD ALL.cmd` en Windows (Rust MSVC, Git, herramientas C++ y CMake de Visual Studio). Detalles en [CONTRIBUTING](CONTRIBUTING.md) y [ARCHITECTURE](ARCHITECTURE.md).
+
+## Contribuir
+
+Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de abrir una pull request.
+
+## Licencia
+
+[GNU AGPL v3 con condiciones de atribución adicionales](LICENSE).
+
+**Excepto el modo Editor: es propietario, todos los derechos reservados** ([licencia del editor](LICENSE-EDITOR)). No se puede copiar, modificar, reutilizar ni importar en otro proyecto sin el consentimiento escrito de CptnMath. El trabajo de otros proyectos conserva su propia licencia ([avisos de terceros](THIRD_PARTY_NOTICES.md)).
+
+El código del Modo Editor y de los diseños Nexus y Horizon no está en este repositorio: una compilación hecha desde él tiene los diseños Old y New y no incluye el Modo Editor.
 
 ## Comentarios
 

@@ -140,20 +140,28 @@ fn carry() {
     }
 }
 
-/// Whether a `*-image-*.dll` module is mapped in this process — the
-/// title, loaded by whatever port program runs it.
+/// An executable at least this large carries the title itself (the
+/// current `larp.exe` links the game in, with no image dll).
+const GAME_EXE_MIN: usize = 96 * 1024 * 1024;
+
+/// Whether the title is mapped in this process: a `*-image-*.dll` loaded
+/// by the port program, or a program that is the title itself.
 fn title_image_stands() -> bool {
-    module_named(|name| name.contains("-image-") && name.ends_with(".dll"))
+    module_named(|name, size| {
+        (name.contains("-image-") && name.ends_with(".dll"))
+            || (name.ends_with(".exe") && size >= GAME_EXE_MIN)
+    })
 }
 
 /// Whether a `CptnTrainer*.dll` module is already mapped — a second
 /// copy would run the trainer twice.
 fn trainer_here() -> bool {
-    module_named(|name| name.starts_with("cptntrainer") && name.ends_with(".dll"))
+    module_named(|name, _| name.starts_with("cptntrainer") && name.ends_with(".dll"))
 }
 
-/// Runs `f` over this process's module names until it answers true.
-fn module_named(f: impl Fn(&str) -> bool) -> bool {
+/// Runs `f` over this process's module names and mapped sizes until it
+/// answers true.
+fn module_named(f: impl Fn(&str, usize) -> bool) -> bool {
     unsafe {
         let snap = CreateToolhelp32Snapshot(
             TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
@@ -175,7 +183,7 @@ fn module_named(f: impl Fn(&str) -> bool) -> bool {
                         .unwrap_or(entry.szModule.len())],
                 )
                 .to_lowercase();
-                if f(&name) {
+                if f(&name, entry.modBaseSize as usize) {
                     found = true;
                     break;
                 }

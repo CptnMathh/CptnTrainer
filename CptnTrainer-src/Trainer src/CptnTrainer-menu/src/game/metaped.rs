@@ -24,7 +24,6 @@ use super::mem;
 
 pub const WEAR_NATIVE: u64 = 0x33E8_0177_B03D_A5B6;
 
-const IMAGE_SIZE: u32 = 0x0B06_D000;
 const RESOLVE_RVA: usize = 0x0526_E340;
 const META_RVA: usize = 0x00FE_83B0;
 const REMOVE_RVA: usize = 0x027A_B720;
@@ -163,10 +162,15 @@ struct Delegate {
 #[repr(align(16))]
 struct Key([u8; 16]);
 
+#[allow(dead_code)]
 type ResolveFn = unsafe extern "win64" fn(*const u64) -> usize;
+#[allow(dead_code)]
 type MetaFn = unsafe extern "win64" fn(u32) -> usize;
+#[allow(dead_code)]
 type RemoveFn = unsafe extern "win64" fn(usize, *const CategorySlice, usize, u8);
+#[allow(dead_code)]
 type ResidentFn = unsafe extern "win64" fn(*const u8) -> u8;
+#[allow(dead_code)]
 type RequestFn = unsafe extern "win64" fn(
     *mut u8,
     *const u8,
@@ -182,11 +186,8 @@ pub struct MetaPed {
 }
 
 impl MetaPed {
-    /// The routines of build 1.0.2.1, checked by image size and first bytes.
-    pub fn checked(base: usize, size: u32) -> Result<Self, String> {
-        if size != IMAGE_SIZE {
-            return Err("Not in this executable: outfit removal needs game build 1.0.2.1.".into());
-        }
+    /// The routines of build 1.0.2.1, checked by their first bytes.
+    pub fn checked(base: usize, _size: u32) -> Result<Self, String> {
         let sig = |rva: usize, expected: &[u8]| {
             mem::read_vec(base + rva, expected.len()).is_some_and(|bytes| bytes == expected)
         };
@@ -224,9 +225,15 @@ impl MetaPed {
         #[repr(align(16))]
         struct Reference([u64; 2]);
         let reference = Reference(reference);
-        let f: ResolveFn = unsafe { std::mem::transmute(self.base + RESOLVE_RVA) };
-        let ped = unsafe { f(reference.0.as_ptr()) };
-        (ped > 0x10000)
+        // SAFETY: the title's resolver behind the vehguard — its walk
+        // of a streaming ECS chain faulting was the deep half's crash.
+        let ped = unsafe {
+            super::vehguard::guarded4(self.base + RESOLVE_RVA, reference.0.as_ptr() as u64, 0, 0, 0)
+        } as usize;
+        // plausible_ptr, not a bare threshold: the port's ECS chain
+        // answers counters and hashes where the console build answers
+        // addresses — the crash reports read exactly those as pointers.
+        super::mem::plausible_ptr(ped)
             .then_some(ped)
             .ok_or_else(|| "this body has no live ped object".into())
     }
@@ -240,9 +247,10 @@ impl MetaPed {
         if ecs == 0 {
             return Err("this body has no MetaPed look".into());
         }
-        let f: MetaFn = unsafe { std::mem::transmute(self.base + META_RVA) };
-        let meta = unsafe { f(ecs) };
-        (meta > 0x10000)
+        let meta = unsafe {
+            super::vehguard::guarded4(self.base + META_RVA, u64::from(ecs), 0, 0, 0)
+        } as usize;
+        super::mem::plausible_ptr(meta)
             .then_some(meta)
             .ok_or_else(|| "this body has no MetaPed look".into())
     }
@@ -297,8 +305,15 @@ impl MetaPed {
             count: categories.len() as u32,
             reserved: 0,
         };
-        let f: RemoveFn = unsafe { std::mem::transmute(self.base + REMOVE_RVA) };
-        unsafe { f(ped, &slice, 0, REMOVE_FLAGS) };
+        unsafe {
+            super::vehguard::guarded4(
+                self.base + REMOVE_RVA,
+                ped as u64,
+                std::ptr::addr_of!(slice) as u64,
+                0,
+                u64::from(REMOVE_FLAGS),
+            )
+        };
         Ok(())
     }
 
@@ -315,8 +330,7 @@ impl MetaPed {
     /// On the title's thread.
     pub unsafe fn resident(&self, piece: &Worn) -> bool {
         let key = Self::key_bytes(piece);
-        let f: ResidentFn = unsafe { std::mem::transmute(self.base + RESIDENT_RVA) };
-        unsafe { f(key.0.as_ptr()) != 0 }
+        unsafe { super::vehguard::guarded4(self.base + RESIDENT_RVA, key.0.as_ptr() as u64, 0, 0, 0) != 0 }
     }
 
     /// Asks the game to load this exact piece. True when it took the request.
@@ -332,15 +346,15 @@ impl MetaPed {
         let mut out = Out([0; 16]);
         let pos = Pos([0.0; 4]);
         let delegates = [Delegate::default(); 2];
-        let f: RequestFn = unsafe { std::mem::transmute(self.base + REQUEST_RVA) };
         unsafe {
-            f(
-                out.0.as_mut_ptr(),
-                key.0.as_ptr(),
+            super::vehguard::guarded6(
+                self.base + REQUEST_RVA,
+                out.0.as_mut_ptr() as u64,
+                key.0.as_ptr() as u64,
                 0,
-                pos.0.as_ptr(),
-                delegates.as_ptr(),
-                delegates.as_ptr().add(1),
+                pos.0.as_ptr() as u64,
+                delegates.as_ptr() as u64,
+                delegates.as_ptr().add(1) as u64,
             )
         };
         out.0[..12] == key.0[..12]

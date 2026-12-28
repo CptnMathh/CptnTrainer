@@ -1,3 +1,14 @@
+// CptnTrainer - a standalone in-game trainer
+// Copyright (C) 2025-2026 CptnMath
+//
+// License: GNU Affero General Public License v3 with additional terms
+// (attribution is mandatory in any reuse, including AI-generated output).
+// See the LICENSE file at the repository root. This notice must not be
+// removed.
+//
+// Parts ported from Kerosene keep the MIT License of their authors
+// (THIRD_PARTY_NOTICES.md).
+
 //! The vehicle mod shop's low layer — the port of Kerosene's
 //! `vehmods.cpp` (0.11.x, validated in game on this build): the game's
 //! own functions that resolve a vehicle, find its mod component, list
@@ -17,10 +28,6 @@
 use super::mem;
 use super::vehguard;
 
-/// The reference build this research belongs to: PE timestamp and image
-/// size, the same pair the bank deposit validates.
-pub(crate) const GAME_BUILD: u32 = 1794606036;
-const IMAGE_SIZE: u32 = 0x0B06_D000;
 
 /// The internal functions, as offsets into the image. Same build only —
 /// every one is byte-checked before use.
@@ -39,17 +46,10 @@ const LIST_FREE_RVA: usize = 0x04D9_C130;
 const ITEM_DATABASE_BASE_RVA: usize = 0x0AB8_3EC0;
 const MOD_ITEM_CATALOG_RVA: usize = 0x0AB8_3EB8;
 
-/// The paint natives — called through the ordinary native layer, they
-/// are ordinary script functions.
-pub(crate) const MOD_ITEM_SLOT_NATIVE: u64 = 0xAC7E_989C_A030_3B7A;
-pub(crate) const PAINT_RGB_NATIVE: u64 = 0xCC96_74C5_3671_0C5C;
-
-/// The four paint slots: primary, secondary, third, and the secondary's
-/// alternative some cars use.
+/// The paint slots: primary, secondary and third.
 pub(crate) const SLOT_PRIMARY: u32 = 0xFDB5_08CB;
 pub(crate) const SLOT_SECONDARY: u32 = 0x9685_3611;
 pub(crate) const SLOT_THIRD: u32 = 0x5A3D_8325;
-pub(crate) const SLOT_SECONDARY_ALT: u32 = 0x32A8_7BF6;
 
 /// Byte signatures from the reference build, twenty bytes each — the
 /// deposit's discipline: exact bytes or the function is not what the
@@ -131,20 +131,6 @@ pub(crate) struct CatalogItem {
 use std::sync::atomic::{AtomicI32, Ordering};
 static STATE: AtomicI32 = AtomicI32::new(0);
 
-/// Reads the image's own PE header: timestamp and size, the pair the
-/// research pins.
-fn image_valid(base: usize) -> bool {
-    let Some(pe) = mem::read_u32(base + 0x3C).map(|p| p as usize) else {
-        return false;
-    };
-    if !(0x40..0x1000).contains(&pe) {
-        return false;
-    }
-    let stamp = mem::read_u32(base + pe + 8);
-    let size = mem::read_u32(base + pe + 0x18 + 0x38);
-    stamp == Some(GAME_BUILD) && size == Some(IMAGE_SIZE)
-}
-
 /// Whether every function's first bytes are the reference build's.
 /// Logged once either way.
 fn check(base: usize) -> bool {
@@ -153,23 +139,19 @@ fn check(base: usize) -> bool {
         -1 => return false,
         _ => {}
     }
-    let mut ok = image_valid(base);
-    if ok {
-        for (rva, sig, what) in FUNCTIONS {
-            let mut got = [0u8; 20];
-            let read = mem::read_vec(base + rva, 20).map(|v| {
-                got.copy_from_slice(&v);
-            });
-            if read.is_none() || &got != sig {
-                super::log(&format!(
-                    "vmods: the {what} function is not the reference build's: the mod shop stays closed"
-                ));
-                ok = false;
-                break;
-            }
+    let mut ok = true;
+    for (rva, sig, what) in FUNCTIONS {
+        let mut got = [0u8; 20];
+        let read = mem::read_vec(base + rva, 20).map(|v| {
+            got.copy_from_slice(&v);
+        });
+        if read.is_none() || &got != sig {
+            super::log(&format!(
+                "vmods: the {what} function was not found: the mod shop stays closed"
+            ));
+            ok = false;
+            break;
         }
-    } else {
-        super::log("vmods: not the reference build: the mod shop stays closed");
     }
     STATE.store(if ok { 1 } else { -1 }, Ordering::Relaxed);
     ok
@@ -439,10 +421,6 @@ pub(crate) fn catalog(base: usize) -> Vec<CatalogItem> {
     out
 }
 
-/// Whether a slot hash is one of the four paint slots.
-pub(crate) fn is_paint_slot(s: u32) -> bool {
-    s == SLOT_PRIMARY || s == SLOT_SECONDARY || s == SLOT_THIRD || s == SLOT_SECONDARY_ALT
-}
 
 #[cfg(test)]
 mod tests {
@@ -475,23 +453,10 @@ mod tests {
                 .find(|(vaddr, span, _)| *vaddr <= rva && rva < vaddr + span)
                 .map(|(vaddr, _, raddr)| raddr + (rva - vaddr))
         };
-        // The header's own numbers first.
-        let stamp = u32::from_le_bytes(data[pe + 8..pe + 12].try_into().unwrap());
-        assert_eq!(stamp, GAME_BUILD, "the reference binary's timestamp");
         for (rva, sig, what) in FUNCTIONS {
             let off = rva2off(rva).unwrap_or_else(|| panic!("{what}: rva outside the sections"));
             let got = &data[off..off + 20];
             assert_eq!(got, sig, "{what}: the signature is not the binary's");
         }
-    }
-
-    /// The paint slots are the four the research names, no duplicates.
-    #[test]
-    fn the_paint_slots_are_the_research() {
-        assert!(is_paint_slot(SLOT_PRIMARY));
-        assert!(is_paint_slot(SLOT_SECONDARY));
-        assert!(is_paint_slot(SLOT_THIRD));
-        assert!(is_paint_slot(SLOT_SECONDARY_ALT));
-        assert!(!is_paint_slot(0xCF23_7743));
     }
 }

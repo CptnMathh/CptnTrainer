@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The teleport lists (collection cards, wands, unique vehicles, shops, easter eggs), parsed
+//! from the data files compiled into the library.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -34,11 +37,11 @@
 
 use std::sync::OnceLock;
 
-const CARD_DATA: &str = include_str!("../data/card.txt");
-const WAND_DATA: &str = include_str!("../data/wand.txt");
-const UNIQUE_DATA: &str = include_str!("../data/uniquevehicle.txt");
-const SHOP_DATA: &str = include_str!("../data/easyvicecityshop.txt");
-const EASTER_DATA: &str = include_str!("../data/eastereggs.txt");
+const CARD_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/card.txt"));
+const WAND_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/wand.txt"));
+const UNIQUE_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/uniquevehicle.txt"));
+const SHOP_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/easyvicecityshop.txt"));
+const EASTER_DATA: &str = include_str!(concat!(env!("OUT_DIR"), "/eastereggs.txt"));
 
 /// One spot: its name and place (x, y, z), in file order.
 #[derive(Clone, Debug)]
@@ -133,6 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn the_bundled_lists_parse() {
         assert_eq!(card_spots().len(), 479, "cards: {}", card_spots().len());
         assert_eq!(wand_spots().len(), 108, "wands: {}", wand_spots().len());

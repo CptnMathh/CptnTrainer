@@ -29,7 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// game's does — but forks should register their own application rather
 /// than ride on this one's name. Building without the file? Create it,
 /// nineteen or so digits of your own application's id, nothing else.
-const CLIENT_ID: &str = include_str!("../discord-app.id");
+const CLIENT_ID: &str = include_str!(concat!(env!("OUT_DIR"), "/discord-app.id"));
 /// The art asset keys the developer application carries (Rich Presence
 /// -> Art Assets). Missing assets are simply not drawn — the presence
 /// works without them.
@@ -132,7 +132,12 @@ pub fn set_on(on: bool) {
     if on && !THREAD_UP.swap(true, Ordering::Relaxed) {
         let spawned = std::thread::Builder::new()
             .name("discord-presence".into())
-            .spawn(presence_thread);
+            .spawn(|| {
+                // Should it panic, the next switch-on starts a new one.
+                if std::panic::catch_unwind(presence_thread).is_err() {
+                    THREAD_UP.store(false, Ordering::Relaxed);
+                }
+            });
         match spawned {
             Ok(thread) => {
                 *THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread);
@@ -203,6 +208,8 @@ fn trd_in(
         crate::lang::Lang::Zh => zh,
         crate::lang::Lang::ZhHant => tw,
         crate::lang::Lang::En => en,
+        // The later languages keep these fragments in their own tables.
+        other => crate::lang::line(other, en),
     }
 }
 

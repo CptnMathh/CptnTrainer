@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The CPU painter of the menu itself: its layout constants and palette, and the canvas that
+//! draws the banner, rows, help and icons into RGBA layers.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -43,6 +46,13 @@ pub const TOP: f32 = 28.0;
 /// The menu's top-left corner on the picture, layout pixels before the
 /// scale: its corner plus the Settings > Position offsets.
 pub fn origin() -> (f32, f32) {
+    // Horizon and Nexus sit in the middle of the picture.
+    if crate::knobs::band_layout() {
+        return crate::horizon::origin();
+    }
+    if crate::knobs::nova_layout() {
+        return crate::nova::origin();
+    }
     let (top, side) = crate::knobs::menu_pos();
     (LEFT + side, TOP + top)
 }
@@ -142,13 +152,6 @@ const BANNER2_IMG_H: usize = 555;
 const DISC_ACCENT: Colour = [88, 101, 242, 255];
 const DISC_GRAD: [[u8; 3]; 3] = [[88, 101, 242], [114, 137, 218], [87, 221, 246]];
 const G6_ACCENT: Colour = [139, 92, 246, 255];
-/// The New layout's geometry, in 1080-line units.
-const NEW_WIDTH: f32 = 480.0;
-const RAIL_W: f32 = 62.0;
-const RAIL_BTN: f32 = 32.0;
-const RAIL_GAP: f32 = 8.0;
-const NEW_HEADER: f32 = 72.0;
-const CAPTION_H: f32 = 34.0;
 
 /// The faces at one scale.
 pub struct Fonts {
@@ -168,6 +171,12 @@ impl Fonts {
             scale,
         }
     }
+}
+
+/// `floor(v * k / 255)` of the two 16-bit halves of `lanes`, each up to 255.
+fn part_of_255(lanes: u32, k: u32) -> u32 {
+    let t = lanes * k;
+    ((t + 0x0001_0001 + ((t >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff
 }
 
 /// The painted menu.
@@ -279,8 +288,119 @@ impl Canvas {
 
     pub(crate) fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, colour: Colour) {
         for y in y0.max(0)..y1.min(self.h) {
-            for x in x0.max(0)..x1.min(self.w) {
-                self.blend(x, y, colour, 255);
+            self.span(x0, x1, y, colour);
+        }
+    }
+
+    /// `colour` over the run [x0, x1) of row `y` at full coverage: the
+    /// arithmetic of `blend`, worked out once for the whole run.
+    fn span(&mut self, x0: i32, x1: i32, y: i32, colour: Colour) {
+        let (x0, x1) = (x0.max(0), x1.min(self.w));
+        if y < 0 || y >= self.h || x1 <= x0 {
+            return;
+        }
+        let at = ((y * self.w + x0) * 4) as usize;
+        let run = &mut self.px[at..at + (x1 - x0) as usize * 4];
+        if colour[3] == 255 && self.fade == 255 {
+            for p in run.chunks_exact_mut(4) {
+                p.copy_from_slice(&colour);
+            }
+            return;
+        }
+        let a = u32::from(colour[3]) * u32::from(self.fade) / 255;
+        let keep = 255 - a;
+        let [r, g, b] = [0, 1, 2].map(|c| (u32::from(colour[c]) * a / 255) as u8);
+        // A pixel's four channels at once, two to a multiplication. No sum
+        // passes 255: the colour is premultiplied by the same alpha.
+        let src = u32::from_le_bytes([r, g, b, a as u8]);
+        for p in run.chunks_exact_mut(4) {
+            let under = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+            let rb = part_of_255(under & 0x00ff_00ff, keep);
+            let ga = part_of_255((under >> 8) & 0x00ff_00ff, keep);
+            p.copy_from_slice(&(src + (rb | (ga << 8))).to_le_bytes());
+        }
+    }
+
+    /// Blits a straight-RGBA sprite onto (`dx`, `dy`, `dw`, `dh`) with bilinear sampling
+    /// and optional opacity `alpha` (0..=255), without altering RGB channels or aspect.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blit_rgba(
+        &mut self,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+        sw: u32,
+        sh: u32,
+        alpha: u8,
+        rgba: &[u8],
+    ) {
+        if dw <= 0 || dh <= 0 || sw == 0 || sh == 0 || alpha == 0 || rgba.len() < (sw * sh * 4) as usize {
+            return;
+        }
+        let alpha_scale = alpha as f32 / 255.0;
+        let swf = sw as f32;
+        let shf = sh as f32;
+        let dwf = dw as f32;
+        let dhf = dh as f32;
+        let y_start = dy.max(0);
+        let y_end = (dy + dh).min(self.h);
+        let x_start = dx.max(0);
+        let x_end = (dx + dw).min(self.w);
+        // Each column's two source pixels and their mix, the same on every row.
+        let columns: Vec<(usize, usize, f32)> = (x_start..x_end)
+            .map(|px| {
+                let fx = ((px - dx) as f32 + 0.5) * swf / dwf - 0.5;
+                let x0 = (fx.floor() as i32).clamp(0, sw as i32 - 1) as usize;
+                (x0, (x0 + 1).min(sw as usize - 1), fx - fx.floor())
+            })
+            .collect();
+        for py in y_start..y_end {
+            let fy = ((py - dy) as f32 + 0.5) * shf / dhf - 0.5;
+            let y0 = (fy.floor() as i32).clamp(0, sh as i32 - 1) as usize;
+            let y1 = (y0 + 1).min(sh as usize - 1);
+            let ty = fy - fy.floor();
+            let ty8 = (ty * 256.0) as u32;
+            for (px, &(x0, x1, tx)) in (x_start..x_end).zip(&columns) {
+                let i00 = (y0 * sw as usize + x0) * 4;
+                let i10 = (y0 * sw as usize + x1) * 4;
+                let i01 = (y1 * sw as usize + x0) * 4;
+                let i11 = (y1 * sw as usize + x1) * 4;
+                // Pictures are opaque nearly everywhere: mixed in whole numbers.
+                if rgba[i00 + 3] & rgba[i10 + 3] & rgba[i01 + 3] & rgba[i11 + 3] == 255 {
+                    let tx8 = (tx * 256.0) as u32;
+                    let mut col = [0u8, 0, 0, alpha];
+                    for (c, out) in col.iter_mut().take(3).enumerate() {
+                        let top = u32::from(rgba[i00 + c]) * (256 - tx8) + u32::from(rgba[i10 + c]) * tx8;
+                        let bottom = u32::from(rgba[i01 + c]) * (256 - tx8) + u32::from(rgba[i11 + c]) * tx8;
+                        *out = ((top * (256 - ty8) + bottom * ty8 + 32768) >> 16) as u8;
+                    }
+                    self.blend(px, py, col, 255);
+                    continue;
+                }
+                let w00 = (1.0 - tx) * (1.0 - ty);
+                let w10 = tx * (1.0 - ty);
+                let w01 = (1.0 - tx) * ty;
+                let w11 = tx * ty;
+
+                let a = rgba[i00 + 3] as f32 * w00
+                    + rgba[i10 + 3] as f32 * w10
+                    + rgba[i01 + 3] as f32 * w01
+                    + rgba[i11 + 3] as f32 * w11;
+                if a <= 0.5 {
+                    continue;
+                }
+                let mut col = [0u8; 4];
+                for c in 0..3 {
+                    let prem = (rgba[i00 + c] as f32 * rgba[i00 + 3] as f32 * w00
+                        + rgba[i10 + c] as f32 * rgba[i10 + 3] as f32 * w10
+                        + rgba[i01 + c] as f32 * rgba[i01 + 3] as f32 * w01
+                        + rgba[i11 + c] as f32 * rgba[i11 + 3] as f32 * w11)
+                        / a;
+                    col[c] = prem.round().clamp(0.0, 255.0) as u8;
+                }
+                col[3] = (a * alpha_scale).round().clamp(0.0, 255.0) as u8;
+                self.blend(px, py, col, 255);
             }
         }
     }
@@ -304,6 +424,8 @@ impl Canvas {
 
     /// Antialiased circular outline; width zero draws a filled disk.
     pub(crate) fn stroke_circle(&mut self, cx: i32, cy: i32, radius: i32, width: f32, colour: Colour) {
+        // An endless width would overflow the sums below.
+        let width = width.min(1e6);
         let outer = radius as f32 + width.max(1.0) * 0.5;
         let inner = (radius as f32 - width.max(1.0) * 0.5).max(0.0);
         for y in (cy - outer.ceil() as i32 - 1).max(0)..(cy + outer.ceil() as i32 + 1).min(self.h) {
@@ -356,10 +478,32 @@ impl Canvas {
         // the shape is straight, outside the distance wraps around the
         // corner circles (iq's rounded-box distance).
         let (hx, hy) = ((x1 - x0) as f32 / 2.0 - r, (y1 - y0) as f32 / 2.0 - r);
+        let (left, right) = ((x0 - 1).max(0), (x1 + 2).min(self.w));
+        // Wholly off a side (a handle following an object off the screen):
+        // nothing to draw, and `clamp(left, right)` below would panic.
+        if left >= right {
+            return;
+        }
         for y in (y0 - 1).max(0)..(y1 + 2).min(self.h) {
-            for x in (x0 - 1).max(0)..(x1 + 2).min(self.w) {
+            let qy = (y as f32 + 0.5 - cy).abs() - hy;
+            // Most of a row is covered in full and laid as one run; only
+            // the pixels at the edges need their distance worked out.
+            let inner = r - 0.5;
+            let full = (qy <= inner).then(|| {
+                let half = if qy <= 0.0 {
+                    hx + inner
+                } else {
+                    hx + (inner * inner - qy * qy).max(0.0).sqrt()
+                } - 0.01;
+                ((cx - half - 0.5).ceil() as i32, (cx + half - 0.5).floor() as i32 + 1)
+            });
+            let (full0, full1) = match full {
+                Some((a, b)) if b > a => (a.clamp(left, right), b.clamp(left, right)),
+                _ => (right, right),
+            };
+            self.span(full0, full1, y, colour);
+            for x in (left..full0).chain(full1.max(left)..right) {
                 let qx = (x as f32 + 0.5 - cx).abs() - hx;
-                let qy = (y as f32 + 0.5 - cy).abs() - hy;
                 let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
                 let d = outside + qx.max(qy).min(0.0) - r;
                 let cover = ((0.5 - d).clamp(0.0, 1.0) * 255.0) as u8;
@@ -491,7 +635,7 @@ impl Canvas {
     /// The glyph run itself.
     fn glyphs(&mut self, atlas: &Atlas, x: i32, y: i32, text: &str, colour: Colour) {
         let mut pen = x;
-        for c in text.chars() {
+        for c in crate::rtl::visual(text).chars() {
             let Some(g) = atlas.glyph(c) else { continue };
             for gy in 0..g.height as i32 {
                 for gx in 0..g.width as i32 {
@@ -657,7 +801,7 @@ impl Canvas {
 
     /// Outline icon `which` in a `side`-pixel box centred on (cx, cy),
     /// its line `stroke` pixels wide — a cached mask, blended once.
-    fn vector(
+    pub(crate) fn vector(
         &mut self,
         which: crate::vector::Icon,
         cx: f32,
@@ -666,6 +810,10 @@ impl Canvas {
         stroke: f32,
         colour: Colour,
     ) {
+        // Far off (or not a number): nothing to draw, and no sum overflows.
+        if !(cx.abs() < 1e7 && cy.abs() < 1e7) {
+            return;
+        }
         let m = crate::vector::mask(which, side, stroke);
         let (x0, y0) = (
             (cx - side / 2.0).round() as i32,
@@ -794,11 +942,9 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     let px = |v: f32| (v * s).round() as i32;
     // The look switches, read live so a change repaints at once.
     let look = crate::knobs::ui_look();
-    // The New Controller and New PC arrangements get their own painters.
-    match look[0] {
-        1 => return paint_new(view, fonts),
-        crate::knobs::LAYOUT_PC => return paint_pc(view, fonts),
-        _ => {}
+    // The New arrangement gets its own painter.
+    if look[0] == crate::knobs::LAYOUT_PC {
+        return paint_pc(view, fonts);
     }
     let checkbox = look[1] != 0;
     // The banner pick: 0 the classic artwork, 1 the new one.
@@ -1302,12 +1448,6 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     }
 }
 
-/// A filled rounded plate, `cut` pixels of corner radius (`bg` is kept
-/// for the callers' signature but the edge is anti-aliased now).
-fn plate(c: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, col: Colour, cut: i32, _bg: Colour) {
-    c.rr(x0 as f32, y0 as f32, x1 as f32, y1 as f32, cut as f32, col);
-}
-
 /// A warning mark: a rounded triangle with an exclamation inside,
 /// about `size` pixels wide.
 fn warn_icon(c: &mut Canvas, cx: f32, cy: f32, size: f32, colour: Colour) {
@@ -1337,360 +1477,6 @@ fn icon(c: &mut Canvas, which: crate::vector::Icon, cx: f32, cy: f32, size: f32,
     );
 }
 
-/// The New arrangement: a rail of parent-category icons on the left,
-/// the page's options in a single vertical column on the right.
-fn paint_new(view: &View, fonts: &Fonts) -> Layers {
-    let s = fonts.scale;
-    let px = |v: f32| (v * s).round() as i32;
-    let look = crate::knobs::ui_look();
-    let checkbox = look[1] != 0;
-    let banner_new = look[3] != 0;
-    let pal = look[2].min(2);
-    let fade = (look[4].min(100) * 255 / 100) as u8;
-    let comfy = look[5] == 1;
-    let (bg, row_bg, text_c, dim_c, off_c, bar_bg, help_bg, warn_c, on_w, off_w, accent, grad): (
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        Colour,
-        &[[u8; 3]],
-    ) = match pal {
-        0 => (
-            D_BG,
-            D_ROW,
-            D_TEXT,
-            D_DIM,
-            D_OFF,
-            D_BAR,
-            D_HELP,
-            D_WARN,
-            D_ON_WORD,
-            D_OFF_WORD,
-            DISC_ACCENT,
-            &DISC_GRAD[..],
-        ),
-        1 => (
-            OLD_BG,
-            OLD_ROW,
-            WHITE,
-            OLD_DIM_DARK,
-            OLD_DIM_DARK,
-            OLD_BAR,
-            OLD_HELP,
-            OLD_WARN,
-            TOGGLE_ON_DARK,
-            TOGGLE_OFF_DARK,
-            [240, 160, 60, 255],
-            &OLD_GRAD[..],
-        ),
-        _ => (
-            C_BG,
-            C_ROW,
-            C_TEXT,
-            C_DIM,
-            C_OFF,
-            C_BAR,
-            C_HELP,
-            C_WARN,
-            C_ON_WORD,
-            C_OFF_WORD,
-            C_ACCENT,
-            &C_GRAD[..],
-        ),
-    };
-    // The selection's outline: GTA6 New gets the rose→violet→cyan RGB
-    // line, the others keep their signature gradient.
-    let oline: &[[u8; 3]] = if pal == 2 { &C_LINE } else { grad };
-
-    let width = px(NEW_WIDTH);
-    let rail = px(RAIL_W);
-    // The rail only exists inside a category: the main page has no
-    // parent, so its content takes the whole width.
-    let cx = if view.depth > 0 { rail } else { 0 };
-    let header = px(NEW_HEADER);
-    let caption_h = px(CAPTION_H);
-    let row = px(if comfy { ROW } else { COMPACT_ROW });
-    let arrows = px(ARROWS);
-    let gap = px(GAP);
-    let line = px(LINE).max(1);
-    let pad = px(PAD);
-    // The air between two buttons.
-    let vgap = px(2.0);
-
-    let help_lines = {
-        let lines = wrap(&fonts.body, &view.footer, width - cx - 2 * pad);
-        lines.into_iter().take(HELP_LINES).collect::<Vec<_>>()
-    };
-    let help_line = fonts.body.height().max(1);
-    let help_height = if help_lines.is_empty() {
-        0
-    } else {
-        line + pad + help_lines.len() as i32 * help_line + pad / 2
-    };
-    let rows_top = header + caption_h;
-    let rows_bottom = rows_top + row * view.rows.len() as i32;
-    let height = rows_bottom
-        + arrows
-        + if help_height > 0 {
-            gap + help_height
-        } else {
-            0
-        };
-
-    let mut layers: [Canvas; 2] = [
-        Canvas::new(width as u32, height as u32),
-        Canvas::new(width as u32, height as u32),
-    ];
-    for (selected, c) in layers.iter_mut().enumerate() {
-        let selected = selected == 1;
-        c.shadow = px(1.0).max(1);
-        c.fade = fade;
-        c.fill(0, 0, width, height, bg);
-
-        // The header: the picked banner artwork, a scrim for the title,
-        // the name in the accent on the left, the version muted right.
-        if banner_new {
-            c.banner(
-                BANNER2_IMG,
-                BANNER2_IMG_W,
-                BANNER2_IMG_H,
-                0,
-                0,
-                width,
-                header,
-                false,
-            );
-        } else {
-            c.banner(
-                BANNER_IMG,
-                BANNER_IMG_W,
-                BANNER_IMG_H,
-                0,
-                0,
-                width,
-                header,
-                false,
-            );
-        }
-        c.fill(0, header - px(30.0), width, header, [0, 0, 0, 150]);
-        let ty = baseline(&fonts.script, px(4.0), header - px(10.0));
-        c.text(&fonts.script, pad, ty, "CptnTrainer", accent);
-        let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
-        let vw = fonts.body.measure(&ver);
-        let vy = baseline(&fonts.body, px(8.0), header - px(18.0));
-        c.text(&fonts.body, width - pad - vw, vy, &ver, dim_c);
-        c.hgrad(0, header, width, header + px(2.0).max(1), grad);
-
-        // The rail: a back chevron first when inside a category, then
-        // the parent icons — only inside a category; the main page has
-        // no parent and draws none.
-        if view.depth > 0 {
-            let btn_h = px(RAIL_BTN);
-            let btn_gap = px(RAIL_GAP);
-            let mut ry = header + px(10.0);
-            plate(
-                c,
-                pad / 2,
-                ry,
-                rail - pad / 2,
-                ry + btn_h,
-                [accent[0], accent[1], accent[2], 60],
-                px(3.0),
-                bg,
-            );
-            let mark = "<";
-            let mw = fonts.bold.measure(mark);
-            c.text(
-                &fonts.bold,
-                rail / 2 - mw / 2,
-                baseline(&fonts.bold, ry, btn_h),
-                mark,
-                accent,
-            );
-            ry += btn_h + btn_gap;
-            for entry in &view.rail {
-                let (fill, mark_c) = if entry.active {
-                    ([accent[0], accent[1], accent[2], 70], accent)
-                } else {
-                    ([30, 32, 40, 220], dim_c)
-                };
-                plate(
-                    c,
-                    pad / 2,
-                    ry,
-                    rail - pad / 2,
-                    ry + btn_h,
-                    fill,
-                    px(3.0),
-                    bg,
-                );
-                icon(
-                    c,
-                    entry.icon,
-                    rail as f32 / 2.0,
-                    ry as f32 + btn_h as f32 / 2.0,
-                    px(20.0) as f32,
-                    mark_c,
-                );
-                ry += btn_h + btn_gap;
-            }
-        }
-
-        // The content column: the page's caption strip, then the rows.
-        let by = baseline(&fonts.bold, header, caption_h);
-        c.text(&fonts.bold, cx + pad, by, &view.caption, accent);
-        let cw = fonts.bold.measure(&view.counter);
-        c.text(&fonts.bold, width - pad - cw, by, &view.counter, dim_c);
-        c.fill(
-            cx,
-            rows_top - px(1.0).max(1),
-            width,
-            rows_top,
-            [0, 0, 0, 30],
-        );
-
-        for (i, r) in view.rows.iter().enumerate() {
-            let top = rows_top + i as i32 * row;
-            let y = baseline(&fonts.body, top, row);
-            let right = width - pad;
-            let fg = if r.enabled { text_c } else { off_c };
-            // Rounded buttons with a small gap all around; a category
-            // row carries its icon left of the label.
-            let (bx0, bx1) = ((cx + px(2.0)) as f32, (width - px(4.0)) as f32);
-            let (by0, by1) = ((top + vgap) as f32, (top + row - vgap) as f32);
-            let rad = px(5.0) as f32;
-            c.rr(bx0, by0, bx1, by1, rad, row_bg);
-            if selected {
-                c.rr(
-                    bx0,
-                    by0,
-                    bx1,
-                    by1,
-                    rad,
-                    [accent[0], accent[1], accent[2], 36],
-                );
-                c.rr_outline(bx0, by0, bx1, by1, rad, px(2.0).max(1) as f32, oline);
-            }
-            let tx = if let Some(which) = r.icon {
-                icon(
-                    c,
-                    which,
-                    bx0 + px(20.0) as f32,
-                    (by0 + by1) / 2.0,
-                    px(20.0) as f32,
-                    fg,
-                );
-                (bx0 as i32) + px(38.0)
-            } else {
-                cx + pad
-            };
-            if r.label.eq_ignore_ascii_case("clear area") {
-                warn_icon(
-                    c,
-                    bx0 + 7.0,
-                    (top + row / 2) as f32,
-                    px(11.0) as f32,
-                    WARN_MARK,
-                );
-            }
-            c.text(&fonts.body, tx, y, &r.label, fg);
-            match &r.right {
-                Right::Nothing => {}
-                Right::Submenu => {
-                    let w = fonts.body.measure(">");
-                    c.text(&fonts.body, right - w, y, ">", fg);
-                }
-                Right::Toggle(on) => {
-                    if checkbox {
-                        checkbox_box(c, right, top, row, *on && r.enabled, accent, dim_c, px);
-                    } else {
-                        let (word, colour) = if *on {
-                            (
-                                "ON",
-                                if r.enabled {
-                                    on_w
-                                } else {
-                                    [on_w[0], on_w[1], on_w[2], 110]
-                                },
-                            )
-                        } else {
-                            (
-                                "OFF",
-                                if r.enabled {
-                                    off_w
-                                } else {
-                                    [off_w[0], off_w[1], off_w[2], 110]
-                                },
-                            )
-                        };
-                        let w = fonts.body.measure(word);
-                        c.text(&fonts.body, right - w, y, word, colour);
-                    }
-                }
-                Right::Value(v) => {
-                    let text = if selected {
-                        format!("< {v} >")
-                    } else {
-                        v.clone()
-                    };
-                    let w = fonts.body.measure(&text);
-                    c.text(&fonts.body, right - w, y, &text, fg);
-                }
-            }
-        }
-
-        // The scroll bar and the help, inside the content column.
-        c.fill(cx, rows_bottom, width, rows_bottom + arrows, bar_bg);
-        let size = px(12.0) as f32;
-        let mid = cx as f32 + (width - cx) as f32 / 2.0;
-        let ay = rows_bottom as f32 + arrows as f32 / 2.0;
-        let lit = |more: bool| {
-            if more { accent } else { [120, 124, 138, 255] }
-        };
-        c.arrow(mid, ay - size * 0.36, size, true, lit(view.more_above));
-        c.arrow(mid, ay + size * 0.36, size, false, lit(view.more_below));
-
-        if help_height > 0 {
-            let top = rows_bottom + arrows + gap;
-            c.hgrad(cx, top, width, top + line, grad);
-            c.fill(cx, top + line, width, top + help_height, help_bg);
-            let colour = if view.footer_warns { warn_c } else { dim_c };
-            for (i, text) in help_lines.iter().enumerate() {
-                let y = top + line + pad / 2 + i as i32 * help_line;
-                c.text(
-                    &fonts.body,
-                    cx + pad,
-                    baseline(&fonts.body, y, help_line),
-                    text,
-                    colour,
-                );
-            }
-        }
-    }
-
-    let [normal, chosen] = layers;
-    Layers {
-        width: width as u32,
-        height: height as u32,
-        normal: Arc::new(normal.px),
-        selected: Arc::new(chosen.px),
-        rows_top: rows_top as u32,
-        row_height: row as u32,
-        rows: view.rows.len(),
-        highlight: view.highlight,
-        page: view.page,
-        scroll: view.scroll,
-        depth: view.depth,
-        scale: s,
-    }
-}
 
 // The New PC look: a flat grey two-column panel made for the mouse —
 // the categories on the left, the page on the right, sliders for the
@@ -2724,6 +2510,54 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_translucent_run_matches_blend_over_any_picture() {
+        use super::Canvas;
+        let mut under = Canvas::new(256, 1);
+        for (x, p) in under.px.chunks_exact_mut(4).enumerate() {
+            let x = x as u8;
+            p.copy_from_slice(&[x, 255 - x, x.wrapping_mul(7), x.max(255 - x)]);
+        }
+        for alpha in [1, 30, 77, 127, 128, 200, 254] {
+            for rgb in [[0, 0, 0], [255, 255, 255], [10, 200, 90]] {
+                let colour = [rgb[0], rgb[1], rgb[2], alpha];
+                let (mut fast, mut slow) = (Canvas::new(256, 1), Canvas::new(256, 1));
+                fast.px.copy_from_slice(&under.px);
+                slow.px.copy_from_slice(&under.px);
+                fast.span(0, 256, 0, colour);
+                for x in 0..256 {
+                    slow.blend(x, 0, colour, 255);
+                }
+                assert!(fast.px == slow.px, "{colour:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rounded_box_laid_in_runs_matches_it_pixel_by_pixel() {
+        use super::Canvas;
+        for (w, h, radius) in [(40, 30, 0.0), (40, 30, 0.3), (40, 30, 8.0), (17, 9, 4.5), (6, 6, 3.0), (64, 20, 40.0), (1, 5, 2.0)] {
+            for colour in [[10, 200, 90, 255], [200, 40, 10, 77]] {
+                let mut fast = Canvas::new(80, 60);
+                let mut slow = Canvas::new(80, 60);
+                let (x0, y0, x1, y1) = (5, 4, 5 + w, 4 + h);
+                fast.fill_rounded_rect(x0, y0, x1, y1, radius, colour);
+                let r = radius.min(w as f32 / 2.0).min(h as f32 / 2.0);
+                let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+                let (hx, hy) = (w as f32 / 2.0 - r, h as f32 / 2.0 - r);
+                for y in 0..60 {
+                    for x in 0..80 {
+                        let qx = (x as f32 + 0.5 - cx).abs() - hx;
+                        let qy = (y as f32 + 0.5 - cy).abs() - hy;
+                        let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
+                        slow.blend(x, y, colour, ((0.5 - d).clamp(0.0, 1.0) * 255.0) as u8);
+                    }
+                }
+                assert!(fast.px == slow.px, "{w}x{h} r{radius} {colour:?}");
+            }
+        }
+    }
+
     use super::*;
     use crate::font::Dots;
     use crate::model::{RailEntry, Row};
@@ -2735,6 +2569,7 @@ mod tests {
             notice: None,
             rows: vec![
                 Row {
+                    id: "go.player",
                     label: "Player".into(),
                     right: Right::Submenu,
                     enabled: true,
@@ -2742,6 +2577,7 @@ mod tests {
                     icon: None,
                 },
                 Row {
+                    id: "player.god",
                     label: "God mode".into(),
                     right: Right::Toggle(true),
                     enabled: false,
@@ -2749,6 +2585,7 @@ mod tests {
                     icon: None,
                 },
                 Row {
+                    id: "player.speed",
                     label: "Speed".into(),
                     right: Right::Value("1.0x".into()),
                     enabled: true,
@@ -2770,14 +2607,8 @@ mod tests {
             depth: 0,
             page: 0,
             scroll: 0,
-            rail: vec![
-                RailEntry {
-                    label: "Player".into(),
-                    active: false, icon: crate::vector::Icon::Dot, },
-                RailEntry {
-                    label: "Weapon".into(),
-                    active: true, icon: crate::vector::Icon::Dot, },
-            ],
+            band: Vec::new(),
+            crumbs: Vec::new(),
             categories: vec![
                 RailEntry {
                     label: "Player".into(),
@@ -2787,6 +2618,9 @@ mod tests {
                     active: true, icon: crate::vector::Icon::Dot, },
             ],
             entry: None,
+            columns: 1,
+            total: 3,
+            on_favourites: false,
             entry_rename: false,
             preview: None,
         }
@@ -2873,20 +2707,6 @@ mod tests {
         // The resting row stays the darker button.
         let rest: [u8; 4] = pixel(200, l.rows_top + 2);
         assert!(rest[0] < band[0] + 30, "{rest:?}");
-    }
-
-    #[test]
-    fn the_new_layout_has_a_rail_and_a_wider_picture() {
-        let _lock = lock();
-        crate::knobs::ui_test(0, 1);
-        crate::knobs::ui_test(2, 2);
-        crate::knobs::ui_test(4, 100);
-        crate::knobs::ui_test(5, 0);
-        let l = paint(&view(), &Fonts::new(&Dots, 1.0));
-        assert_eq!(l.width, 480);
-        // rows_top = header (72) + caption strip (34).
-        assert_eq!(l.rows_top, 106);
-        assert_eq!(l.row_height, 34);
     }
 
     #[test]

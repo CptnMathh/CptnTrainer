@@ -6,6 +6,10 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The menu's thread and frame loop: reads the keyboard and pads, drives the menu model,
+//! builds the draw lists (menu, HUDs, the Emote Wheel, mods) for the painter, and handles what
+//! works with the menu closed (preset chords, the trainer and HUD switches).
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -179,13 +183,33 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// The threads [`start`] made, kept so [`shutdown`] can wait on them.
 static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
+/// Runs a background job [`shutdown`] waits on: a thread still running when
+/// the module unloads takes the game down with it. A long job watches
+/// [`quit_requested`]. Returns `false` when nothing was started (the trainer
+/// is leaving, or the thread could not be made).
+pub(crate) fn spawn_tracked(name: &str, job: impl FnOnce() + Send + 'static) -> bool {
+    let mut threads = THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    // Read under the lock: `shutdown` sets the flag before it takes the list.
+    if quit_requested() {
+        return false;
+    }
+    threads.retain(|thread| !thread.is_finished());
+    match std::thread::Builder::new().name(name.into()).spawn(job) {
+        Ok(thread) => {
+            threads.push(thread);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Whether the shutdown was asked for (the game actions' thread reads it
 /// too, to stop queueing work).
 pub(crate) fn quit_requested() -> bool {
     QUIT.load(Ordering::Relaxed)
 }
 
-/// Stops the menu's and the HUD threads and waits for them: the
+/// Stops the menu's, the HUD and the background threads and waits for them: the
 /// injected build calls it before it restores the title and unloads.
 /// The game actions' side is [`crate::game::shutdown`]'s.
 pub fn shutdown() {
@@ -229,6 +253,24 @@ pub fn world_reached() -> bool {
     #[cfg(not(windows))]
     {
         true
+    }
+}
+
+/// The player's request to wake the cheats (in game).
+pub fn request_activation() {
+    #[cfg(windows)]
+    crate::game::request_activation();
+}
+
+/// Whether the cheats still wait for that request.
+pub fn waiting_activation() -> bool {
+    #[cfg(windows)]
+    {
+        crate::game::waiting_activation()
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
@@ -298,7 +340,9 @@ pub fn start() {
             crate::game::set_speedo_refresh(num("speedo.refresh", 2));
         }
         #[cfg(windows)]
-        crate::game::set_esp(num("esp.mode", 0), num("esp.range", 1));
+        // esp.mode is session-only (the owner's rule, 2026-12-15):
+        // never restored — the range still is, it harms nothing.
+        crate::game::set_esp(0, num("esp.range", 1));
         {
             // Only the black bars off-switch persists across sessions;
             // the other cheats always start off.
@@ -310,6 +354,11 @@ pub fn start() {
             // The player's own pins mirror into memory; the game's
             // restore applies them once the world is there.
             crate::pins::load(&saved);
+            // What the last session died right after stays off.
+            if let Some(culprit) = crate::crashguard::boot() {
+                crate::game::log(&format!("crash guard: the last session ended right after {culprit}: quarantined"));
+            }
+            crate::game::drop_quarantined();
         }
         // Logs default on; only an explicit false turns them off — a
         // missing key is a new install, and that logs.
@@ -319,14 +368,15 @@ pub fn start() {
         crate::knobs::set_pad_backend(num("input.pad", 0));
         #[cfg(windows)]
         {
+            log_panics();
             game_side_start();
             for spawned in [
                 std::thread::Builder::new()
                     .name("CptnTrainer-menu".into())
-                    .spawn(run),
+                    .spawn(menu_thread),
                 std::thread::Builder::new()
                     .name("CptnTrainer-fps-hud".into())
-                    .spawn(hud),
+                    .spawn(hud_thread),
                 std::thread::Builder::new()
                     .name("CptnTrainer-pad-scan".into())
                     .spawn(crate::poll::wgi::scanner),
@@ -340,6 +390,34 @@ pub fn start() {
             }
         }
     });
+}
+
+/// [`run`], started again should it panic. Nothing may stay behind: a frozen
+/// menu still holding the keys would lock the player out of the game.
+#[cfg(windows)]
+fn menu_thread() {
+    diag("menu thread up");
+    diag_env();
+    diag_hw();
+    let mut app = App::new(system_fonts());
+    if opens_at_start(std::env::var_os("CPTNTRAINER_MENU_OPEN").as_deref()) {
+        app.handle(Input::Toggle);
+    }
+    while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut app))).is_err() {
+        knobs::set_work(knobs::DRAW, false);
+        knobs::set_typing(false);
+        crate::emotewheel::close_wheel();
+        crate::emotewheel::close_locker();
+        crate::game::menu_visibility(false);
+        // Fresh pages, closed: the one that failed is not reopened by itself.
+        app.menu = App::new(system_fonts()).menu;
+        app.nova = None;
+        app.last = None;
+        app.painted_at = None;
+        app.hover = 0;
+        diag("menu: started again after a panic, closed");
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 /// The system's RAM in use and installed, GB (0, 0 when unreadable).
@@ -463,6 +541,28 @@ fn separator(cmds: &mut Vec<crate::overlay::Cmd>, x: f32, y: f32, w: f32) {
     });
 }
 
+/// Writes every panic of the trainer to its log, with the place it happened:
+/// a thread or a job that dies is otherwise silent inside the game. The
+/// first ones only, should something panic on every frame.
+#[cfg(windows)]
+fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        if crate::perf::ERRORS.fetch_add(1, Ordering::Relaxed) < 20 {
+            diag(&format!("panic: {info}").replace(['\r', '\n'], " "));
+        }
+    }));
+}
+
+/// [`hud`], started again should it panic: the picture it left on screen is
+/// cleared first, or it would stay there frozen, the editor's included.
+#[cfg(windows)]
+fn hud_thread() {
+    while std::panic::catch_unwind(hud).is_err() {
+        crate::overlay::publish(&[]);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// The HUD thread: it publishes the boot note, notices, noclip hints,
 /// speedometer, ESP and the optional details readout through [`crate::overlay`].
 #[cfg(windows)]
@@ -488,6 +588,7 @@ fn hud() {
     let mut details_built: Option<Instant> = None;
     let mut perf_cmds: Vec<Cmd> = Vec::new();
     let mut perf_built: Option<Instant> = None;
+    let mut perf_feed = PerfFeed::default();
     let mut process_cost = Duration::ZERO;
     let animation_start = Instant::now();
     loop {
@@ -505,8 +606,12 @@ fn hud() {
             4 => 16,
             _ => 33,
         });
+        let editing = crate::spooner::editor_on();
+        let emote_hud = crate::emotewheel::any_overlay_active();
         let frame = if speedo.is_some() || speedo_alpha > 0.01 {
             speedo_frame
+        } else if editing || crate::race::active() || emote_hud || crate::emotewheel::wheel_enabled() {
+            Duration::from_millis(33)
         } else if !esp.is_empty() {
             Duration::from_millis(50)
         } else {
@@ -591,6 +696,8 @@ fn hud() {
             && !perf_on
             && !boot
             && !noclip
+            && !editing
+            && !emote_hud
             && note.is_none()
             && speedo_draw.is_none()
             && esp.is_empty()
@@ -609,7 +716,7 @@ fn hud() {
             cmds.push(Cmd::Text {
                 x: 16.0,
                 y: 14.0,
-                text: "Press F4 or Insert; controller RB + A".into(),
+                text: crate::lang::tr("Press F4 or Insert; controller RB + A").into(),
                 size: 18.0,
                 colour: [255, 255, 255, 255],
             });
@@ -628,14 +735,14 @@ fn hud() {
                 Cmd::Text {
                     x: 32.0,
                     y: 139.0,
-                    text: "NOCLIP - move: WASD / left stick | up/down: Space/Ctrl or LT/RT".into(),
+                    text: crate::lang::tr("NOCLIP - move: WASD / left stick | up/down: Space/Ctrl or LT/RT").into(),
                     size: 15.0,
                     colour: [255, 255, 255, 255],
                 },
                 Cmd::Text {
                     x: 32.0,
                     y: 161.0,
-                    text: "camera: right stick | speed: Shift x3 | A x10 | B x20 | X x5".into(),
+                    text: crate::lang::tr("camera: right stick | speed: Shift x3 | A x10 | B x20 | X x5").into(),
                     size: 15.0,
                     colour: [255, 255, 255, 255],
                 },
@@ -707,7 +814,8 @@ fn hud() {
             details_cmds.clear();
             details_built = None;
         }
-        if perf_on {
+        // The editor's panels hold the right side: the readout waits.
+        if perf_on && !(editing && !is_open()) {
             // Trainer Perf rides the details panel's own slow cadence:
             // its numbers come from the same window the regions publish.
             if perf_built.is_none_or(|built| {
@@ -715,7 +823,10 @@ fn hud() {
             }) {
                 perf_cmds.clear();
                 let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    trainer_panel(&mut perf_cmds);
+                    let reading = perf_feed.read(now);
+                    let (w, h) = output_size().unwrap_or((1920, 1080));
+                    let wide = 1080.0 * (w as f32 / h.max(1) as f32);
+                    crate::perf::draw(&mut perf_cmds, &reading, wide);
                 }));
                 if built.is_err() {
                     static PANICKED: std::sync::atomic::AtomicBool =
@@ -730,7 +841,38 @@ fn hud() {
         } else if !perf_cmds.is_empty() || perf_built.is_some() {
             perf_cmds.clear();
             perf_built = None;
+            perf_feed = PerfFeed::default();
         }
+        // The menu takes the screen's left side: the editor's panels wait.
+        if editing && !is_open() {
+            let (w, h) = output_size().unwrap_or((1920, 1080));
+            let wide = 1080.0 * (w as f32 / h.max(1) as f32);
+            // A panic here would end this thread: the editor's picture
+            // would freeze on screen and nothing seem to answer.
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::spooner::hud(&mut cmds, wide);
+            }));
+            if built.is_err() {
+                static PANICKED: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if !PANICKED.swap(true, Ordering::Relaxed) {
+                    diag("hud: the editor's screen panicked — skipped this time, the thread goes on");
+                }
+            }
+        }
+        // A race on: the clock, the next checkpoint, an arrow towards it.
+        // It reads the player's place and the way they face; nothing else.
+        if crate::race::active() {
+            let (w, h) = output_size().unwrap_or((1920, 1080));
+            crate::race::frame(
+                &mut cmds,
+                1080.0 * (w as f32 / h.max(1) as f32),
+                crate::game::position(),
+                crate::game::heading(),
+            );
+            crate::game::race_poll();
+        }
+        crate::emotewheel::draw_hud(&mut cmds);
         for m in &esp {
             // CptnMath's ESP frame: a 2 px box in the entity's colour,
             // the distance centred under it, the vehicle's name below.
@@ -929,7 +1071,7 @@ fn hud() {
                             3,
                             9.0,
                             "--".into(),
-                            "rpm unavailable".into(),
+                            crate::lang::tr("rpm unavailable").into(),
                             0.0,
                             accent,
                             text_colour,
@@ -954,6 +1096,7 @@ fn hud() {
             fade_speedo_commands(&mut cmds[speedo_cmd_start..], speedo_alpha);
         }        publish(&cmds);
         process_cost = process_start.elapsed();
+        crate::perf::sample(crate::perf::Lane::Hud, process_cost);
     }
 }
 
@@ -968,6 +1111,9 @@ fn fade_speedo_commands(commands: &mut [crate::overlay::Cmd], opacity: f32) {
             | crate::overlay::Cmd::Circle { colour, .. }
             | crate::overlay::Cmd::RoundRect { colour, .. }
             | crate::overlay::Cmd::SemiCircle { colour, .. } => colour,
+            crate::overlay::Cmd::Sprite { .. } => continue,
+            crate::overlay::Cmd::Icon { colour, .. } => colour,
+            crate::overlay::Cmd::Label { colour, .. } => colour,
         };
         colour[3] = (f32::from(colour[3]) * opacity) as u8;
     }
@@ -1196,7 +1342,7 @@ fn digital_speedo_cmds(
             cmds.push(Cmd::Text {
                 x: cx - panel_w / 2.0 + 14.0,
                 y: panel_y + 15.0,
-                text: "GEAR".into(),
+                text: crate::lang::tr("GEAR").into(),
                 size: 9.0,
                 colour: label_colour,
             });
@@ -1553,7 +1699,7 @@ fn ultra_speedo_cmds(
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
             y: top + 53.3,
-            text: "MAX SPEED".into(),
+            text: crate::lang::tr("MAX SPEED").into(),
             size: 7.0,
             colour: muted,
         });
@@ -1576,7 +1722,7 @@ fn ultra_speedo_cmds(
         cmds.push(Cmd::Text {
             x: info_x + 7.0,
             y: top + 83.4,
-            text: "RPM LIMIT".into(),
+            text: crate::lang::tr("RPM LIMIT").into(),
             size: 7.0,
             colour: muted,
         });
@@ -1822,9 +1968,9 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     sections.push(s);
 
     // Section 2 — the live shares (per tick).
-    let mut s = vec![("CPU load".to_owned(), format!("{:.0} %", cpu_percent()))];
+    let mut s = vec![(crate::lang::tr("CPU load").to_owned(), format!("{:.0} %", cpu_percent()))];
     s.push((
-        "GPU 3D render".into(),
+        crate::lang::tr("GPU 3D render").into(),
         crate::sysinfo::gpu3d_percent()
             .map(|v| format!("{v:.0} %"))
             .unwrap_or_else(|| "-".into()),
@@ -1853,10 +1999,10 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     } else {
         "-".into()
     };
-    s.push(("GPU VRAM".into(), vram));
+    s.push((crate::lang::tr("GPU VRAM").into(), vram));
     let (ram_used, ram_total) = system_ram_gb();
     s.push((
-        "RAM used".into(),
+        crate::lang::tr("RAM used").into(),
         if ram_total > 0.0 {
             format!("{ram_used:.1} / {ram_total:.1} GB")
         } else {
@@ -1880,9 +2026,9 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
         })
         .or_else(|| env("VICTORY_CONSOLE"))
         .unwrap_or_else(|| "-".into());
-    s.push(("Console".into(), console));
+    s.push((crate::lang::tr("Console").into(), console));
     if let Some(build) = crate::game::title_build() {
-        s.push(("Build".into(), build));
+        s.push((crate::lang::tr("Build").into(), build));
     }
     sections.push(s);
 
@@ -1890,7 +2036,7 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
     let mut s = Vec::new();
     let window = output_size();
     s.push((
-        "Window res".into(),
+        crate::lang::tr("Window res").into(),
         window
             .map(|(a, b)| format!("{a}x{b}"))
             .unwrap_or_else(|| "-".into()),
@@ -1899,87 +2045,67 @@ fn details_panel(cmds: &mut Vec<crate::overlay::Cmd>, wire: Option<&crate::probe
 
     // Section 6 — the panel's own cost, timed as it was built.
     sections.push(vec![(
-        "Panel".into(),
+        crate::lang::tr("Panel").into(),
         format!("{:.1} ms", p0.elapsed().as_secs_f32() * 1e3),
     )]);
 
-    panel_frame(cmds, "CptnTrainer Details", &sections, false);
+    panel_frame(cmds, crate::lang::tr("CptnTrainer Details"), &sections);
 }
 
-/// The trainer's own readout — `display.trainer_perf`, on the right of
-/// the picture: what the trainer costs the title's threads, broken
-/// down per feature. Every region shows, idle or not — the point of
-/// the panel is to see where the time goes even when it goes nowhere.
-fn trainer_panel(cmds: &mut Vec<crate::overlay::Cmd>) {
-    let p0 = Instant::now();
-    let mut sections: Vec<Vec<(String, String)>> = Vec::new();
+/// What the Trainer Perf panel reads, kept from one tick to the next.
+#[cfg(windows)]
+#[derive(Default)]
+struct PerfFeed {
+    history: std::collections::VecDeque<u64>,
+    /// The frame count at the last reading, and when.
+    frames: Option<(u64, Instant)>,
+}
 
-    // The trainer's own cost on the title's threads, as it is measured:
-    // the average a frame pays over the last second and the worst
-    // single region in it. An idle trainer reads zeroes — honestly.
-    let (cost_avg_ns, cost_peak_ns) = crate::game::trainer_cost();
-    let mut s = vec![(
-        "Trainer".into(),
-        format!(
-            "{:.3} ms (peak {:.3})",
-            cost_avg_ns as f64 / 1e6,
-            cost_peak_ns as f64 / 1e6
-        ),
-    )];
-    // The per-region breakdown underneath: which feature pays what of
-    // it — every region listed even while it costs nothing, so an
-    // idle trainer still reads as the full map of what could run.
-    let regions = crate::game::trainer_cost_regions();
-    let mut seen_avg = 0u64;
-    let mut seen_peak = 0u64;
-    for (i, (avg, peak)) in regions.iter().enumerate() {
-        seen_avg += avg;
-        seen_peak += peak;
-        s.push((
-            format!("  {}", crate::game::REGION_NAMES[i]),
-            format!("{:.3} ms (peak {:.3})", *avg as f64 / 1e6, *peak as f64 / 1e6),
-        ));
+#[cfg(windows)]
+impl PerfFeed {
+    fn read(&mut self, now: Instant) -> crate::perf::Reading {
+        use crate::perf::{HISTORY, Status};
+        let count = crate::game::frames();
+        let fps = self.frames.and_then(|(before, at)| {
+            let secs = now.duration_since(at).as_secs_f32();
+            (secs > 0.1 && count > before).then(|| (count - before) as f32 / secs)
+        });
+        // The first reading: the other threads' times since the start are
+        // thrown away, the panel shows what happens while it is up.
+        let lanes = crate::perf::drain_lanes();
+        let lanes = if self.frames.is_some() { lanes } else { Default::default() };
+        self.frames = Some((count, now));
+        let frame = crate::game::trainer_cost();
+        while self.history.len() >= HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(frame.0);
+        crate::perf::Reading {
+            status: if game_side_failed() || crate::game::broken() {
+                Status::Stopped
+            } else if waiting_activation() || !world_reached() {
+                Status::Waiting
+            } else {
+                Status::Active
+            },
+            frame,
+            regions: crate::game::trainer_cost_regions(),
+            lanes,
+            fps,
+            history: self.history.iter().copied().collect(),
+            logs: crate::settings::logs_on(),
+            errors: crate::perf::ERRORS.load(Ordering::Relaxed),
+        }
     }
-    // What the named regions do not account for — the loop's own gates
-    // and atomics — as the difference the sums used to hide.
-    s.push((
-        "  Other".into(),
-        format!(
-            "{:.3} ms (peak {:.3})",
-            cost_avg_ns.saturating_sub(seen_avg) as f64 / 1e6,
-            cost_peak_ns.saturating_sub(seen_peak) as f64 / 1e6
-        ),
-    ));
-    sections.push(s);
-
-    // The trainer's own logs, then this panel's own build cost.
-    let mut s = Vec::new();
-    s.push((
-        "Logs from Trainer".into(),
-        if crate::settings::logs_on() {
-            "ON".into()
-        } else {
-            "OFF".into()
-        },
-    ));
-    s.push((
-        "Panel".into(),
-        format!("{:.1} ms", p0.elapsed().as_secs_f32() * 1e3),
-    ));
-    sections.push(s);
-
-    panel_frame(cmds, "Trainer Perf", &sections, true);
 }
 
-/// The two diagnostic panels' shared frame: a violet header band, the
-/// label/value rows and the section separators, sized to the widest
-/// text on the real glyph atlas. `right` anchors it to the picture's
-/// right edge instead of the left margin.
+/// The details panel's frame: a violet header band, the label/value rows
+/// and the section separators, sized to the widest text on the real glyph
+/// atlas.
 fn panel_frame(
     cmds: &mut Vec<crate::overlay::Cmd>,
     title: &str,
     sections: &[Vec<(String, String)>],
-    right: bool,
 ) {
     use crate::overlay::Cmd;
     let pad = 14.0;
@@ -1995,13 +2121,7 @@ fn panel_frame(
     }
     let title_w = text_w(title, 15.0) * 1.15;
     let w = (pad + label_w + gap + value_w + pad).max(20.0 + title_w);
-    let x = if right {
-        let (ow, oh) = output_size().unwrap_or((1920, 1080));
-        let wide = 1080.0 * (ow as f32 / oh.max(1) as f32);
-        (wide - w - 24.0).max(24.0)
-    } else {
-        24.0
-    };
+    let x = 24.0;
     let value_x = x + pad + label_w + gap;
     let inner_w = w - 2.0 * pad;
     let rows: usize = sections.iter().map(Vec::len).sum();
@@ -2056,7 +2176,7 @@ fn welcome_once(menu: &mut crate::model::Menu) {
         let _ = std::fs::create_dir_all(dir);
     }
     if std::fs::write(&marker, b"seen").is_ok() {
-        menu.set_notice(Some("F4 / Insert - or RB + A - trainer".into()));
+        menu.set_notice(Some(crate::lang::tr("F4 / Insert - or RB + A - trainer").into()));
     }
 }
 
@@ -2074,6 +2194,8 @@ pub struct App {
     hover: u32,
     /// The generation of the Lua mods' pages the menu was made from.
     mods_seen: u64,
+    /// The draw lists' painter (Nexus, Horizon), made at its first picture.
+    nova: Option<crate::overlay::Painter>,
 }
 
 impl App {
@@ -2085,6 +2207,11 @@ impl App {
             if let Some(key) = saved.text("menu.language") {
                 crate::lang::set_index(crate::lang::from_key(key));
             }
+            if let Some(word) = saved.text("menu.keyboard")
+                && let Some(i) = knobs::KEYBOARD_KEYS.iter().position(|&k| k == word)
+            {
+                knobs::set_keyboard(i);
+            }
         }
         #[allow(unused_mut)]
         let mut menu = Menu::new(pages_with_mods(), VISIBLE);
@@ -2092,6 +2219,7 @@ impl App {
         #[cfg(not(test))]
         {
             let saved = crate::settings::Settings::load();
+            menu.set_order(&saved.strings("menu.order"));
             let favourites = saved.strings("menu.favourites");
             if !favourites.is_empty() {
                 menu.set_favourites(&favourites.iter().map(String::as_str).collect::<Vec<_>>());
@@ -2106,6 +2234,26 @@ impl App {
             last: None,
             painted_at: None,
             hover: 0,
+            nova: None,
+        }
+    }
+
+    /// Gives the menu the room of the layout picked.
+    pub fn fit_layout(&mut self) {
+        let band = knobs::band_layout();
+        if band {
+            self.menu.set_tiles(None);
+            self.menu.set_view(crate::horizon::ROWS, Some(crate::horizon::GRID));
+            self.menu.set_band(true);
+            return;
+        }
+        self.menu.set_band(false);
+        if knobs::nova_layout() {
+            self.menu.set_view(crate::nova::rows(), Some(crate::nova::GRID));
+            self.menu.set_tiles(Some(crate::nova::tiles()));
+        } else {
+            self.menu.set_tiles(None);
+            self.menu.set_view(VISIBLE, None);
         }
     }
 
@@ -2122,14 +2270,23 @@ impl App {
 
     /// Applies `input`; whether something changed.
     pub fn handle(&mut self, input: Input) -> bool {
+        self.fit_layout();
         self.menu.handle(input, &mut self.backend)
+    }
+
+    /// The Horizon layout's next or previous tab; whether it moved.
+    pub fn band_step(&mut self, forward: bool) -> bool {
+        self.fit_layout();
+        self.menu.band_step(forward)
     }
 
     /// A new picture if the view or the scale changed since the last.
     pub fn repaint(&mut self, scale: f32) -> Option<Layers> {
+        self.fit_layout();
         let view = self.menu.view(&self.backend);
         // The New PC picture still moving paints again though nothing changed.
         if !(knobs::pc_layout() && crate::paint::pc_animating())
+            && !(knobs::band_layout() && crate::horizon::animating())
             && self
                 .last
                 .as_ref()
@@ -2137,10 +2294,23 @@ impl App {
         {
             return None;
         }
-        if self.fonts.as_ref().is_none_or(|f| f.scale != scale) {
-            self.fonts = Some(Fonts::new(&*self.source, scale));
-        }
-        let layers = paint(&view, self.fonts.as_ref()?);
+        let _clock = crate::perf::clock(crate::perf::Lane::Menu);
+        let layers = if knobs::nova_layout() {
+            let painter = self
+                .nova
+                .get_or_insert_with(|| crate::overlay::Painter::new(system_fonts()));
+            crate::nova::paint(&view, painter, scale)?
+        } else if knobs::band_layout() {
+            let painter = self
+                .nova
+                .get_or_insert_with(|| crate::overlay::Painter::new(system_fonts()));
+            crate::horizon::paint(&view, painter, scale)?
+        } else {
+            if self.fonts.as_ref().is_none_or(|f| f.scale != scale) {
+                self.fonts = Some(Fonts::new(&*self.source, scale));
+            }
+            paint(&view, self.fonts.as_ref()?)
+        };
         self.last = Some((view, scale, self.hover));
         self.painted_at = Some(Instant::now());
         Some(layers)
@@ -2170,31 +2340,8 @@ pub fn preview(inputs: &[Input], scale: f32) -> Layers {
 /// only while the Logs toggle is on.
 #[cfg(windows)]
 pub(crate) fn diag(line: &str) {
-    if !crate::settings::logs_on() {
-        return;
-    }
-    use std::io::Write as _;
-    let path = crate::settings::log_file();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let s = t.as_secs();
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(
-            f,
-            "{:02}:{:02}:{:02}.{:03} menu: {line}",
-            s / 3600 % 24,
-            s / 60 % 60,
-            s % 60,
-            t.subsec_millis()
-        );
+    if crate::settings::logs_on() {
+        crate::logfile::line("menu: ", line);
     }
 }
 
@@ -2342,8 +2489,14 @@ struct PcMouse {
     left: bool,
     right: bool,
     middle: bool,
-    /// The slider row a drag holds and the track position it shows.
-    drag: Option<(usize, f64)>,
+    /// The slider row a drag holds, its id and the track position it shows.
+    drag: Option<(usize, &'static str, f64)>,
+    /// A Nova tile held down: its place, its id, where the press was.
+    held: Option<(usize, &'static str, i32, i32)>,
+    /// Whether the held tile has been pulled away (a drag, not a click).
+    pulled: bool,
+    /// A Nova window drag: the pointer and the panel's corner at the press.
+    moving: Option<((i32, i32), (f32, f32))>,
 }
 
 #[cfg(windows)]
@@ -2359,6 +2512,10 @@ impl PcMouse {
         let left = Self::button(0, crate::input::VK_LBUTTON);
         let right = Self::button(1, crate::input::VK_RBUTTON);
         let middle = Self::button(2, 0x04);
+        if self.moving.is_some() {
+            crate::nova::save_moved();
+        }
+        crate::nova::set_dragged(None);
         *self = PcMouse {
             left,
             right,
@@ -2378,11 +2535,12 @@ impl PcMouse {
     fn step(&mut self, app: &mut App) -> bool {
         use crate::input::{VK_LBUTTON, VK_RBUTTON};
         use crate::model::PcHit;
-        let (Some(at), Some((sx, sy)), Some((w, h))) = (
-            knobs::menu_at(),
-            crate::poll::cursor_pos(),
-            crate::paint::pc_size(),
-        ) else {
+        app.fit_layout();
+        let nova = knobs::nova_layout();
+        let size = if nova { crate::nova::size() } else { crate::paint::pc_size() };
+        let (Some(at), Some((sx, sy)), Some((w, h))) =
+            (knobs::menu_at(), crate::poll::cursor_pos(), size)
+        else {
             knobs::set_cursor(None);
             return false;
         };
@@ -2404,49 +2562,126 @@ impl PcMouse {
         self.right = right;
         self.middle = middle;
         let mut changed = false;
+        // The window follows the pointer while its header is held.
+        if let Some((from, corner)) = self.moving {
+            if left && nova {
+                crate::nova::move_to(corner, (sx - from.0, sy - from.1));
+            } else {
+                self.moving = None;
+                crate::nova::save_moved();
+            }
+            knobs::take_wheel();
+            return false;
+        }
         // A slider drag follows the mouse anywhere and only shows its
         // number; letting go sends it, once.
-        if let Some((row, f)) = self.drag {
-            if !left {
+        if let Some((row, id, f)) = self.drag {
+            // The keyboard or the pad moved the page under the drag: it is
+            // dropped rather than set on whatever stands there now.
+            if app.menu.row_at(row).is_none_or(|(_, on)| on != id) {
+                self.drag = None;
+                changed |= app.menu.cancel_preview();
+            } else if !left {
                 self.drag = None;
                 changed |= app.menu.mouse_slider(row, f, &mut app.backend);
-            } else if moved && let Some(f) = crate::paint::pc_track(row, x) {
-                self.drag = Some((row, f));
+            } else if moved
+                && let Some(f) = if nova { crate::nova::track(row, x) } else { crate::paint::pc_track(row, x) }
+            {
+                self.drag = Some((row, id, f));
                 changed |= app.menu.mouse_slider_preview(row, f);
             }
             knobs::take_wheel();
             return changed;
         }
-        let hit = if over {
-            crate::paint::pc_hit(x, y)
-        } else {
+        let hit = if !over {
             PcHit::Nothing
+        } else if nova {
+            crate::nova::hit(x, y)
+        } else {
+            crate::paint::pc_hit(x, y)
         };
+        // A held tile: pulled far enough it is dragged, else letting
+        // go is the click.
+        if let Some((from, id, px, py)) = self.held {
+            if !nova || !app.menu.is_open() {
+                self.held = None;
+                crate::nova::set_dragged(None);
+            } else if left {
+                self.pulled |= (x - px).abs() + (y - py).abs() > 12;
+                if self.pulled && moved {
+                    crate::nova::set_dragged(Some((id, x, y)));
+                    app.last = None;
+                    changed = true;
+                }
+                for _ in 0..knobs::take_wheel().unsigned_abs().min(10) {
+                    changed = true;
+                }
+                return changed;
+            } else {
+                self.held = None;
+                crate::nova::set_dragged(None);
+                app.last = None;
+                if let PcHit::Row(to) | PcHit::Slider(to, _) | PcHit::Step(to, _) = hit
+                    && let Some((to, on)) = app.menu.row_at(to)
+                {
+                    if self.pulled {
+                        // The page may have changed under a held tile
+                        // (Backspace): only the tile picked up is moved.
+                        if app.menu.id_at(from) == Some(id) {
+                            app.menu.move_item(from, to);
+                        }
+                    } else if on == id
+                        && let PcHit::Row(row) = hit
+                    {
+                        app.menu.mouse_click(row, &mut app.backend);
+                    }
+                }
+                return true;
+            }
+        }
         let hover = match hit {
             PcHit::Back => 1,
             PcHit::Page(down) => 2 + u32::from(down),
             PcHit::Rail(i) => 100 + i as u32,
             PcHit::Search => 4,
+            PcHit::Favourites => 5,
+            PcHit::Star => 6,
+            PcHit::Close => 7,
+            PcHit::Step(i, forward) => 200 + i as u32 * 2 + u32::from(forward),
             _ => 0,
         };
         if hover != app.hover {
             app.hover = hover;
             changed = true;
         }
-        if moved && let PcHit::Row(i) | PcHit::Slider(i, _) = hit {
+        if moved && let PcHit::Row(i) | PcHit::Slider(i, _) | PcHit::Step(i, _) = hit {
             changed |= app.menu.mouse_hover(i);
         }
-        if pressed {
+        if pressed && nova && let PcHit::Row(i) = hit
+            && let Some((at, id)) = app.menu.row_at(i)
+        {
+            self.held = Some((at, id, x, y));
+            self.pulled = false;
+        } else if pressed && nova && hit == PcHit::Nothing && over && crate::nova::in_header(x, y) {
+            self.moving = Some(((sx, sy), crate::nova::origin()));
+        } else if pressed {
             changed |= match hit {
                 PcHit::Back => app.handle(Input::Back),
                 PcHit::Rail(i) => app.menu.mouse_category(i, &mut app.backend),
                 PcHit::Row(i) => app.menu.mouse_click(i, &mut app.backend),
                 PcHit::Slider(i, f) => {
-                    self.drag = Some((i, f));
+                    self.drag = app.menu.row_at(i).map(|(_, id)| (i, id, f));
                     app.menu.mouse_slider_preview(i, f)
                 }
                 PcHit::Page(down) => app.menu.mouse_page(down),
                 PcHit::Search => app.menu.search_open(),
+                PcHit::Favourites => app.menu.mouse_favourites(),
+                PcHit::Star => app.menu.toggle_favourite(),
+                PcHit::Close => app.handle(Input::Toggle),
+                PcHit::Step(i, forward) => {
+                    let moved = app.menu.mouse_hover(i);
+                    app.handle(if forward { Input::Right } else { Input::Left }) || moved
+                }
                 PcHit::Nothing => false,
             };
         }
@@ -2611,21 +2846,16 @@ impl TextKeys {
 
 /// The thread: samples, moves, paints.
 #[cfg(windows)]
-fn run() {
-    diag("menu thread up");
-    diag_env();
-    diag_hw();
-    let mut app = App::new(system_fonts());
-    if opens_at_start(std::env::var_os("CPTNTRAINER_MENU_OPEN").as_deref()) {
-        app.handle(Input::Toggle);
-    }
+fn run(app: &mut App) {
     let mut keys = Keys::default();
     let mut pads = crate::poll::Pads::default();
-    let mut version = 0u64;
+    // Goes on from the last picture shown: a repeated number is not redrawn.
+    let mut version = PAINTED.lock().unwrap_or_else(|e| e.into_inner()).0;
     let mut was_open = false;
     let mut last_preset_chord = None;
     let mut mouse = PcMouse::default();
     let mut text = TextKeys::default();
+    let mut bumpers = crate::input::Bumpers::default();
     loop {
         if quit_requested() {
             // A pinned value changed in the debounce's last breath still
@@ -2649,7 +2879,7 @@ fn run() {
         // The text entry (search, rename): its keys first, kept from the
         // menu's own navigation — Backspace deletes instead of going back.
         if app.menu.is_open() {
-            changed |= text.step(&mut app, focused, pad);
+            changed |= text.step(app, focused, pad);
         } else {
             text.unprime();
         }
@@ -2666,11 +2896,11 @@ fn run() {
             })
             .flatten();
         if preset_chord != last_preset_chord {
-            if !app.menu.is_open() && !knobs::keyboard_elsewhere() {
+            if !app.menu.is_open() && !knobs::keyboard_elsewhere() && !crate::spooner::editor_on() {
                 if let Some(id) = preset_chord {
                     let notice = match app.backend.set(id, Value::None) {
                         Ok(Some(notice)) => notice,
-                        Ok(None) => format!("{} preset applied.", &id[7..]),
+                        Ok(None) => crate::lang::trf("{} preset applied.", &[("", id[7..].to_string())]),
                         Err(error) => error,
                     };
                     knobs::show_notice(notice);
@@ -2680,6 +2910,21 @@ fn run() {
         }
         let typing = app.menu.entry_typing();
         knobs::set_typing(typing);
+        if crate::emotewheel::take_close_menu_request() && app.menu.is_open() {
+            changed |= app.menu.close();
+        }
+        {
+            let (out_w, out_h) = output_size().unwrap_or((1920, 1080));
+            crate::emotewheel::tick_input(
+                // The editor's keys (Z flies it on ZQSD) and pad buttons
+                // are not the wheel's.
+                app.menu.is_open() || typing || knobs::keyboard_elsewhere() || crate::spooner::editor_on(),
+                out_w as i32,
+                out_h as i32,
+                pad,
+                pads.sticks(),
+            );
+        }
         let held = if focused {
             Held::of_keys(
                 crate::poll::held_keys().filter(|&vk| !(typing && vk == crate::input::VK_BACK)),
@@ -2704,7 +2949,30 @@ fn run() {
         for input in keys.step(held, now) {
             changed |= app.handle(input);
         }
+        // Horizon's tabs: the shoulder buttons, or Page Up and Page Down.
+        let tab = bumpers.step(
+            pad,
+            focused && crate::poll::down(0x21),
+            focused && crate::poll::down(0x22),
+        );
+        if let Some(forward) = tab
+            && app.menu.is_open()
+            && !app.menu.entry_typing()
+        {
+            changed |= app.band_step(forward);
+        }
         changed |= app.refresh_mods();
+        if app.menu.take_layout_reset() {
+            crate::nova::reset_moved();
+        }
+        if let Some(order) = app.menu.take_order_changed() {
+            crate::settings::write_through(|doc| {
+                doc.set(
+                    "menu.order",
+                    toml::Value::Array(order.iter().map(|l| crate::settings::text(l)).collect()),
+                );
+            });
+        }
         if let Some(favs) = app.menu.take_favourites_changed() {
             crate::settings::write_through(|doc| {
                 doc.set(
@@ -2717,10 +2985,25 @@ fn run() {
                 );
             });
         }
+        // The shop follows the car only while one of its rows shows.
+        crate::vehshop::VIEWING.store(
+            is_open()
+                && app.menu.selected().is_some_and(|i| {
+                    i.id.starts_with("vshop.") || i.id.starts_with("go.vshop.")
+                }),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        // Entering the editor closes the menu: the keys are the editor's.
+        if crate::spooner::take_close_menu() && app.menu.close() {
+            changed = true;
+        }
         // The visual changed: the tree's conditional items are rebuilt.
-        if knobs::take_tree_stale() || crate::vehshop::DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if knobs::take_tree_stale()
+            || crate::vehshop::DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed)
+            || crate::spooner::DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
             app.menu
-                .replace_pages(crate::tree::pages_with_mods(), MODS + 1);
+                .refresh_pages(crate::tree::pages_with_mods(), MODS + 1);
             changed = true;
         }
         // The New PC layout's mouse, while it is open and the cursor is
@@ -2733,11 +3016,21 @@ fn run() {
         let mouse_here = crate::poll::cursor_pos().is_some_and(|(cx, cy)| {
             knobs::in_game_rect(cx, cy).unwrap_or(false)
         });
-        if app.menu.is_open() && knobs::pc_layout() && mouse_here {
-            changed |= mouse.step(&mut app);
+        if app.menu.is_open() && knobs::mouse_layout() && mouse_here {
+            changed |= mouse.step(app);
         } else {
-            mouse.reset(&mut app);
-            knobs::take_wheel();
+            mouse.reset(app);
+            if !crate::emotewheel::wheel_open() && !crate::emotewheel::locker_open() {
+                knobs::take_wheel();
+            }
+        }
+        // The menu unlocks once the player is there in the world.
+        #[cfg(windows)]
+        if app.menu.is_open() && crate::game::menu_locked() {
+            changed |= app.menu.close();
+            knobs::show_notice(crate::lang::tr(
+                "Menu locked: waiting for your character in the game.",
+            ));
         }
         let open = app.menu.is_open();
         if open != was_open {
@@ -2773,6 +3066,7 @@ fn run() {
             if changed
                 || stale
                 || (knobs::pc_layout() && crate::paint::pc_animating())
+                || (knobs::band_layout() && crate::horizon::animating())
                 || app
                     .last
                     .as_ref()
@@ -2794,7 +3088,7 @@ fn run() {
         crate::pins::flush();
         crate::game::flush_npc_shape();
         // The New PC menu follows the mouse: a faster beat while it is up.
-        let beat = match (open, knobs::pc_layout()) {
+        let beat = match (open, knobs::mouse_layout()) {
             (true, true) => 4,
             (true, false) => 8,
             _ => 16,
@@ -2823,8 +3117,9 @@ mod tests {
         assert!(app.repaint(1.0).is_some());
         assert!(app.repaint(1.0).is_none());
         app.handle(Input::Down);
-        let l = app.repaint(1.0).unwrap();
-        assert_eq!((l.highlight, l.rows), (1, 11));
+        assert!(app.repaint(1.0).is_some());
+        // One line down: the next tile of the column on a grid.
+        assert_eq!(app.menu.view(&app.backend).highlight, app.menu.columns());
         assert!(app.repaint(1.5).is_some(), "a new scale paints again");
     }
 

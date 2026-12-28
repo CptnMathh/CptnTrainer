@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The font source on Windows: asks GDI to rasterise the system faces (Arial Black for the
+//! banner, Segoe UI for the rows, a CJK face for Chinese) into the painter's atlases.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -35,13 +38,28 @@
 use windows_sys::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET,
     DEFAULT_PITCH, DeleteDC, DeleteObject, FIXED, FW_NORMAL, FW_SEMIBOLD, GB2312_CHARSET,
-    GGO_GRAY8_BITMAP, GLYPHMETRICS, GetGlyphOutlineW, GetTextMetricsW, HDC, HGDIOBJ, MAT2,
+    GGI_MARK_NONEXISTING_GLYPHS, GGO_GRAY8_BITMAP, GLYPHMETRICS, GetGlyphIndicesW,
+    GetGlyphOutlineW, GetTextMetricsW, HDC, HGDIOBJ, MAT2,
     OUT_TT_PRECIS, SelectObject, TEXTMETRICW,
 };
 
 use std::sync::Mutex;
 
 use crate::font::{Atlas, CjkGlyphs, Face, FontSource, Glyph};
+
+/// Whether the selected face draws `c` itself.
+///
+/// # Safety
+/// `dc` is a live device context with a font selected.
+unsafe fn has_glyph(dc: HDC, c: char) -> bool {
+    let code = [c as u16];
+    let mut index = [0u16];
+    // SAFETY: one UTF-16 unit in, one index out, both of that length.
+    let got = unsafe {
+        GetGlyphIndicesW(dc, code.as_ptr(), 1, index.as_mut_ptr(), GGI_MARK_NONEXISTING_GLYPHS)
+    };
+    got != GDI_ERROR && index[0] != 0xFFFF
+}
 
 /// GDI's error return.
 const GDI_ERROR: u32 = u32::MAX;
@@ -99,9 +117,25 @@ fn made(name: &str, weight: i32, px: u32, cjk: Option<i32>) -> Option<Atlas> {
         let old = SelectObject(dc, font);
         let mut metrics: TEXTMETRICW = std::mem::zeroed();
         GetTextMetricsW(dc, &mut metrics);
-        let mut glyphs = Vec::with_capacity(95 + crate::font::EXTRA.len());
+        let mut glyphs = Vec::with_capacity(crate::font::slots());
         for c in (32u32..=126).chain(crate::font::EXTRA.iter().map(|&c| c as u32)) {
             glyphs.push(glyph(dc, c));
+        }
+        // Russian and Arabic: a face without one of them (the banner's has
+        // no Arabic) borrows Arial's.
+        let spare = font_of("Arial", weight, px, DEFAULT_CHARSET as u32);
+        for c in crate::font::wide_chars() {
+            let own = has_glyph(dc, c);
+            if !own && !spare.is_null() {
+                SelectObject(dc, spare);
+                glyphs.push(glyph(dc, c as u32));
+                SelectObject(dc, font);
+            } else {
+                glyphs.push(glyph(dc, c as u32));
+            }
+        }
+        if !spare.is_null() {
+            DeleteObject(spare);
         }
         SelectObject(dc, old);
         DeleteObject(font);
@@ -276,7 +310,15 @@ unsafe fn glyph(dc: HDC, c: u32) -> Glyph {
             return Glyph::default();
         }
         let (w, h) = (gm.gmBlackBoxX, gm.gmBlackBoxY);
+        let ss = SS as i32;
+        // The black box is laid on the grid of whole pixels it will be drawn
+        // on: without that a letter sits up to a pixel off the baseline.
+        let (ox, oy) = (gm.gmptGlyphOrigin.x, gm.gmptGlyphOrigin.y);
+        let left = ox.div_euclid(ss);
+        let top = (oy + ss - 1).div_euclid(ss);
+        let (pad_x, pad_y) = ((ox - left * ss) as u32, (top * ss - oy) as u32);
         let mut alpha = Vec::new();
+        let (mut width, mut height) = (0, 0);
         if size > 0 && w > 0 && h > 0 {
             let mut raw = vec![0u8; size as usize];
             GetGlyphOutlineW(
@@ -288,39 +330,37 @@ unsafe fn glyph(dc: HDC, c: u32) -> Glyph {
                 raw.as_mut_ptr().cast(),
                 &identity,
             );
-            // Rows of one byte a pixel, 0 to 64, each padded to four
-            // bytes; every SS by SS block averages back to one.
+            // Rows of one byte a pixel, 0 to 64, each padded to four bytes.
             let pitch = w.next_multiple_of(4) as usize;
-            let (ow, oh) = (w.div_ceil(SS) as usize, h.div_ceil(SS) as usize);
-            alpha = Vec::with_capacity(ow * oh);
-            for oy in 0..oh {
-                for ox in 0..ow {
-                    let mut sum = 0u32;
-                    let mut n = 0u32;
-                    for dy in 0..SS as usize {
-                        for dx in 0..SS as usize {
-                            let (sx, sy) = (ox * SS as usize + dx, oy * SS as usize + dy);
-                            if sx < w as usize && sy < h as usize {
-                                sum += u32::from(raw[sy * pitch + sx]);
-                                n += 1;
-                            }
-                        }
-                    }
-                    alpha.push((sum * 255 / 64 / n.max(1)) as u8);
-                }
-            }
+            (width, height, alpha) = average(&raw, pitch, (w, h), (pad_x, pad_y));
         }
-        let blank = alpha.is_empty();
-        let back = |v: i32| (v as i64 / i64::from(SS)) as i32;
         Glyph {
-            width: if blank { 0 } else { w.div_ceil(SS) },
-            height: if blank { 0 } else { h.div_ceil(SS) },
-            left: back(gm.gmptGlyphOrigin.x),
-            top: back(gm.gmptGlyphOrigin.y),
-            advance: back(i32::from(gm.gmCellIncX)),
+            width,
+            height,
+            left,
+            top,
+            // To the nearest pixel: cut short, the letters crowd each other.
+            advance: (i32::from(gm.gmCellIncX) + ss / 2).div_euclid(ss),
             alpha,
         }
     }
+}
+
+/// Averages every SS by SS block of a supersampled black box (coverage 0 to
+/// 64) into one pixel. The box starts `pad` samples inside the first pixel;
+/// samples outside it are empty, so a partly covered edge stays faint.
+fn average(raw: &[u8], pitch: usize, (w, h): (u32, u32), (pad_x, pad_y): (u32, u32)) -> (u32, u32, Vec<u8>) {
+    let (ow, oh) = ((pad_x + w).div_ceil(SS), (pad_y + h).div_ceil(SS));
+    let mut sums = vec![0u32; (ow * oh) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let at = (y + pad_y) / SS * ow + (x + pad_x) / SS;
+            sums[at as usize] += u32::from(raw[y as usize * pitch + x as usize]);
+        }
+    }
+    let full = 64 * SS * SS;
+    let alpha = sums.iter().map(|&sum| (sum * 255 / full).min(255) as u8).collect();
+    (ow, oh, alpha)
 }
 
 #[cfg(test)]
@@ -328,9 +368,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_half_covered_edge_stays_faint_and_on_the_pixel_grid() {
+        // Three full samples by three, one sample into its first pixel.
+        let raw = [64, 64, 64, 0].repeat(3);
+        let (w, h, alpha) = average(&raw, 4, (3, 3), (1, 0));
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(alpha, [127, 255, 63, 127]);
+    }
+
+    #[test]
     fn system_fonts_give_glyphs() {
         let a = Gdi.atlas(Face::Body, 22);
-        assert_eq!(a.glyphs.len(), 95 + crate::font::EXTRA.len());
+        assert_eq!(a.glyphs.len(), crate::font::slots());
         // The dash and the star are real glyphs, not the question mark.
         assert!(
             a.glyph('\u{2014}').unwrap().advance > 0
@@ -356,7 +405,11 @@ mod tests {
         // dotted one.
         assert_ne!(a.glyph('ç').unwrap().alpha, a.glyph('c').unwrap().alpha);
         assert_ne!(a.glyph('ı').unwrap().alpha, a.glyph('i').unwrap().alpha);
-        assert!(a.measure("şart") != a.measure("?art"));
+        // Not the question mark either. The shapes are compared, not the
+        // widths: two letters may well share an advance.
+        for c in "şğİı".chars() {
+            assert_ne!(a.glyph(c).unwrap().alpha, a.glyph('?').unwrap().alpha, "{c}");
+        }
     }
 
     #[test]

@@ -6,6 +6,8 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! Finding the title's money structure and editing cash and bank in it.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -289,11 +291,11 @@ pub(super) fn join_scan() {
 /// writes never start a search.
 fn ensure() {
     if !wanted() {
-        *PHASE.lock().unwrap() = Phase::Failed;
+        *PHASE.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Failed;
         return;
     }
     {
-        let mut phase = PHASE.lock().unwrap();
+        let mut phase = PHASE.lock().unwrap_or_else(|e| e.into_inner());
         match *phase {
             Phase::Found | Phase::Scanning | Phase::Failed => return,
             Phase::Idle => {}
@@ -304,7 +306,8 @@ fn ensure() {
         *phase = Phase::Scanning;
     }
     let thread = std::thread::spawn(|| {
-        let found = scan();
+        // A scan that panics finds nothing, rather than staying "scanning".
+        let found = std::panic::catch_unwind(scan).unwrap_or_default();
         super::log(&format!(
             "money scan: {} candidate{}",
             found.len(),
@@ -316,10 +319,10 @@ fn ensure() {
                 m.base, m.provider
             ));
         }
-        let mut phase = PHASE.lock().unwrap();
+        let mut phase = PHASE.lock().unwrap_or_else(|e| e.into_inner());
         match found.into_iter().next() {
             Some(m) => {
-                *MONEY.lock().unwrap() = Some(m);
+                *MONEY.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
                 *phase = Phase::Found;
             }
             None => *phase = Phase::Failed,
@@ -335,7 +338,7 @@ fn ensure() {
 /// (save reload, object freed) drops the find and the next ask searches
 /// again.
 fn found() -> Option<Money> {
-    let stored = *MONEY.lock().unwrap();
+    let stored = *MONEY.lock().unwrap_or_else(|e| e.into_inner());
     let Some(m) = stored else {
         return None;
     };
@@ -343,8 +346,8 @@ fn found() -> Option<Money> {
     if ok {
         return Some(m);
     }
-    *MONEY.lock().unwrap() = None;
-    *PHASE.lock().unwrap() = Phase::Idle;
+    *MONEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *PHASE.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Idle;
     None
 }
 
@@ -366,14 +369,14 @@ pub fn ready() -> Result<(), String> {
         return Ok(());
     }
     // A failed search is asked again on the next press.
-    if *PHASE.lock().unwrap() == Phase::Failed {
-        *PHASE.lock().unwrap() = Phase::Idle;
+    if *PHASE.lock().unwrap_or_else(|e| e.into_inner()) == Phase::Failed {
+        *PHASE.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Idle;
         ensure();
         if money().is_some() {
             return Ok(());
         }
     }
-    match *PHASE.lock().unwrap() {
+    match *PHASE.lock().unwrap_or_else(|e| e.into_inner()) {
         Phase::Found => Ok(()),
         Phase::Failed => Err("The player's money could not be found in memory.".to_owned()),
         _ => Err("Still looking for the player's money in this run.".to_owned()),
@@ -385,7 +388,7 @@ pub fn ready() -> Result<(), String> {
 /// this returns at once; a failed scan waits for Enter's [`ready`],
 /// which asks again — the arrows do not rescan on every press.
 pub fn wake() {
-    if *PHASE.lock().unwrap() == Phase::Idle {
+    if *PHASE.lock().unwrap_or_else(|e| e.into_inner()) == Phase::Idle {
         let _ = ready();
     }
 }

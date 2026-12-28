@@ -10,6 +10,7 @@
 //! src/icon.ico as icon 1, the one Explorer shows and the window class
 //! loads back at runtime.
 
+
 fn main() {
     // Only the windows build carries resources; the compile is a no-op
     // anywhere else.

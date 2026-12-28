@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The surface external (Lua) mods use to add pages and items to the menu, and the events the
+//! menu sends back to them.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -308,7 +311,7 @@ pub fn value(id: &str) -> Value {
 pub fn apply(id: &str, value: Value) -> Result<Option<String>, String> {
     if id == RELOAD_ID {
         request_reload();
-        return Ok(Some("Reloading the Lua mods.".into()));
+        return Ok(Some(crate::lang::tr("Reloading the Lua mods.").into()));
     }
     let (p, i) = parse(id).ok_or_else(|| "Not a mod's item.".to_string())?;
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -316,7 +319,7 @@ pub fn apply(id: &str, value: Value) -> Result<Option<String>, String> {
         .values
         .get_mut(p)
         .and_then(|page| page.get_mut(i))
-        .ok_or_else(|| "That mod item is gone (the mods were reloaded).".to_string())?;
+        .ok_or_else(|| crate::lang::tr("That mod item is gone (the mods were reloaded).").to_string())?;
     if !matches!(slot, Value::None) {
         *slot = value;
     }

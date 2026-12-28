@@ -6,6 +6,10 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The seam between the menu and the game: the `GameActions` trait the menu calls for every
+//! feature (is it available, what is its value, do it), and `NotYet`, the answer while the
+//! title's scripts cannot be reached. The real implementation is `game::actions`.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -50,7 +54,7 @@ pub trait GameActions: Send {
 }
 
 /// The reason given for every script feature today.
-pub const NOT_YET: &str = "Not available yet: needs the title's script natives, which the runtime cannot call yet (docs/mod-menu.md).";
+pub const NOT_YET: &str = "Not available yet in this build.";
 
 /// No script features.
 pub struct NotYet;
@@ -188,7 +192,7 @@ impl GameActions for Player {
                 let hook = hook()?;
                 (hook.ready)()?;
                 (hook.place)("vice").map(|_| ()).ok_or_else(|| {
-                    "No Vice City position: set CPTNTRAINER_VICE_CITY=x,y,z (docs/mod-menu.md)."
+                    crate::lang::tr("No Vice City position: set the CPTNTRAINER_VICE_CITY=x,y,z environment variable.")
                         .into()
                 })
             }
@@ -242,19 +246,19 @@ impl GameActions for Player {
             self.saved = Some(here);
             // The place survives the session in the settings file.
             saved_persist(here);
-            return Ok(Some(format!("Saved {}.", at(here))));
+            return Ok(Some(crate::lang::trf("Saved {}.", &[("", at(here).to_string())])));
         }
         if id == "teleport.load" {
             // This session's save first, then the settings file's.
             let to = self
                 .saved
                 .or_else(saved_stored)
-                .ok_or("Nothing saved yet: use Save position first.")?;
+                .ok_or(crate::lang::tr("Nothing saved yet: use Save position first."))?;
             return (hook.teleport)(to, HOLD_MS).map(Some);
         }
         // teleport.city_<name>: the named place's coordinates.
         if let Some(name) = id.strip_prefix("teleport.city_") {
-            let to = (hook.place)(name).ok_or_else(|| format!("No coordinates for {name}."))?;
+            let to = (hook.place)(name).ok_or_else(|| crate::lang::trf("No coordinates for {name}.", &[("name", name.to_string())]))?;
             return (hook.teleport)(to, HOLD_MS * 2).map(Some);
         }
         // teleport.<list>.N: one bundled spot each.
@@ -270,7 +274,7 @@ impl GameActions for Player {
                     .parse()
                     .map_err(|_| format!("{id}: not a spot number."))?;
                 let spot =
-                    crate::spots::spot(which, n).ok_or_else(|| format!("No {which} spot {n}."))?;
+                    crate::spots::spot(which, n).ok_or_else(|| crate::lang::trf("No {which} spot {n}.", &[("which", which.to_string()), ("n", n.to_string())]))?;
                 let out = (hook.teleport)(spot.at, HOLD_MS * 2);
                 if which == "card" && out.is_ok() {
                     crate::dones::mark(which, n);
@@ -281,7 +285,7 @@ impl GameActions for Player {
         match id {
             "teleport.where" => {
                 let here = (hook.position)()?;
-                Ok(Some(format!("Here: {}.", at(here))))
+                Ok(Some(crate::lang::trf("Here: {}.", &[("", at(here).to_string())])))
             }
             "teleport.card" | "teleport.wand" => {
                 let (which, count) = if id == "teleport.card" {
@@ -290,11 +294,11 @@ impl GameActions for Player {
                     ("wand", crate::spots::wand_spots().len())
                 };
                 let Value::Number(v) = value else {
-                    return Err(format!("{which}: a spot number from 1 to {count}."));
+                    return Err(crate::lang::trf("{which}: a spot number from 1 to {count}.", &[("which", which.to_string()), ("count", count.to_string())]));
                 };
-                let n = (v.round() as usize).clamp(1, count);
+                let n = (v.round() as usize).clamp(1, count.max(1));
                 let spot =
-                    crate::spots::spot(which, n).ok_or_else(|| format!("No {which} spot {n}."))?;
+                    crate::spots::spot(which, n).ok_or_else(|| crate::lang::trf("No {which} spot {n}.", &[("which", which.to_string()), ("n", n.to_string())]))?;
                 if id == "teleport.card" {
                     self.card = n as f64;
                 } else {
@@ -308,12 +312,12 @@ impl GameActions for Player {
             }
             "teleport.forward" => {
                 let here = (hook.position)()?;
-                let [hx, hy] = (hook.heading)().ok_or("The player's heading is not known.")?;
+                let [hx, hy] = (hook.heading)().ok_or(crate::lang::tr("The player's heading is not known."))?;
                 let to = [here[0] + hx * HOP_M, here[1] + hy * HOP_M, here[2]];
                 (hook.teleport)(to, HOLD_MS / 3).map(Some)
             }
             "teleport.vice" => {
-                let to = (hook.place)("vice").ok_or("No Vice City position.")?;
+                let to = (hook.place)("vice").ok_or(crate::lang::tr("No Vice City position."))?;
                 (hook.teleport)(to, HOLD_MS * 2).map(Some)
             }
             _ => NotYet.apply(id, value),

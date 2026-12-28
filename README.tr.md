@@ -24,6 +24,33 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
 
 </div>
 
+## Tanıtım
+
+Aşağıdaki tüm ekranlar trainer'ın kendi menü koduyla, temsili bir arka plan üzerine çizilmiştir.
+
+![hero](docs/presentation/01-hero.jpg)
+
+![four menus](docs/presentation/02-four-menus.jpg)
+
+![colour themes](docs/presentation/03-colour-themes.jpg)
+
+![classic themes](docs/presentation/04-classic-themes.jpg)
+
+![player and vehicle](docs/presentation/05-player-and-vehicle.jpg)
+
+![world and sandbox](docs/presentation/06-world-and-sandbox.jpg)
+
+![editor](docs/presentation/07-editor.jpg)
+
+![editor tools](docs/presentation/08-editor-tools.jpg)
+
+<details>
+<summary><b>A'dan Z'ye tüm özellikler</b></summary>
+
+![all features A to Z](docs/presentation/09-all-features-a-z.jpg)
+
+</details>
+
 # PROJE ARTIK AÇIK KAYNAK, BİRLİKTE GELİŞTİRELİM !!
 > [!WARNING]
 > Tüm birleştirme istekleri (merge request) için şunları aklınızda tutun:
@@ -44,31 +71,36 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
   - [Araç](#araç)
   - [Işınlanma](#işınlanma)
   - [Dünya](#dünya)
+  - [Mod Atölyesi](#mod-atölyesi)
+  - [Editör Modu](#editör-modu)
+  - [Kum Havuzu](#kum-havuzu)
+  - [Emotes](#emotes)
   - [Overlay panelleri](#overlay-panelleri)
   - [Injector](#injector)
 - [Durum](#durum)
+- [Katkıda Bulunanlar](#katkıda-bulunanlar)
 - [Geri bildirim](#geri-bildirim)
 
 ---
 
 ## Genel Bakış
 
-CptnTrainer, çalışan bir `.exe` içine trainer DLL'i yükleyen ve oyunun içinde doğrudan tam bir menü açan bağımsız bir injector'dır.
+CptnTrainer bağımsız bir injector'dır — trainer'ı kendi içinde taşıyan, çalışan bir oyuna yükleyen ve oyunun içinde doğrudan tam bir menü açan tek bir `.exe` (yaklaşık 110 MB).
 
 - Değiştirilecek oyun dosyası yok.
-- Oyun klasörüne dokunulmaz.
+- Enjeksiyon hiçbir oyun dosyasını değiştirmez; **KUR** yalnızca runner klasörüne dosya ekler, **KALDIR** onları kaldırır.
 - Geleneksel bir kurulum gerekmez.
 - Ayarlar, kayıtlı konumlar ve günlükler ayrı saklanır.
-- Tam menü **İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince ve Geleneksel Çince** dillerinde.
+- Tam menü **İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince, Geleneksel Çince, Almanca, Portekizce, Rusça ve Arapça** dillerinde.
 
 ---
 
 ## Kullanım
 
-0. `CptnTrainer-Injector.exe` ve `CptnTrainer.dll` dosyalarını aynı klasöre koyun — herhangi bir klasör olabilir, yeter ki birlikte dursunlar. Enjekte edilen her zaman injector'ün yanındaki DLL'dir (injector ayrıca kendi içinde bir yedek kopya taşır, yalnızca yanında DLL olmadığında kullanılır).
+0. `CptnTrainer-Injector.exe` dosyasını istediğiniz yere koyun — ihtiyacınız olan tek dosya budur (yaklaşık 110 MB: trainer içine gömülüdür, indirilecek ya da yanında tutulacak ayrı bir `.dll` yoktur). Yanında eski bir `CptnTrainer.dll` varsa silin: exe'nin yanındaki `.dll`, gömülü trainer'a göre önceliklidir.
 1. `CptnTrainer-Injector.exe` dosyasını çalıştırın.
 2. Ok tuşlarıyla çalışan oyun işlemini seçin.
-3. `CptnTrainer.dll` dosyasını enjekte etmek için `Enter` tuşuna basın.
+3. Trainer'ı enjekte etmek için `Enter` tuşuna basın.
 4. Oyun içi menüyü açın:
 
 | Aygıt | Giriş |
@@ -82,6 +114,10 @@ CptnTrainer, çalışan bir `.exe` içine trainer DLL'i yükleyen ve oyunun içi
 > `%LOCALAPPDATA%\victory\CptnTrainer\`
 >
 > Ayarlar `CptnTrainer-Setting.toml` dosyasında tutulur — türlü değerleri ve bölümleri olan, elle düzenlenebilir, yapılandırılmış bir TOML dosyasıdır. Yazma işlemleri atomiktir (kayıt sırasında yaşanan bir çökme dosyayı asla kesip bozamaz), bozulmuş bir dosya kaybolmak yerine yedek olarak kenara alınır ve eski sürümlerin düz `key=value` dosyaları ilk açılışta otomatik olarak taşınır — hiçbir şey kaybolmaz.
+
+### Kurulum (her açılışta yüklenir, modlar için gerekli)
+
+Injector'ın **Kurulum** sekmesinde **KUR**'a basın ve oyun kapalıyken runner klasörünü seçin (başlatıcısını, `larp.exe` veya `vodka.exe` içeren klasör). Güncellemeden sonra yeniden basın. Doku modları bunu gerektirir: çalışan oyuna enjeksiyon onlar için geç kalır. **Uninstall** eklenenleri kaldırır; modlarınız kalır.
 
 ---
 
@@ -113,17 +149,17 @@ Sık kullanılan özellikler etrafında yeniden düzenlenmiş bir menü:
 Gezinme, nasıl istersen öyle:
 
 - **Klavye** — ok tuşları, Enter, Backspace ve Delete.
-- **Kumanda** — D-pad ve A/B, favoriler için `Y`, açıp kapatmak için `RB + A`.
+- **Kumanda** — D-pad ve A/B, favoriler için sağ çubuk tıklaması, açıp kapatmak için `RB + A`.
 - **Fare** — tam destek: üzerine gelme, tıklama, tekerlekle kaydırma, kaydırıcılar. Diğer pencerelerinize yönelik tıklamalar normal şekilde geçer — trainer imlecinizi asla hapsetmez.
 
 Yerleşik araçlar:
 
 - **Arama** — `Ctrl+F` her yerden tüm hileleri, araçları, silahları ve yerleri arar.
-- **Favoriler** — herhangi bir satırı `F3`, `F`, kumandanın `Y` tuşu veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
-- **Üç düzen** — klasik liste, kumanda için tasarlanmış simge çubuğu stili ve PC paneli (sütunlar, kaydırıcılar, önce fare).
+- **Favoriler** — herhangi bir satırı `H`, kumandanın sağ çubuk tıklaması veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
+- **Dört düzen** — **Nova** (varsayılan: kenar çubuğu, önizleme resimleri, katalog ızgaraları, kaydırıcılar ve ayrıntı kartı olan büyük bir panel; fare, klavye veya kumandayla), klasik liste, kumanda için simge çubuğu stili ve PC paneli. `Ayarlar → Menü görünümü → Görünüm` bölümünden seçilir.
 - **Derin özelleştirme** — renk temaları, menü boyutu, satır yoğunluğu, opaklık, banner, anahtar stili ve canlı önizlemeli bir resim boyutu kaydırıcısı (%50–300).
 - **Yüksek çözünürlüklü resimler** — araçlar, silahlar, NPC portreleri ve hayvanlar tam çözünürlüklü kaynaklardan çizilir, büyük boyutlarda bile keskin kalır.
-- **Altı dil** — menünün tamamı (sayfalar, düğmeler, anahtarlar, yardım metinleri, seçenek değerleri) İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince ve Geleneksel Çince. Simgeler dile göre değişmez.
+- **On dil** — menünün tamamı (sayfalar, düğmeler, anahtarlar, yardım metinleri, seçenek değerleri) İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince, Geleneksel Çince, Almanca, Portekizce, Rusça ve Arapça. Simgeler dile göre değişmez.
 - Menü açıkken oyun hiçbir şey almaz — klavye, fare ve kumanda girdilerinin tamamı süzülür (kumanda, oyunun tüm kumanda kaynaklarını birleştirdiği noktada maskelenir; XInput, SDL ve yerel HID kumandalar aynı şekilde kapsanır) — diğer uygulamalarınıza yönelik tıklamalar ve tuşlar ise çalışmaya devam eder.
 - **Discord Rich Presence** — oyunu Discord durumunuzda gösterir: kimi oynadığınız, yaya olarak ya da ne sürdüğünüz, oyun içi saat. Varsayılan olarak açık, Ayarlar'da tek anahtar, Discord uygulamasının çalışması gerekir.
 - **Girdi bedeli yok** — girdi süzme ve hook taramaları sıfır mikro takılma için tasarlandı: çizim yolunda ağır hiçbir şey çalışmaz ve siz oynarken fare asla trainer üzerinden geçirilmez.
@@ -194,6 +230,7 @@ Oyunun tüm kataloğunu kapsayan, 14 kategoriye ayrılmış eksiksiz bir silah y
 - Mühimmat seçenekleri.
 - **Tek vuruşta öldürme** — vurduğunuz her şey anında ölür: hasar her can havuzunun ötesine itilir, daha ılımlı hasar çarpanının yanında.
 - Silah hasarı seçenekleri.
+- **Tümünü ver / Tümünü doldur / Tümünü kaldır** — toplu cephanelik eylemleri: tüm katalog aşamalı olarak verilir, taşıdığınız her şeyin cephanesi doldurulur veya envanter tek tuşla boşaltılır.
 
 ### Araç
 
@@ -210,6 +247,7 @@ Oyunun tüm kataloğunu kapsayan, 14 kategoriye ayrılmış eksiksiz bir silah y
 Araçlar, desteklenen arabalar, bisikletler ve motosikletler için oyuncunun yaklaşık 4 metre önünde, yerde oluşur. Diğer araç türleri kendi yerel oluşma davranışını korur.
 
 - **Performans değerleri** — araç önizlemesinin altında 10 üzerinden Hız / İvme / Yol tutuş / Fren değerleri (toplulukça ayarlanmış [Palmshift](https://github.com/Piixell/Palmshift) verilerinden) — yalnızca verinin kapsadığı araçlar için gösterilir; bilinmeyen bir değer kendi satırını dışarıda bırakır.
+- **Special & Standout** — beş kategoride 282 hikaye, çete, görev ve benzersiz özel yapı: araç özel kiti, parçaları ve kaplaması takılı olarak belirir.
 
 #### Araç modları
 
@@ -227,6 +265,7 @@ Aracınız için her şey tek bir alt menüde:
 - **Fren gücü** — frenler daha sert ısırır: Stok / x2 / x3 / Anında, yavaşlama kare kare uygulanır.
 - **Ağırlıksız, Çarpışma yok, Opaklık, Direksiyon sapması** — fizik toggle'ları: süzülen, hayalet, şeffaf ya da bir yana çeken bir araba.
 - **Spawn sonrası içine bin** — araç belirdikten sonra doğrudan sürücü koltuğuna oturursunuz.
+- **Son aracı çağır** — son sürdüğünüz araç tekerleklerinin üzerine oturarak önünüze ışınlanır. **En yakın araca bin** — 100 m içindeki en yakın aracın sürücü koltuğuna doğrudan. **Kir seviyesi & Kapıları kilitle** — bakım kontrolleri: arabanın ne kadar kirli göründüğü ve kapılarının kilitli kalıp kalmadığı.
 
 ### Işınlanma
 
@@ -252,11 +291,9 @@ Ek seçenekler:
 
 - **ESP** — yaya ve araçları duvarların ardından, çeşitli modlar ve menzillerle görün.
 - **Bölgeyi temizle** — çevrenizdeki trafiği, yayaları veya her şeyi kaldırın.
-- Günün saati ve dünya hızı.
-- Hava durumu kontrolü.
+- **Günün saati ve dünya hızı** — saat; ayrıca dünyanın temposu kaplumbağa hızından x2'ye kadar ya da tam duraklatma.
 - **Menü açıkken ağır çekim** — silah tekerleği tarzı: siz gezinirken dünya yarı ya da çeyrek hızda akar ya da durur (Kapalı / Yarı / Çeyrek / Duraklatılmış).
-- **Eksiksiz hava durumu** — oyunun sahip olduğu 166 hava tipinin tamamı: 33 ana tip artı klasik liste, dört mevsim varyantları ve görev havaları; her biri oyunun tuttuğu şekilde zorlanır (bir dakika sonra kaybolmaz). **Yağmur, rüzgar ve kar tipten bağımsız kontrol edilir** — sıfırdan şiddetliye altı yağmur seviyesi, altı rüzgar hızı, tipiye kadar beş kar seviyesi — artı isteğe bağlı **yıldırım**, **Bu havayı tut** (kendi gökyüzünü dayatan bir görev geri itilir), tam **dondurma** ve döngüyü oyuna geri veren **normale dön**.
-- **Dünya hızı x2'ye kadar ya da tam duraklatma** — dünyanın zamanı, kaplumbağadan iki katına, ya da tamamen durmuş.
+- **Eksiksiz hava durumu** — oyunun sahip olduğu 166 hava tipinin tamamı: 33 ana tip artı klasik liste, dört mevsim varyantları ve görev havaları; her biri oyunun tuttuğu şekilde zorlanır (bir dakika sonra kaybolmaz). **Yağmur, rüzgâr ve kar tipten bağımsız kontrol edilir** — sıfırdan şiddetliye altı yağmur seviyesi, altı rüzgâr hızı, tipiye kadar beş kar seviyesi — artı isteğe bağlı **yıldırım**, **Bu havayı tut** (kendi gökyüzünü dayatan bir görev geri itilir), tam **dondurma** ve döngüyü oyuna geri veren **normale dön**.
 - Trafiği ve yayaları devre dışı bırakma.
 - **Trafik ve yaya yoğunlukları, kaydırıcılarla** — boş sokaklardan kalabalığın iki katına, yedi adımda (Yok / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), sadece açık kapalı yerine.
 - **Trafiği dondur / yayaları dondur** — çevrenizdeki her araç (ya da yaya) olduğu yere sabitlenir; kendi aracınız, yolcuları ve korumalarınız asla donmaz, kapalı her şeyi serbest bırakır.
@@ -278,6 +315,28 @@ Ek seçenekler:
 - **Fabrika Sürümleri** — polis, taksi, sahil güvenlik, askeri, lifeguard ve özel sürümler: oyun bunları presetlerden kurar (polis Lowline, düz modelin polis kiti üzerinde halidir) ve atölye bunları içinde olduğunuz arabaya uygular — 327 modelde 3.344 fabrika preseti, servis olanları adıyla. Nadiren arabayı gövdesiz bırakacak bir preset izlenir ve gövde geri takılır.
 - **Bu Aracın Parçaları** — modelin diğer sürümlerinin taşıdığı her parça (ışık barları, itme barları, servis kaplamaları…) slotun listesine otomatik katılır, herhangi bir parça gibi takılır.
 
+### Editör Modu
+
+**Editör Modu** (`World → Editor Mode`): oyun motoru düzeninde tam bir sahne editörü; fare ve klavye (AZERTY veya QWERTY) ya da oyun kolu ile.
+
+- **Araç çubuğu ve menüler** — Sahne, Düzen, Görünüm, Yarış, Seçenekler ve Yardım; el / taşı / döndür araçları, dünya veya nesne tutamaçları, yapışma ve adım boyu; sağ tık menüleri, sürükle-bırak, boyutlandırılabilir paneller.
+- **Hiyerarşi** — sahnedeki tüm nesneler: filtre, göster/gizle, kilit, `Ctrl + tık` ile çoklu seçim, adlar (`F2`) ve gruplar (`Ctrl + G`).
+- **Denetçi** — düzenlenebilir konum ve dönüş, görünür / donmuş / çarpışma / kilitli anahtarları, sıra, daire veya kare halinde kopyalar, hizalama, eşit aralık, rastgele döndürme.
+- **Kütüphane** — kategorilere göre 4.760 nesne, ayrıca araçlar, karakterler ve hayvanlar; arama, favoriler ve son kullanılanlar; üzerine gelince dünyada önizleme; seçimi başka bir modelle değiştirme.
+- **Küçük resimler** — her nesne için oyunun görüntüsünden bir kez, boştayken tek tek çekilir ve `%LOCALAPPDATA%\victory\CptnTrainer\thumbnails` içinde saklanır. `Seçenekler → Küçük resimler` yayımlanan paketi indirir, bir paket içe aktarır veya sizinkini dışa aktarır.
+- **Düzenleme** — geri al / yinele, nesneleri kopyala, kes ve yapıştır, konum ve dönüşü kopyala ve yapıştır, yere koy, en fazla 300 nesne.
+- **Dünyadaki mevcut nesneler** seçilebilir, taşınabilir, döndürülebilir, dondurulabilir, gizlenebilir ve geri konabilir. Yalnızca kendi varlığı olan nesneler: binalar ve sabit dekor seçilemez.
+- **Sahneler** — kaydetme, otomatik yedek, yeniden adlandırma, içe ve dışa aktarma, pano; oyun nesnelerinde yaptığınız değişiklikler dahil. Bir seçimi prefab olarak kaydedin ve **Buraya ekle** ile istediğiniz yere koyun.
+- **Yarış** — bir başlangıç ve kontrol noktaları yerleştirin, sonra parkuru sürün.
+- **Seçenekler** — kendi kısayollarınız, AZERTY / QWERTY, dil.
+- **Dene** veya **Buradan oyna** sahneyi denemek için editörden çıkar. Editörde `H` tüm kontrolleri gösterir.
+
+### Modlar
+
+- `Araç oluştur → Mod araçları`: mod aracı bulunduğunda görünür, her biri için bir düğme. `Araç oluştur → Model adı yaz` herhangi bir modeli oluşturur.
+- CptnTrainer [VISE](https://github.com/letilav0/VISE) ile birlikte çalışır ama onu içermez: gerektiren modlar için VISE'ı ayrıca kur. Trainer yalnızca mod dosyalarını okur, modları asla kapatmaz.
+- VISE'ın menüsü (`vise-menu.asi`) CptnTrainer ile çakışır: `plugins\.disabled` klasörüne taşınır, kaldırınca geri konur.
+
 ### Kum Havuzu
 
 `Eğlence → Kum Havuzu` altında — fizik oyuncakları, tek bir çekirdek üstünde: çevrenizdeki yaya ve araçlar oyunun kendi havuzlarından taranır ve oyunun kendi itişiyle itilir (kütleyle orantılı — aynı sayı bir insanı da bir kamyonu da oynatır).
@@ -297,8 +356,21 @@ Ek seçenekler:
 - **Fırlatma koltuğu** — araçtan çıkıp dümdüz yukarı.
 - **Ateş izi** — hareket ettikçe arkanızda ateşler.
 - **Tutuşturma dokunuşu** — sürtündüğünüz insanlar alev alır.
+- **Money Gun**: mermilerinizin düştüğü yere para düşer — toplandığında ödeyen ganimet propları. **Yere çarpma**: havada yürüyerek, dümdüz aşağı hızla, inişin etrafındaki her şey savrulur, düşme hasarı yok.
+- **Sapan**: vurduğunuz şey baktığınız yöne fırlatılır. **Işınlanma**: bir atış sizi değdiği şeye götürür, saniyede bir.
+- **Araba / yaya yağmuru**: etrafınızda gökten araçlar ve insanlar düşer — her biri otuz tutulur. **Zombi modu**: etraftakilerin yarısı dönüşür, sadece yumruk. **Vehicle gun**: her atış baktığınız yöne bir araç fırlatır. **Stuntlar**: ileri atılım, büyük ve yan sıçrama — Menyoo'nun kick'leri.
 
 Oyuncaklar yeniden başlatmada kendiliğinden açılmaz (yalnızca seçilen silah modu hatırlanır) — diğer menülerde olduğu gibi yıkıcı olanlar her oturumda isteğe bağlıdır.
+
+### Emotes
+
+`Fun → Emote Wheel` altında — [VI-Emotes](https://github.com/skicarver522/VI-Emotes)'ten taşınmış, yerel bir iskelet poz motoruyla çalışan eksiksiz bir emote paketi:
+
+- **Emote Wheel** — radyal bir tekerlek (kumandada RB + B, klavyede Z): 115 temel emote gömülü, kutudan çıkar çıkmaz hazır.
+- **Emotes Locker** — tarayıcı: her emote önizlemesiyle, favoriler bir tık ötede.
+- **Party Mode** — yakındaki NPC'ler sizinle senkron dans eder; yarıçap ve kişi sayısı sizin seçiminiz.
+- **Emote müziği** — her emote'un kendi parçası, intro ve döngü.
+- **Full Emotes Pack** — menü içi isteğe bağlı bir indirme, gömülü olanlara topluluk paketini (1.391 emote) ekler.
 
 ### Overlay panelleri
 
@@ -320,8 +392,8 @@ Trainer menüsü ve overlay panelleri, desteklenen ekran yakalama yöntemlerinin
 
 Sade ve dürüst bir injector:
 
-- `CptnTrainer.dll` dosyasını kendi klasöründen okur, o klasör nerede olursa olsun — çifti istediğiniz yere taşıyın, yeter ki birlikte kalsınlar. Enjekte edilen her zaman injector'ün yanındaki DLL'dir.
-- Kendi içinde bir yedek DLL kopyası taşır: yanında DLL yoksa, gömülü olan logun yanına çıkarılıp kullanılır — oyuna asla sessizce eski bir kopya verilmez, log neyin yüklendiğini açıkça söyler.
+- Tek dosya: trainer `CptnTrainer-Injector.exe` içine gömülüdür (yaklaşık 110 MB); kopyalanacak, taşınacak ya da birlikte tutulacak başka bir şey yoktur.
+- Exe'nin yanında bırakılan bir `CptnTrainer.dll`, gömülü trainer yerine kullanılır (bir derlemeyi denemek için kullanışlıdır); log hangisinin yüklendiğini tam olarak söyler, bu yüzden eski bir kopya fark edilmeden kalmaz. Gömülü trainer'a dönmek için silin.
 - `↑ / ↓` ile çalışan oyun işlemini seçin, enjekte etmek için `Enter` tuşuna basın.
 - Yalnızca görünür uygulama pencereleri listelenir; sistem ve arka plan işlemleri dışarıda bırakılır.
 - Çift enjeksiyon koruması — aynı işleme iki kez veya trainer'ı zaten çalıştıran bir işlem varken ikinci bir işleme enjekte etmeyi reddeder.
@@ -344,6 +416,34 @@ Sade ve dürüst bir injector:
 - **DualSens Controller** arka ucu yeni yayınlandı — PlayStation kumandanız bu modda sessiz kalıyorsa lütfen bildirin (aşağıya bakın), her şeyden çok yardımı dokunur.
 
 ---
+
+## Katkıda Bulunanlar
+
+CptnTrainer şunların çalışmalarına dayanır:
+
+- **[SPIN0ZAi](https://github.com/SPIN0ZAi)** — Special & Standout araçlar ([#33](../../pull/33)), araç çağırma ve bakım kontrolleri ([#39](../../pull/39)), toplu cephanelik eylemleri ([#40](../../pull/40)), tüm emote paketi: tekerlek, locker, party mode ve Fortnite HUD ([#41](../../pull/41)), yönetici olarak açılan oyuna enjeksiyon ([#47](../../pull/47)), ViceHook ile birlikte çalışma ([#49](../../pull/49)) ve Tequila portu ([#59](../../pull/59)).
+- **[bugycugy](https://github.com/bugycugy)** (Buğra Çağlar) — Türkçe dil desteği ([#20](../../pull/20), [#44](../../pull/44), [#63](../../pull/63)).
+- **[woshicaidan](https://github.com/woshicaidan)** — Basitleştirilmiş ve Geleneksel Çince ([#16](../../pull/16), [#45](../../pull/45)).
+- **[VI-Emotes](https://github.com/skicarver522/VI-Emotes)** — emote paketinin taşındığı emote motoru ve poz formatı (MIT).
+- **[Kerosene](https://github.com/ACDevkit/Kerosene)** — mod atölyesi araştırması ve Editör Modu'nun taşındığı nesne oluşturma.
+- **[Save Garage](https://github.com/NotHGM/save-garage) & [Astra XO](https://github.com/jazzbuzz/astraxo-gta6-save-editor)** — doğrulanmış özel araç preset verileri (GPL-3.0).
+- **[Palmshift](https://github.com/Piixell/Palmshift)** — toplulukça ayarlanmış araç performans dereceleri.
+
+## Derleme
+
+Windows'ta `CptnTrainer-src\BUILD ALL.cmd` çalıştırın (Rust MSVC, Git, Visual Studio C++ ve CMake araçları). Ayrıntılar: [CONTRIBUTING](CONTRIBUTING.md), [ARCHITECTURE](ARCHITECTURE.md).
+
+## Katkıda bulunma
+
+Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun.
+
+## Lisans
+
+[Ek atıf koşullarıyla GNU AGPL v3](LICENSE).
+
+**Editör Modu hariç: tescillidir, tüm hakları saklıdır** ([Editör Lisansı](LICENSE-EDITOR)). CptnMath'in yazılı izni olmadan kopyalanamaz, değiştirilemez, yeniden kullanılamaz veya başka bir projeye aktarılamaz. Diğer projelerden gelen çalışmalar kendi lisanslarını korur ([üçüncü taraf bildirimleri](THIRD_PARTY_NOTICES.md)).
+
+Editör Modu ile Nexus ve Horizon görünümlerinin kaynak kodu bu depoda değildir: buradan derlenen sürümde Old ve New görünümleri bulunur, Editör Modu yoktur.
 
 ## Geri bildirim
 

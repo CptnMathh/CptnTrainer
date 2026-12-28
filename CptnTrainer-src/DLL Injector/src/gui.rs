@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::lang::{self, Lang, tr};
+use crate::update;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -77,6 +78,12 @@ const LIST_BOTTOM: i32 = 400;
 const ROWS_SHOWN: usize = ((LIST_BOTTOM - LIST_TOP) / ROW_H) as usize;
 const STATUS_TOP: i32 = 412;
 const STATUS_BOTTOM: i32 = 452;
+// The Update button, top right of the header.
+const UPD_W: i32 = 116;
+const UPD_H: i32 = 30;
+const UPD_X: i32 = W - PAD - UPD_W;
+const UPD_Y: i32 = 17;
+
 const INJBTN_Y: i32 = 470;
 const INJBTN_H: i32 = 54;
 
@@ -138,6 +145,7 @@ enum Hover {
     InjectBtn,
     InstallBtn,
     UninstallBtn,
+    UpdateBtn,
     Row(usize),
     Drop(usize),
     TabInj,
@@ -149,6 +157,13 @@ const FADE_LANG: usize = 0;
 const FADE_INJECT: usize = 1;
 const FADE_INSTALL: usize = 2;
 const FADE_UNINSTALL: usize = 3;
+const FADE_UPDATE: usize = 4;
+
+/// What the update's worker answers.
+enum Updated {
+    Checked(Result<update::Found, String>),
+    Installed(Result<std::path::PathBuf, String>),
+}
 
 struct App {
     hwnd: HWND,
@@ -160,7 +175,9 @@ struct App {
     hover: Hover,
     /// The buttons' highlight fades, 0.0 off to 1.0 fully lit — the
     /// animation timer eases them toward the hover's targets.
-    fades: [f32; 4],
+    fades: [f32; 5],
+    /// The update in flight, drained like the injection's.
+    update_rx: Option<std::sync::mpsc::Receiver<Updated>>,
     /// The tab underline's slide, 0.0 on Injection to 1.0 on
     /// Installation — eased like the fades.
     tab_pos: f32,
@@ -185,9 +202,13 @@ struct App {
     /// While set and fresh, `refresh` leaves the status line alone —
     /// an injection's outcome is not wiped by the 5 s auto-refresh.
     status_hold: Option<std::time::Instant>,
+    /// The last injection was refused for lack of rights: offer the restart.
+    ask_elevation: bool,
     // The Installation page's state.
     dir: Option<std::path::PathBuf>,
     carriers: Vec<String>,
+    /// The installed trainer is not the one this injector carries.
+    outdated: bool,
     install_status: String,
     install_tone: Tone,
     /// The running install/uninstall's outcome, drained like the
@@ -207,6 +228,7 @@ pub fn run() {
         if !console.is_null() {
             ShowWindow(console, SW_HIDE);
         }
+        update::cleanup();
         let instance = GetModuleHandleW(null_mut());
         let class = wide("CptnTrainerInjectorWindow");
         let title = wide("CptnTrainer");
@@ -241,7 +263,8 @@ pub fn run() {
             tab: Tab::Inject,
             lang_open: false,
             hover: Hover::None,
-            fades: [0.0; 4],
+            fades: [0.0; 5],
+            update_rx: None,
             tab_pos: 0.0,
             drop_anim: 0.0,
             tracking: false,
@@ -255,8 +278,10 @@ pub fn run() {
             injected: None,
             rx: None,
             status_hold: None,
+            ask_elevation: false,
             dir: None,
             carriers: Vec::new(),
+            outdated: false,
             install_status: String::new(),
             install_tone: Tone::Neutral,
             install_rx: None,
@@ -318,7 +343,7 @@ pub fn run() {
 /// Picks up a finished injection's answer, if one is waiting: the UI
 /// never blocks on the remote thread's wait. Answers whether the
 /// status changed (a redraw is due).
-fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
+fn drain_result(app: &mut App) -> bool {
     let Some(rx) = &app.rx else { return false };
     let Ok((exe, result)) = rx.try_recv() else { return false };
     app.rx = None;
@@ -338,15 +363,159 @@ fn drain_result(_hwnd: HWND, app: &mut App) -> bool {
                 .replace("{e}", &e);
             app.tone = Tone::Err;
             log_line(&format!("injector: injection failed: {e}"));
+            if e.contains(ADMIN_HINT) {
+                app.ask_elevation = true;
+            }
         }
     }
     true
+}
+
+/// Offers the restart as Administrator. The box pumps messages, which
+/// re-enter the window procedure: no `&mut App` may be alive here.
+unsafe fn offer_elevation(hwnd: HWND) {
+    let answer = MessageBoxW(
+        hwnd,
+        wide(tr().elevate_ask).as_ptr(),
+        wide("CptnTrainer").as_ptr(),
+        box_style(MB_YESNO | MB_ICONWARNING),
+    );
+    if answer == IDYES {
+        match crate::relaunch_as_admin() {
+            Ok(()) => std::process::exit(0),
+            Err(e) => log_line(&format!("injector: relaunch as admin failed: {e}")),
+        }
+    }
+}
+
+/// Arabic boxes read and line up from the right.
+fn box_style(flags: u32) -> u32 {
+    if matches!(lang::current(), Lang::Ar) { flags | MB_RTLREADING | MB_RIGHT } else { flags }
+}
+
+/// A message box over the window; `true` on Yes (or OK).
+unsafe fn ask_box(hwnd: HWND, text: &str, yes_no: bool) -> bool {
+    let flags = if yes_no { MB_YESNO | MB_ICONQUESTION } else { MB_OK | MB_ICONINFORMATION };
+    let answer = MessageBoxW(hwnd, wide(text).as_ptr(), wide("CptnTrainer - Update").as_ptr(), box_style(flags));
+    answer == IDYES || answer == IDOK
+}
+
+/// Picks up the update worker's answer. The channel is taken out before
+/// any box opens: the boxes pump this window's messages.
+unsafe fn drain_update(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
+    if ptr.is_null() {
+        return;
+    }
+    let message = {
+        let app = &mut *ptr;
+        let Some(rx) = &app.update_rx else { return };
+        match rx.try_recv() {
+            Ok(message) => message,
+            Err(_) => return,
+        }
+    };
+    // `update_rx` stays set while a box is up, so a second click waits.
+    let fr = matches!(lang::current(), Lang::Fr);
+    let turkish = matches!(lang::current(), Lang::Tr);
+    let t = |french: &str, english: &str| {
+        if let Some(line) = update_line(lang::current(), english) {
+            line.to_owned()
+        } else if turkish {
+            // Turkish for the update boxes; any other text falls back to English.
+            match english {
+                "You already have the latest version." => "Zaten en son sürümü kullanıyorsun.",
+                "New version:" => "Yeni sürüm:",
+                "Download it and restart the injector?" => "İndirip injector'ı yeniden başlatalım mı?",
+                "No verifiable file in the release. Open its page?" => {
+                    "Sürümde doğrulanabilir dosya yok. Sayfası açılsın mı?"
+                }
+                "Updated, the injector restarts.\nIf you use Installation, press INSTALL again." => {
+                    "Güncellendi, injector yeniden başlıyor.\nKurulum kullanıyorsan KUR'a yeniden bas."
+                }
+                "Update failed:" => "Güncelleme başarısız:",
+                "Open the releases page?" => "Sürümler sayfası açılsın mı?",
+                _ => english,
+            }
+            .to_owned()
+        } else if fr {
+            french.to_owned()
+        } else {
+            english.to_owned()
+        }
+    };
+    let open_page = || {
+        let _ = std::process::Command::new("explorer.exe").arg(update::PAGE).spawn();
+    };
+    let mut next = None;
+    match message {
+        Updated::Checked(Ok(update::Found::UpToDate)) => {
+            ask_box(hwnd, &t("Tu as déjà la dernière version.", "You already have the latest version."), false);
+        }
+        Updated::Checked(Ok(update::Found::Ready(release))) => {
+            let question = format!(
+                "{} {}\n{}",
+                t("Nouvelle version :", "New version:"),
+                release.tag,
+                t("La télécharger et redémarrer l'injecteur ?", "Download it and restart the injector?"),
+            );
+            if ask_box(hwnd, &question, true) {
+                let (tx, rx) = std::sync::mpsc::channel();
+                next = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(Updated::Installed(update::install(&release)));
+                });
+            }
+        }
+        Updated::Checked(Ok(update::Found::Manual(tag))) => {
+            let question = format!(
+                "{} {tag}\n{}",
+                t("Nouvelle version :", "New version:"),
+                t("Pas de fichier vérifiable dans la release. Ouvrir la page ?", "No verifiable file in the release. Open its page?"),
+            );
+            if ask_box(hwnd, &question, true) {
+                open_page();
+            }
+        }
+        Updated::Installed(Ok(exe)) => {
+            ask_box(
+                hwnd,
+                &t(
+                    "Mise à jour installée, l'injecteur redémarre.\nSi tu utilises Installation, refais INSTALL.",
+                    "Updated, the injector restarts.\nIf you use Installation, press INSTALL again.",
+                ),
+                false,
+            );
+            if std::process::Command::new(exe).spawn().is_ok() {
+                std::process::exit(0);
+            }
+        }
+        Updated::Checked(Err(e)) | Updated::Installed(Err(e)) => {
+            let question = format!(
+                "{} {e}\n{}",
+                t("Mise à jour impossible :", "Update failed:"),
+                t("Ouvrir la page des releases ?", "Open the releases page?"),
+            );
+            if ask_box(hwnd, &question, true) {
+                open_page();
+            }
+        }
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
+    if !ptr.is_null() {
+        (*ptr).update_rx = next;
+        InvalidateRect(hwnd, null_mut(), 0);
+    }
 }
 
 /// The Installation page's view of the world: where the dll was put,
 /// which exes there would load it, and the shape of the status panel.
 fn reload_install(app: &mut App) {
     app.dir = installed_dir();
+    app.outdated = app
+        .dir
+        .as_deref()
+        .is_some_and(|dir| installed_in(dir) && install_outdated(dir));
     // The scan streams big exes chunk by chunk: a worker's job, picked
     // up by the fast timer. One scan at a time — a folder unchanged
     // keeps its answer rather than scanning again.
@@ -440,6 +609,9 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
             return Hover::TabIns;
         }
     }
+    if inside(x, y, UPD_X, UPD_Y, UPD_W, UPD_H) {
+        return Hover::UpdateBtn;
+    }
     match app.tab {
         Tab::Inject => {
             if inside(x, y, PAD, INJBTN_Y, W - PAD * 2, INJBTN_H) {
@@ -483,6 +655,7 @@ fn animate(app: &mut App) -> bool {
     ease(&mut app.fades[FADE_INJECT], lit(Hover::InjectBtn));
     ease(&mut app.fades[FADE_INSTALL], lit(Hover::InstallBtn));
     ease(&mut app.fades[FADE_UNINSTALL], lit(Hover::UninstallBtn));
+    ease(&mut app.fades[FADE_UPDATE], lit(Hover::UpdateBtn));
     ease(
         &mut app.tab_pos,
         if app.tab == Tab::Install { 1.0 } else { 0.0 },
@@ -519,9 +692,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_TIMER if wp == 3 => {
             // The fast poll: the workers' answers, nothing else.
-            let got = drain_result(hwnd, app) | drain_install(app);
+            drain_update(hwnd);
+            // The update's boxes pump messages: the state is taken again.
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
+            if ptr.is_null() {
+                return 0;
+            }
+            let app = &mut *ptr;
+            let got = drain_result(app) | drain_install(app);
+            let ask = std::mem::take(&mut app.ask_elevation);
             if got {
                 InvalidateRect(hwnd, null_mut(), 0);
+            }
+            if ask {
+                offer_elevation(hwnd);
             }
             0
         }
@@ -532,7 +716,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             0
         }
         WM_TIMER => {
-            drain_result(hwnd, app);
+            drain_result(app);
             refresh(app);
             InvalidateRect(hwnd, null_mut(), 0);
             0
@@ -637,6 +821,17 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
         app.lang_open = true;
         return;
     }
+    if inside(x, y, UPD_X, UPD_Y, UPD_W, UPD_H) {
+        // Not during an injection or an install: the files are in use.
+        if app.update_rx.is_none() && !app.busy && app.install_rx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.update_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(Updated::Checked(update::check()));
+            });
+        }
+        return;
+    }
     // The tab strip.
     if (TAB_Y..TAB_Y + TAB_H).contains(&y) {
         if (TAB_INJ_X..TAB_INJ_X + TAB_W).contains(&x) {
@@ -678,11 +873,21 @@ fn click_install(hwnd: HWND, app: &mut App, x: i32, y: i32) {
         if app.install_rx.is_some() {
             return;
         }
-        match pick_folder(hwnd) {
+        // Over an existing install (its folder is known) the button just
+        // updates it in place; the picker only comes for a first install.
+        let known = app
+            .dir
+            .clone()
+            .filter(|dir| installed_in(dir));
+        let target = match known {
+            Some(dir) => Some(dir),
+            None => pick_folder(hwnd),
+        };
+        match target {
             // A cancelled picker says nothing — the user cancelled on purpose.
             None => return,
             Some(dir) => {
-                log_line(&format!("install: folder picked: {}", dir.display()));
+                log_line(&format!("install: folder: {}", dir.display()));
                 let (tx, rx) = std::sync::mpsc::channel();
                 app.install_rx = Some(rx);
                 std::thread::spawn(move || {
@@ -797,7 +1002,7 @@ fn inject_selected(app: &mut App) {
     // explicit confirmation: a misclick here writes into whatever the
     // row really is — the browser, the chat, the launcher — and the
     // trainer would run inside it.
-    if !crate::FAVORITES.iter().any(|f| exe.eq_ignore_ascii_case(f)) {
+    if !crate::favorite(&exe) {
         let text = tr().confirm_inject_fmt.replace("{c}", &exe);
         let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let wide_title: Vec<u16> = tr()
@@ -811,7 +1016,7 @@ fn inject_selected(app: &mut App) {
                 app.hwnd,
                 wide_text.as_ptr(),
                 wide_title.as_ptr(),
-                0x4 | 0x30 | 0x1_0000,
+                box_style(0x4 | 0x30 | 0x1_0000),
             )
         };
         if answer != 6 {
@@ -834,6 +1039,7 @@ fn inject_selected(app: &mut App) {
     app.busy = true;
     app.tone = Tone::Neutral;
     app.status = tr().injecting_fmt.replace("{c}", &exe);
+    log_injection();
     std::thread::spawn(move || {
         // One trainer at a time, system-wide: another process already
         // carrying the DLL refuses this injection (INJ-11).
@@ -951,9 +1157,16 @@ unsafe fn draw_header(dc: HDC, width: i32, s: f32, app: &App) {
         Lang::Tr => "TR",
         Lang::Zh => "简",
         Lang::ZhHant => "繁",
+        Lang::De => "DE",
+        Lang::Pt => "PT",
+        Lang::Ru => "RU",
+        Lang::Ar => "AR",
     };
     put(dc, s, LANG_X + 35, LANG_Y + 7, word, 13, SEMI, 1, Align::Left, blend(SOFT, WHITE, fade));
     put(dc, s, LANG_X + LANG_W - 11, LANG_Y + 8, "▾", 11, 400, 0, Align::Right, SOFT);
+
+    let label = if app.update_rx.is_some() { "UPDATE…" } else { "UPDATE" };
+    button(dc, s, UPD_X, UPD_Y, UPD_W, UPD_H, label, false, app.fades[FADE_UPDATE]);
 
     // The branding: wide-tracked caps, the second half in pink.
     let size = px(s, 30);
@@ -1126,7 +1339,7 @@ unsafe fn draw_inject_page(dc: HDC, client: &RECT, s: f32, app: &App) {
         s,
         PAD + 22,
         STATUS_TOP + (STATUS_BOTTOM - STATUS_TOP - 13) / 2,
-        &shorten(&app.status, 66),
+        &shorten(&app.status, 120),
         13,
         400,
         0,
@@ -1210,7 +1423,12 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
     section(dc, s, client, ISTATUS_TOP, tr().install_status_title);
     match &app.dir {
         Some(dir) if installed_in(dir) => {
-            put(dc, s, x, ISTATUS_TOP + 28, tr().installed_status, 13, SEMI, 0, Align::Left, GREEN);
+            let (state, colour) = if app.outdated {
+                (tr().outdated_status, ORANGE)
+            } else {
+                (tr().installed_status, GREEN)
+            };
+            put(dc, s, x, ISTATUS_TOP + 28, state, 13, SEMI, 0, Align::Left, colour);
             put(
                 dc,
                 s,
@@ -1231,7 +1449,7 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
                     s,
                     x,
                     ISTATUS_TOP + 62,
-                    &shorten(&tr().loaders_fmt.replace("{c}", &app.carriers.join(", ")), 68),
+                    &shorten(&tr().loaders_fmt.replace("{c}", &app.carriers.join(", ")), 110),
                     12,
                     400,
                     0,
@@ -1262,7 +1480,9 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
     }
 
     // ACTIONS
-    button(dc, s, INSTALL_X, IBTN_Y, INSTALL_W, IBTN_H, tr().install_btn, true, app.fades[FADE_INSTALL]);
+    // Over an older install the same button updates it in place.
+    let label = if app.outdated { tr().update_install_btn } else { tr().install_btn };
+    button(dc, s, INSTALL_X, IBTN_Y, INSTALL_W, IBTN_H, label, true, app.fades[FADE_INSTALL]);
     button(
         dc,
         s,
@@ -1280,7 +1500,7 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
             s,
             PAD,
             IBTN_Y + IBTN_H + 10,
-            &shorten(&app.install_status, 74),
+            &shorten(&app.install_status, 120),
             12,
             400,
             0,
@@ -1288,6 +1508,54 @@ unsafe fn draw_install_page(dc: HDC, client: &RECT, s: f32, app: &App) {
             tone_color(&app.install_tone, SOFT),
         );
     }
+}
+
+/// The update boxes' lines in the languages that have no arm of their own
+/// there; `None` for a language or a line without one.
+fn update_line(lang: Lang, english: &str) -> Option<&'static str> {
+    let at = match lang {
+        Lang::De => 0,
+        Lang::Pt => 1,
+        Lang::Ru => 2,
+        Lang::Ar => 3,
+        _ => return None,
+    };
+    let lines: [&'static str; 4] = match english {
+        "You already have the latest version." => [
+            "Du hast bereits die neueste Version.",
+            "Você já tem a versão mais recente.",
+            "У вас уже последняя версия.",
+            "لديك أحدث إصدار بالفعل.",
+        ],
+        "New version:" => ["Neue Version:", "Nova versão:", "Новая версия:", "إصدار جديد:"],
+        "Download it and restart the injector?" => [
+            "Herunterladen und den Injektor neu starten?",
+            "Baixar e reiniciar o injetor?",
+            "Скачать и перезапустить инжектор?",
+            "هل تنزّله وتعيد تشغيل الحاقن؟",
+        ],
+        "No verifiable file in the release. Open its page?" => [
+            "Keine prüfbare Datei im Release. Seite öffnen?",
+            "Nenhum arquivo verificável na versão. Abrir a página?",
+            "В релизе нет проверяемого файла. Открыть страницу?",
+            "لا يوجد ملف يمكن التحقق منه في الإصدار. هل تفتح صفحته؟",
+        ],
+        "Updated, the injector restarts.\nIf you use Installation, press INSTALL again." => [
+            "Aktualisiert, der Injektor startet neu.\nBei Nutzung der Installation erneut INSTALL klicken.",
+            "Atualizado, o injetor vai reiniciar.\nSe usa a Instalação, aperte INSTALL de novo.",
+            "Обновлено, инжектор перезапускается.\nЕсли пользуетесь установкой, снова нажмите INSTALL.",
+            "تم التحديث وسيُعاد تشغيل الحاقن.\nإن كنت تستخدم التثبيت فاضغط INSTALL مجدداً.",
+        ],
+        "Update failed:" => ["Aktualisierung fehlgeschlagen:", "Falha na atualização:", "Ошибка обновления:", "فشل التحديث:"],
+        "Open the releases page?" => [
+            "Release-Seite öffnen?",
+            "Abrir a página de versões?",
+            "Открыть страницу релизов?",
+            "هل تفتح صفحة الإصدارات؟",
+        ],
+        _ => return None,
+    };
+    Some(lines[at])
 }
 
 /// The language dropdown, open over the page: one row per language —
@@ -1483,6 +1751,53 @@ unsafe fn draw_flag(dc: HDC, s: f32, x: i32, y: i32, lang: Lang) {
                 rgb(255, 255, 255),
             );
         }
+        Lang::De => stripes(dc, s, x, y, [rgb(0, 0, 0), rgb(221, 0, 0), rgb(255, 206, 0)]),
+        Lang::Ru => stripes(dc, s, x, y, [rgb(255, 255, 255), rgb(0, 57, 166), rgb(213, 43, 30)]),
+        Lang::Pt => {
+            // Brazil: a green field, the yellow lozenge as a disc, the
+            // blue globe inside it.
+            let base = RECT {
+                left: px(s, x),
+                top: px(s, y),
+                right: px(s, x) + w,
+                bottom: px(s, y) + h,
+            };
+            fill(dc, &base, rgb(0, 156, 59));
+            disc(dc, px(s, x) + w / 2, px(s, y) + h / 2, (h * 5 / 12).max(2), rgb(255, 223, 0));
+            disc(dc, px(s, x) + w / 2, px(s, y) + h / 2, (h / 5).max(1), rgb(0, 39, 118));
+        }
+        Lang::Ar => {
+            // No single country speaks for Arabic: a green field and a
+            // white bar.
+            let base = RECT {
+                left: px(s, x),
+                top: px(s, y),
+                right: px(s, x) + w,
+                bottom: px(s, y) + h,
+            };
+            fill(dc, &base, rgb(0, 108, 53));
+            let bar = RECT {
+                left: px(s, x) + w / 5,
+                top: px(s, y) + h * 7 / 12,
+                right: px(s, x) + w * 4 / 5,
+                bottom: px(s, y) + h * 9 / 12,
+            };
+            fill(dc, &bar, rgb(255, 255, 255));
+        }
+    }
+}
+
+/// A flag of three horizontal stripes.
+unsafe fn stripes(dc: HDC, s: f32, x: i32, y: i32, colors: [COLORREF; 3]) {
+    let (w, h) = (px(s, 18), px(s, 12));
+    for (i, color) in colors.into_iter().enumerate() {
+        let rect = RECT {
+            left: px(s, x),
+            top: px(s, y) + h * i as i32 / 3,
+            right: px(s, x) + w,
+            bottom: px(s, y) + h * (i as i32 + 1) / 3,
+        };
+        fill(dc, &rect, color);
     }
 }
 
@@ -1642,10 +1957,21 @@ unsafe fn make_font(size: i32, weight: i32) -> HGDIOBJ {
     ) as HGDIOBJ
 }
 
+/// Whether a line holds Arabic letters.
+fn is_arabic(value: &str) -> bool {
+    value.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c))
+}
+
+/// Letter spacing pulls joined Arabic letters apart: none for those lines.
+fn tracking(value: &str, track: i32) -> i32 {
+    if is_arabic(value) { 0 } else { track }
+}
+
 /// Width in device pixels of a string at a size, weight and tracking.
 unsafe fn measure(dc: HDC, value: &str, size: i32, weight: i32, track: i32) -> i32 {
     let font = make_font(size, weight);
     let old = SelectObject(dc, font);
+    let track = tracking(value, track);
     gdi::SetTextCharacterExtra(dc, track);
     let w = wide(value);
     let len = if w.last() == Some(&0) { w.len() - 1 } else { w.len() };
@@ -1673,6 +1999,7 @@ unsafe fn put_px(
 ) {
     let font = make_font(size, weight);
     let old = SelectObject(dc, font);
+    let track = tracking(value, track);
     gdi::SetTextCharacterExtra(dc, track);
     let w = wide(value);
     let len = if w.last() == Some(&0) { w.len() - 1 } else { w.len() };
@@ -1686,7 +2013,14 @@ unsafe fn put_px(
         Align::Right => x - (extent.cx - track),
     };
     SetTextColor(dc, color);
+    let arabic = is_arabic(value);
+    if arabic {
+        gdi::SetTextAlign(dc, gdi::TA_RTLREADING);
+    }
     TextOutW(dc, left, y, w.as_ptr(), len as i32);
+    if arabic {
+        gdi::SetTextAlign(dc, 0);
+    }
     gdi::SetTextCharacterExtra(dc, 0);
     SelectObject(dc, old);
     DeleteObject(font);
@@ -1706,7 +2040,35 @@ unsafe fn put(
     align: Align,
     color: COLORREF,
 ) {
-    put_px(dc, px(s, x), px(s, y), value, px(s, size), weight, px(s, track), align, color);
+    // A line longer than its place (some languages run long) is written
+    // smaller, and only past the smallest readable size is it cut.
+    let room = px(s, room_at(x, &align));
+    let mut size = size;
+    while size > 10 && measure(dc, value, px(s, size), weight, px(s, track)) > room {
+        size -= 1;
+    }
+    let mut value = std::borrow::Cow::Borrowed(value);
+    if measure(dc, &value, px(s, size), weight, px(s, track)) > room {
+        let mut kept: Vec<char> = value.chars().collect();
+        while kept.pop().is_some() {
+            let cut = kept.iter().collect::<String>() + "\u{2026}";
+            if measure(dc, &cut, px(s, size), weight, px(s, track)) <= room {
+                value = cut.into();
+                break;
+            }
+        }
+    }
+    put_px(dc, px(s, x), px(s, y), &value, px(s, size), weight, px(s, track), align, color);
+}
+
+/// The width left to a line anchored at `x`, inside the window's margins.
+fn room_at(x: i32, align: &Align) -> i32 {
+    let room = match align {
+        Align::Left => W - PAD - x,
+        Align::Right => x - PAD,
+        Align::Center => 2 * (x - PAD).min(W - PAD - x),
+    };
+    room.max(24)
 }
 
 /// An action button — the Installation page's pair. `primary` takes the

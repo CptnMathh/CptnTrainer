@@ -6,6 +6,8 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The DLL's entry: `DllMain`, the per-process guard, the start and the unload.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -133,6 +135,12 @@ pub unsafe extern "system" fn DllMain(
                     return;
                 }
                 GUARD.store(held as usize, std::sync::atomic::Ordering::Relaxed);
+                // This run's session in the log, before its first line.
+                cptn_trainer_menu::logfile::begin_session();
+                // Before VISE loads its plugins, when this comes early enough.
+                for line in cptn_trainer_menu::installed::set_vise_menu_aside() {
+                    overlay::log(&line);
+                }
                 overlay::run();
                 // The unload path never comes back here (it exits the
                 // thread with the module, closing the guard just before).

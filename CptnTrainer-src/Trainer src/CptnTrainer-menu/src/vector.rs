@@ -38,8 +38,9 @@
 //! round caps and joins, one blend per pixel. Masks are cached by icon
 //! and size: a repaint only blends them.
 //!
-//! The glyphs are Lucide's (https://lucide.dev): a 24-unit box, a 2-unit
-//! stroke. Their licence:
+//! The first fifteen glyphs are Lucide's (https://lucide.dev): a 24-unit
+//! box, a 2-unit stroke; those marked (CptnTrainer) are the trainer's own,
+//! drawn in the same box. Lucide's licence:
 //!
 //! ISC License — Copyright (c) for portions of Lucide are held by Cole
 //! Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for
@@ -68,7 +69,7 @@ pub(crate) enum El {
 use El::{Circle, Path, Rect};
 
 /// The icons, by [`Icon`] index.
-const ICONS: [&[El]; 15] = [
+const ICONS: [&[El]; 59] = [
     // user-round
     &[Circle(12.0, 8.0, 5.0), Path("M20 21a8 8 0 0 0-16 0")],
     // crosshair
@@ -158,6 +159,94 @@ const ICONS: [&[El]; 15] = [
     &[Path("M13 2 3 14h9l-1 8 10-12h-9l1-8z")],
     // search
     &[Circle(11.0, 11.0, 8.0), Path("m21 21-4.3-4.3")],
+    // star (CptnTrainer)
+    &[Path("M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6-4.4-4.3 6.1-.9z")],
+    // clock (CptnTrainer)
+    &[Circle(12.0, 12.0, 9.0), Path("M12 7v5l3.5 2")],
+    // flag (CptnTrainer)
+    &[Path("M5 21V4"), Path("M5 4h13l-2.5 4L18 12H5")],
+    // grid (CptnTrainer)
+    &[Rect(3.0, 3.0, 8.0, 8.0, 1.5), Rect(13.0, 3.0, 8.0, 8.0, 1.5), Rect(3.0, 13.0, 8.0, 8.0, 1.5), Rect(13.0, 13.0, 8.0, 8.0, 1.5)],
+    // umbrella (CptnTrainer)
+    &[Path("M2.5 12A9.5 9 0 0 1 21.5 12z"), Path("M12 12v7a2.2 2.2 0 0 0 4.4 0")],
+    // bricks (CptnTrainer)
+    &[Rect(3.0, 4.0, 18.0, 16.0, 1.5), Path("M3 9.3h18M3 14.6h18M12 4v5.3M8 9.3v5.3M16 9.3v5.3M12 14.6V20")],
+    // package (CptnTrainer)
+    &[Path("M12 2.5 21 7v10l-9 4.5L3 17V7z"), Path("M3 7l9 4.5L21 7M12 11.5v10")],
+    // door (CptnTrainer)
+    &[Path("M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17"), Path("M3 21h18"), Circle(14.5, 12.0, 0.8)],
+    // monitor (CptnTrainer)
+    &[Rect(2.5, 4.0, 19.0, 12.5, 2.0), Path("M8 21h8M12 16.5V21")],
+    // cup (CptnTrainer)
+    &[Path("M5 8h12v7a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z"), Path("M17 10h1.5a2.8 2.8 0 0 1 0 5.6H17"), Path("M8 2.5v2.5M11.5 2.5v2.5M15 2.5v2.5")],
+    // sofa (CptnTrainer)
+    &[Path("M5 11V7.5A2.5 2.5 0 0 1 7.5 5h9A2.5 2.5 0 0 1 19 7.5V11"), Path("M3 12a1.8 1.8 0 0 1 3.6 0v2h10.8v-2a1.8 1.8 0 0 1 3.6 0v6H3z"), Path("M6 18v2M18 18v2")],
+    // tree (CptnTrainer)
+    &[Path("M12 3l6 8h-3l4 6H5l4-6H6z"), Path("M12 17v4")],
+    // lamp (CptnTrainer)
+    &[Path("M8 3h8l3 8H5z"), Path("M12 11v9M8 20h8")],
+    // bulb (CptnTrainer)
+    &[Circle(12.0, 9.5, 6.0), Path("M9.5 17.5h5M10 20.5h4M10 14.8v2.7M14 14.8v2.7")],
+    // cone (CptnTrainer)
+    &[Path("M10 3h4l4 16H6z"), Path("M8.4 10h7.2M7.2 14.8h9.6M3 21h18")],
+    // fan (CptnTrainer)
+    &[Circle(12.0, 12.0, 2.0), Path("M12 10c-1-5 2-8 5-6s1 6-3.3 7M14 12.5c4.8 1.6 5.5 6 2.4 7.4s-5.6-1.6-5-6M10.3 13c-3.8 3.4-8 2-8-1.4s3.6-5 7.8-.6")],
+    // store (CptnTrainer)
+    &[Path("M3 9l1.5-5h15L21 9"), Path("M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"), Path("M5 12v8h14v-8M10 20v-5h4v5")],
+    // dumbbell (CptnTrainer)
+    &[Path("M8 12h8"), Rect(4.5, 6.0, 3.5, 12.0, 1.0), Rect(16.0, 6.0, 3.5, 12.0, 1.0), Path("M2 9.5v5M22 9.5v5")],
+    // wrench (CptnTrainer)
+    &[Path("M14.5 6.5a4.5 4.5 0 0 0 5.9 5.9L11 21.5 7 17.5l9.4-9.4"), Path("M14.5 6.5a4.5 4.5 0 0 1 4-3.9l-2.6 3.2 2.4 2.4 3.2-2.6a4.5 4.5 0 0 1-1.1 3.6")],
+    // gem (CptnTrainer)
+    &[Path("M7 3h10l4.5 6L12 21 2.5 9z"), Path("M2.5 9h19M9 9l3 12 3-12-3-6z")],
+    // eye (CptnTrainer)
+    &[Path("M2 12c2.5-4.5 6-7 10-7s7.500 2.5 10 7c-2.5 4.5-6 7-10 7s-7.5-2.5-10-7z"), Circle(12.0, 12.0, 3.0)],
+    // eyeoff (CptnTrainer)
+    &[Path("M2 12c2.5-4.5 6-7 10-7s7.500 2.5 10 7c-2.5 4.5-6 7-10 7s-7.5-2.5-10-7z"), Path("M4 3l16 18")],
+    // lock (CptnTrainer)
+    &[Rect(5.0, 11.0, 14.0, 10.0, 2.0), Path("M8 11V7.5a4 4 0 0 1 8 0V11")],
+    // unlock (CptnTrainer)
+    &[Rect(5.0, 11.0, 14.0, 10.0, 2.0), Path("M8 11V7.5a4 4 0 0 1 7.6-1.8")],
+    // trash (CptnTrainer)
+    &[Path("M4 7h16M9 7V4h6v3"), Path("M6 7l1 13h10l1-13"), Path("M10 11v6M14 11v6")],
+    // copy (CptnTrainer)
+    &[Rect(9.0, 9.0, 11.0, 11.0, 2.0), Path("M15 5H6a2 2 0 0 0-2 2v9")],
+    // undo (CptnTrainer)
+    &[Path("M9 14 4 9l5-5"), Path("M4 9h10.5a5.5 5.5 0 0 1 0 11H11")],
+    // redo (CptnTrainer)
+    &[Path("m15 14 5-5-5-5"), Path("M20 9H9.5a5.5 5.5 0 0 0 0 11H13")],
+    // folder (CptnTrainer)
+    &[Path("M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z")],
+    // plus (CptnTrainer)
+    &[Path("M12 5v14M5 12h14")],
+    // minus (CptnTrainer)
+    &[Path("M5 12h14")],
+    // play (CptnTrainer)
+    &[Path("M7 4.5 19.5 12 7 19.5z")],
+    // camera (CptnTrainer)
+    &[Path("M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2.5h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"), Circle(12.0, 13.0, 3.5)],
+    // help (CptnTrainer)
+    &[Circle(12.0, 12.0, 9.0), Path("M9.3 9.3a2.8 2.8 0 0 1 5.4 1c0 1.8-2.7 2.4-2.7 3.9M12 17.5h.01")],
+    // close (CptnTrainer)
+    &[Path("M6 6l12 12M18 6 6 18")],
+    // cursor (CptnTrainer)
+    &[Path("M5 3l14 8-6.5 1.5L9.5 19z")],
+    // move (CptnTrainer)
+    &[Path("M12 3v18M3 12h18"), Path("M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3")],
+    // rotate (CptnTrainer)
+    &[Path("M20 12a8 8 0 1 1-2.4-5.7"), Path("M20 3.5v4h-4")],
+    // magnet (CptnTrainer)
+    &[Path("M5 3h4v9a3 3 0 0 0 6 0V3h4v9a7 7 0 0 1-14 0z"), Path("M5 7h4M15 7h4")],
+    // cube (CptnTrainer)
+    &[Path("M12 3l8 4.5v9L12 21l-8-4.5v-9z"), Path("M4 7.5l8 4.5 8-4.5M12 12v9")],
+    // right (CptnTrainer)
+    &[Path("m9 5 7 7-7 7")],
+    // down (CptnTrainer)
+    &[Path("m5 9 7 7 7-7")],
+    // check (CptnTrainer)
+    &[Path("M4.5 12.5 9.5 17.5 19.5 7")],
+    // folders (CptnTrainer)
+    &[Path("M3 9.5A1.5 1.5 0 0 1 4.5 8H8l2 2h8.5a1.5 1.5 0 0 1 1.5 1.5V19a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 3 19z"), Path("M7 8V5.500A1.5 1.5 0 0 1 8.500 4H11l2 2h6.500A1.500 1.500 0 0 1 21 7.500V16")],
 ];
 
 /// Which icon, as an index into [`ICONS`].
@@ -178,6 +267,50 @@ pub enum Icon {
     Users,
     Zap,
     Search,
+    Star,
+    Clock,
+    Flag,
+    Grid,
+    Umbrella,
+    Bricks,
+    Package,
+    Door,
+    Monitor,
+    Cup,
+    Sofa,
+    Tree,
+    Lamp,
+    Bulb,
+    Cone,
+    Fan,
+    Store,
+    Dumbbell,
+    Wrench,
+    Gem,
+    Eye,
+    EyeOff,
+    Lock,
+    Unlock,
+    Trash,
+    Copy,
+    Undo,
+    Redo,
+    Folder,
+    Plus,
+    Minus,
+    Play,
+    Camera,
+    Help,
+    Close,
+    Cursor,
+    Move,
+    Rotate,
+    Magnet,
+    Cube,
+    Right,
+    Down,
+    Check,
+    Folders,
 }
 
 impl Icon {

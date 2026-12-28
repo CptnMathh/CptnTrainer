@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The overlay window: it follows the game's window, shows the menu's picture over it and takes
+//! screenshots.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -299,6 +302,8 @@ impl Surface {
         if !moved && same_picture && !animating && !band_changed {
             return animating;
         }
+        // Timed for the Trainer Perf panel: the copy and the upload.
+        let _clock = cptn_trainer_menu::perf::clock(cptn_trainer_menu::perf::Lane::Screen);
         self.fit(layers.width, layers.height);
         if self.bits.is_null() {
             return animating;
@@ -411,31 +416,22 @@ struct Overlay {
     pointer: Surface,
 }
 
-/// The trainer's sleep until the world is there. A mods-folder load puts
-/// the trainer inside the runner at the process's birth, long before the
-/// game: everything created past this point — the layered windows, the
-/// input hooks, the menu's threads — would live through the port's own
-/// boot, whose pipeline-compilation overlay does not survive the
-/// company. So the boot is not timed but watched: the game side alone
-/// starts (an invisible memory watch — no window, no hook, nothing the
-/// player or another overlay can see), and the trainer's whole interface
-/// waits for the player ped. The ped is wired before the loading's
-/// fade-in hands over control, so the wake fires in the loading, not
-/// after it — the first frame of play already has the trainer. A classic
-/// injection lands in a process whose world long exists: the same watch
-/// answers inside a second, so the classic flow is unchanged. Only a
-/// conclusively failed game side wakes the trainer without the world —
-/// a greyed menu the player can open beats one that never answers.
-fn wait_for_world() {
-    log("the trainer sleeps until the world is there");
+/// How long the game's window must have been there before the menu's
+/// surfaces and input hooks join it, so they do not fight the port's own
+/// start-up.
+const WINDOW_GRACE: Duration = Duration::from_secs(5);
+
+/// Sleeps until the game shows its window, then [`WINDOW_GRACE`]. A window
+/// of the game's size is the signal, so a slow computer just waits longer.
+fn wait_for_window() {
+    log("waiting for the game's window");
+    let mut window = GameWindow::default();
     loop {
         std::thread::sleep(Duration::from_millis(500));
-        if cptn_trainer_menu::world_reached() {
-            log("the world is there — the trainer wakes");
-            return;
-        }
-        if cptn_trainer_menu::game_side_failed() {
-            log("the game side did not start — the trainer wakes without the world");
+        window.find();
+        if window.rect.is_some_and(|(_, _, w, h)| w >= 640 && h >= 360) {
+            std::thread::sleep(WINDOW_GRACE);
+            log("the menu starts; the cheats wake once in game");
             return;
         }
     }
@@ -447,7 +443,7 @@ pub fn run() {
     // The game side first and alone: the module watch, the scan, the
     // frame hook — the invisible pieces the wake is read from.
     cptn_trainer_menu::game_side_start();
-    wait_for_world();
+    wait_for_window();
     unsafe {
         timeBeginPeriod(1);
         register_class();
@@ -498,323 +494,393 @@ pub fn run() {
         let mut last_z = Instant::now() - FIND_EVERY;
         let mut last_order = Instant::now() - ORDER_EVERY;
         let mut mods_topmost = false;
+        // Another program's window lies over the game: the surfaces are
+        // kept under it.
+        let mut under_cover = false;
         let mut had_window = false;
         let mut capture_excluded = false;
         let mut scaler: Option<RECT> = None;
         let mut scaler_gone = 0u32;
-        loop {
-            if cptn_trainer_menu::knobs::uninject_asked() {
-                break;
-            }
-            // The New PC menu follows the mouse: a faster beat while up.
-            let pc_up = knobs::pc_open();
-            if pc_up && title_in_front() {
-                // The title's confinement is lifted every beat, whether
-                // the import detours reached its ClipCursor or not: a
-                // dynamically resolved lock is undone at most a beat
-                // after the title re-applies it — the pointer stays the
-                // player's for the menu's whole life. Only the foreground
-                // title owns the clip: while another window is in front a
-                // focus change or that window may own it instead, and the
-                // trainer must not fight them.
-                // SAFETY: a plain call with a null rectangle (unclip).
-                windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null());
-            }
-            std::thread::sleep(if pc_up { PC_TICK } else { TICK });
-            hooks::ll_watchdog();
-            if last_find.elapsed() >= FIND_EVERY {
-                last_find = Instant::now();
-                game.find();
-                // Modules loaded since (the pads' dll on first use), off
-                // this thread: the drawing never waits on the walk.
-                hooks::ensure_async();
-                match (had_window, game.rect) {
-                    (false, Some((_, _, w, h))) => {
-                        had_window = true;
-                        log(&format!("game window found {w}x{h}"));
-                    }
-                    (true, None) => {
-                        had_window = false;
-                        log("game window lost");
-                    }
-                    _ => {}
+        // A panic in one beat must not end the drawing for the session: the
+        // windows are cleared, the menu closed (no keys held behind a picture
+        // that is not there) and the loop starts over.
+        while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            loop {
+                if cptn_trainer_menu::knobs::uninject_asked() {
+                    break;
                 }
-                // A scaler's output (Lossless Scaling) photographs the
-                // game window's area with the surfaces in it and shows
-                // that copy scaled up next to the real windows — the
-                // doubled, blurry menu. Only while such an output covers
-                // the game are the surfaces out of captures: screenshots
-                // and recordings keep them the rest of the time.
-                let detected = game.hwnd.and_then(|hwnd| scaler_output(hwnd));
-                // Only a real blow-up counts: an output no larger than
-                // the game itself scales nothing — there is no doubled
-                // picture to fix then, and the view must never jump for
-                // a look-alike fullscreen window (another app's overlay).
-                let detected = match (detected, game.rect) {
-                    (Some(out), Some((_, _, gw, gh))) if gw > 0 && gh > 0 => {
-                        let ow = (out.right - out.left) as f32;
-                        let oh = (out.bottom - out.top) as f32;
-                        if (ow / gw as f32).min(oh / gh as f32) < 1.15 {
-                            None
-                        } else {
-                            Some(out)
+                // The New PC menu follows the mouse: a faster beat while up.
+                let pc_up = knobs::mouse_ours();
+                if pc_up && title_in_front() {
+                    // The title's confinement is lifted every beat, whether
+                    // the import detours reached its ClipCursor or not: a
+                    // dynamically resolved lock is undone at most a beat
+                    // after the title re-applies it — the pointer stays the
+                    // player's for the menu's whole life. Only the foreground
+                    // title owns the clip: while another window is in front a
+                    // focus change or that window may own it instead, and the
+                    // trainer must not fight them.
+                    // SAFETY: a plain call with a null rectangle (unclip).
+                    windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null());
+                }
+                std::thread::sleep(if pc_up { PC_TICK } else { TICK });
+                hooks::ll_watchdog();
+                if last_find.elapsed() >= FIND_EVERY {
+                    last_find = Instant::now();
+                    game.find();
+                    // Modules loaded since (the pads' dll on first use), off
+                    // this thread: the drawing never waits on the walk.
+                    hooks::ensure_async();
+                    match (had_window, game.rect) {
+                        (false, Some((_, _, w, h))) => {
+                            had_window = true;
+                            log(&format!("game window found {w}x{h}"));
+                        }
+                        (true, None) => {
+                            had_window = false;
+                            log("game window lost");
+                        }
+                        _ => {}
+                    }
+                    // A scaler's output (Lossless Scaling) photographs the
+                    // game window's area with the surfaces in it and shows
+                    // that copy scaled up next to the real windows — the
+                    // doubled, blurry menu. Only while such an output covers
+                    // the game are the surfaces out of captures: screenshots
+                    // and recordings keep them the rest of the time.
+                    let detected = game.hwnd.and_then(|hwnd| scaler_output(hwnd));
+                    // Only a real blow-up counts: an output no larger than
+                    // the game itself scales nothing — there is no doubled
+                    // picture to fix then, and the view must never jump for
+                    // a look-alike fullscreen window (another app's overlay).
+                    let detected = match (detected, game.rect) {
+                        (Some(out), Some((_, _, gw, gh))) if gw > 0 && gh > 0 => {
+                            let ow = (out.right - out.left) as f32;
+                            let oh = (out.bottom - out.top) as f32;
+                            if (ow / gw as f32).min(oh / gh as f32) < 1.15 {
+                                None
+                            } else {
+                                Some(out)
+                            }
+                        }
+                        (other, _) => other,
+                    };
+                    // The output's z-order can drop under the game for a
+                    // scan (a click, a focus change): scaling is held until
+                    // a few scans in a row see it gone, so the surfaces'
+                    // place and size never flap — a flapping view is a HUD
+                    // that appears and disappears.
+                    if detected.is_some() {
+                        scaler = detected;
+                        scaler_gone = 0;
+                    } else if scaler.is_some() {
+                        scaler_gone += 1;
+                        if scaler_gone >= 3 {
+                            scaler = None;
                         }
                     }
-                    (other, _) => other,
+                    let scaling = scaler.is_some();
+                    if scaling != capture_excluded {
+                        capture_excluded = scaling;
+                        let affinity = if scaling {
+                            WDA_EXCLUDEFROMCAPTURE
+                        } else {
+                            WDA_NONE
+                        };
+                        for surface in [&overlay.menu, &overlay.mods, &overlay.pointer] {
+                            SetWindowDisplayAffinity(surface.hwnd, affinity);
+                        }
+                        log(if scaling {
+                            "scaler output over the game: surfaces excluded from capture"
+                        } else {
+                            "no scaler over the game: surfaces capturable"
+                        });
+                    }
+                }
+                let Some(rect) = game.rect else {
+                    overlay.menu.hide();
+                    overlay.mods.hide();
+                    overlay.pointer.hide();
+                    knobs::set_game_rect(None);
+                    continue;
                 };
-                // The output's z-order can drop under the game for a
-                // scan (a click, a focus change): scaling is held until
-                // a few scans in a row see it gone, so the surfaces'
-                // place and size never flap — a flapping view is a HUD
-                // that appears and disappears.
-                if detected.is_some() {
-                    scaler = detected;
-                    scaler_gone = 0;
-                } else if scaler.is_some() {
-                    scaler_gone += 1;
-                    if scaler_gone >= 3 {
-                        scaler = None;
-                    }
+                // What the surfaces dress. Normally the game's own client
+                // area; while a scaler blows the game up over its output,
+                // the scaled picture instead — the small window behind the
+                // output is not what the player looks at. Everything is
+                // proportional to this rectangle (the fonts rasterize
+                // crisply at every size), so the menu and panels land on
+                // the scaled game at the scaled size. Only the screenshots
+                // keep the real window's rectangle: the capture reads the
+                // window itself, not the scaler's picture.
+                let view = match scaler {
+                    Some(out) => scaled_view(rect, out),
+                    None => rect,
+                };
+                // The mouse hook keeps only what lands inside this window.
+                knobs::set_game_rect(Some((
+                    view.0,
+                    view.1,
+                    view.0 + view.2 as i32,
+                    view.1 + view.3 as i32,
+                )));
+                let height = view.3.max(1);
+                cptn_trainer_menu::set_height(height);
+                cptn_trainer_menu::set_output(view.2, height);
+                let work = cptn_trainer_menu::work();
+                if work & knobs::SHOT != 0 {
+                    // Out of the shot: the surfaces would photograph themselves.
+                    overlay.menu.hide();
+                    overlay.mods.hide();
+                    overlay.pointer.hide();
+                    shot(game.hwnd, rect);
                 }
-                let scaling = scaler.is_some();
-                if scaling != capture_excluded {
-                    capture_excluded = scaling;
-                    let affinity = if scaling {
-                        WDA_EXCLUDEFROMCAPTURE
-                    } else {
-                        WDA_NONE
-                    };
-                    for surface in [&overlay.menu, &overlay.mods, &overlay.pointer] {
-                        SetWindowDisplayAffinity(surface.hwnd, affinity);
-                    }
-                    log(if scaling {
-                        "scaler output over the game: surfaces excluded from capture"
-                    } else {
-                        "no scaler over the game: surfaces capturable"
-                    });
+                // The game's window alone is rendered: nothing to hide, so the
+                // editor does not blink at every picture.
+                if work & knobs::THUMB != 0 {
+                    thumbnail(game.hwnd, rect);
                 }
-            }
-            let Some(rect) = game.rect else {
-                overlay.menu.hide();
-                overlay.mods.hide();
-                overlay.pointer.hide();
-                knobs::set_game_rect(None);
-                continue;
-            };
-            // What the surfaces dress. Normally the game's own client
-            // area; while a scaler blows the game up over its output,
-            // the scaled picture instead — the small window behind the
-            // output is not what the player looks at. Everything is
-            // proportional to this rectangle (the fonts rasterize
-            // crisply at every size), so the menu and panels land on
-            // the scaled game at the scaled size. Only the screenshots
-            // keep the real window's rectangle: the capture reads the
-            // window itself, not the scaler's picture.
-            let view = match scaler {
-                Some(out) => scaled_view(rect, out),
-                None => rect,
-            };
-            // The mouse hook keeps only what lands inside this window.
-            knobs::set_game_rect(Some((
-                view.0,
-                view.1,
-                view.0 + view.2 as i32,
-                view.1 + view.3 as i32,
-            )));
-            let height = view.3.max(1);
-            cptn_trainer_menu::set_height(height);
-            cptn_trainer_menu::set_output(view.2, height);
-            let work = cptn_trainer_menu::work();
-            if work & knobs::SHOT != 0 {
-                // Out of the shot: the surfaces would photograph themselves.
-                overlay.menu.hide();
-                overlay.mods.hide();
-                overlay.pointer.hide();
-                shot(game.hwnd, rect);
-            }
-            // The menu: shown while open, repainted when its picture, its
-            // place or the sliding band changed.
-            let mut shown_now = false;
-            if cptn_trainer_menu::is_open()
-                && let Some(frame) = cptn_trainer_menu::frame(height)
-            {
-                let scale = frame.layers.scale;
-                let (left, top) = paint::origin();
-                let at = (
-                    view.0 + (left * scale).round() as i32,
-                    view.1 + (top * scale).round() as i32,
-                );
-                overlay.menu.present(&frame.layers, frame.version, at);
-                knobs::set_menu_at(Some(at));
-                shown_now = true;
-            } else {
-                overlay.menu.hide();
-                knobs::set_menu_at(None);
-            }
-            // The New PC layout's own pointer (the title hides the
-            // system one): a small window of its own that only moves,
-            // read from the cursor every beat — the menu's picture is
-            // never uploaded again for it.
-            let mut pointer_now = false;
-            if shown_now && knobs::pc_layout() {
-                let mut p = POINT { x: 0, y: 0 };
-                let (gx, gy, gw, gh) = (view.0, view.1, view.2 as i32, view.3 as i32);
-                if GetCursorPos(&mut p) != 0
-                    && p.x >= gx
-                    && p.y >= gy
-                    && p.x < gx + gw
-                    && p.y < gy + gh
+                // The menu: shown while open, repainted when its picture, its
+                // place or the sliding band changed.
+                let mut shown_now = false;
+                if cptn_trainer_menu::is_open()
+                    && let Some(frame) = cptn_trainer_menu::frame(height)
                 {
-                    let scale = (height as f32 / 1080.0).max(1.0);
-                    if arrow.as_ref().is_none_or(|(s, _, _)| *s != scale) {
-                        let (layers, tip) = paint::pointer(scale);
-                        arrow = Some((scale, layers, tip));
-                        overlay.pointer.shown = 0;
-                    }
-                    if let Some((_, layers, tip)) = &arrow {
-                        overlay.pointer.present(layers, 1, (p.x - tip, p.y - tip));
-                        pointer_now = true;
-                    }
-                }
-            }
-            if !pointer_now {
-                overlay.pointer.hide();
-            }
-            let order_due = last_order.elapsed() >= ORDER_EVERY;
-            if order_due {
-                last_order = Instant::now();
-            }
-            // Right above the menu, always.
-            if pointer_now
-                && order_due
-                && GetWindow(overlay.menu.hwnd, GW_HWNDPREV) != overlay.pointer.hwnd
-            {
-                let above = GetWindow(overlay.menu.hwnd, GW_HWNDPREV);
-                SetWindowPos(
-                    overlay.pointer.hwnd,
-                    if above.is_null() {
-                        HWND_TOPMOST
-                    } else {
-                        above
-                    },
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING,
-                );
-            }
-            // The mods' and HUD drawing, on its own origin.
-            let mut mods_now = false;
-            if work & knobs::LUA_DRAW != 0
-                && let Some(frame) = cptn_trainer_menu::overlay::frame()
-            {
-                let at = match frame.origin {
-                    Some((x, y)) => (view.0 + x, view.1 + y),
-                    None => (view.0, view.1),
-                };
-                overlay.mods.present(&frame.layers, frame.version, at);
-                mods_now = true;
-            } else {
-                overlay.mods.hide();
-            }
-            // Z-order, kept like fixed indexes: the menu on top of the
-            // panels' surface — the mods' window right under the menu's.
-            // Checked, not forced: `GW_HWNDPREV` answers the window above
-            // the mods' one; only a real disorder earns a SetWindowPos,
-            // so presents never fight a constant reinsert.
-            if shown_now && mods_now && order_due && game.topmost {
-                if GetWindow(overlay.mods.hwnd, GW_HWNDPREV) != overlay.menu.hwnd {
-                    SetWindowPos(
-                        overlay.mods.hwnd,
-                        overlay.menu.hwnd,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOACTIVATE
-                            | SWP_NOREDRAW
-                            | SWP_NOSENDCHANGING,
+                    let scale = frame.layers.scale;
+                    let (left, top) = paint::origin();
+                    let at = (
+                        view.0 + (left * scale).round() as i32,
+                        view.1 + (top * scale).round() as i32,
                     );
+                    overlay.menu.present(&frame.layers, frame.version, at);
+                    knobs::set_menu_at(Some(at));
+                    shown_now = true;
+                } else {
+                    overlay.menu.hide();
+                    knobs::set_menu_at(None);
                 }
-            }
-            // Z-order against the game: not topmost, the lowest shown
-            // surface is kept directly over the game's window — other
-            // windows can then cover the trainer like they cover the
-            // game. The window under it must be the game's; the anchor
-            // is whatever sits right above the game. Only re-checked a
-            // few times a second: z-order moves slowly, and a topmost
-            // game can never sit under a normal window — skip it.
-            if last_z.elapsed() >= FIND_EVERY
-                && let Some(game_hwnd) = game.hwnd
-            {
-                last_z = Instant::now();
-                // Band match: a topmost game needs a topmost passive
-                // surface (a normal window can never sit above it). The
-                // menu and pointer stay topmost independently: an open
-                // menu must survive focus changes instead of falling
-                // behind the game.
-                if game.topmost != mods_topmost {
-                    mods_topmost = game.topmost;
+                // The New PC layout's own pointer (the title hides the
+                // system one): a small window of its own that only moves,
+                // read from the cursor every beat — the menu's picture is
+                // never uploaded again for it.
+                let mut pointer_now = false;
+                // Not over a window the player put on the game: that one
+                // has the pointer.
+                if ((shown_now && knobs::mouse_layout()) || knobs::editor_cursor())
+                    && knobs::title_under_mouse()
+                {
+                    let mut p = POINT { x: 0, y: 0 };
+                    let (gx, gy, gw, gh) = (view.0, view.1, view.2 as i32, view.3 as i32);
+                    if GetCursorPos(&mut p) != 0
+                        && p.x >= gx
+                        && p.y >= gy
+                        && p.x < gx + gw
+                        && p.y < gy + gh
+                    {
+                        let scale = (height as f32 / 1080.0).max(1.0);
+                        if arrow.as_ref().is_none_or(|(s, _, _)| *s != scale) {
+                            let (layers, tip) = paint::pointer(scale);
+                            arrow = Some((scale, layers, tip));
+                            overlay.pointer.shown = 0;
+                        }
+                        if let Some((_, layers, tip)) = &arrow {
+                            overlay.pointer.present(layers, 1, (p.x - tip, p.y - tip));
+                            pointer_now = true;
+                        }
+                    }
+                }
+                if !pointer_now {
+                    overlay.pointer.hide();
+                }
+                let order_due = last_order.elapsed() >= ORDER_EVERY;
+                if order_due {
+                    last_order = Instant::now();
+                }
+                let cover = match game.hwnd {
+                    Some(hwnd) if order_due => covering_window(hwnd),
+                    _ => std::ptr::null_mut(),
+                };
+                if order_due {
+                    let covered = !cover.is_null();
+                    if under_cover && !covered {
+                        // Gone: the menu and the pointer are topmost again,
+                        // the panels placed again below.
+                        SetWindowPos(overlay.menu.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
+                        SetWindowPos(overlay.pointer.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
+                        last_z = Instant::now() - FIND_EVERY;
+                    }
+                    under_cover = covered;
+                }
+                // Right above the menu. With the panels' surface topmost the
+                // pointer goes over everything instead (below), and the two
+                // rules would move it back and forth.
+                if pointer_now
+                    && !mods_topmost
+                    && !under_cover
+                    && order_due
+                    && GetWindow(overlay.menu.hwnd, GW_HWNDPREV) != overlay.pointer.hwnd
+                {
+                    let above = GetWindow(overlay.menu.hwnd, GW_HWNDPREV);
                     SetWindowPos(
-                        overlay.mods.hwnd,
-                        if game.topmost {
+                        overlay.pointer.hwnd,
+                        if above.is_null() {
                             HWND_TOPMOST
                         } else {
-                            HWND_NOTOPMOST
+                            above
                         },
                         0,
                         0,
                         0,
                         0,
-                        SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOACTIVATE
-                            | SWP_NOREDRAW
-                            | SWP_NOSENDCHANGING,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING,
                     );
                 }
-                if !game.topmost && mods_now {
-                    let bottom = overlay.mods.hwnd;
-                    if next_visible_after(bottom) != game_hwnd {
-                        let above = visible_above(game_hwnd);
-                        if !above.is_null() && above != bottom {
-                            SetWindowPos(
-                                bottom,
-                                above,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE
-                                    | SWP_NOSIZE
-                                    | SWP_NOACTIVATE
-                                    | SWP_NOREDRAW
-                                    | SWP_NOSENDCHANGING,
-                            );
-                        } else {
-                            // The game tops the z-order (or only our
-                            // surfaces are above it): the top of the
-                            // normal band.
-                            SetWindowPos(
-                                bottom,
-                                HWND_TOP,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE
-                                    | SWP_NOSIZE
-                                    | SWP_NOACTIVATE
-                                    | SWP_NOREDRAW
-                                    | SWP_NOSENDCHANGING,
-                            );
+                // The mods' and HUD drawing, on its own origin.
+                let mut mods_now = false;
+                if work & knobs::LUA_DRAW != 0
+                    && let Some(frame) = cptn_trainer_menu::overlay::frame()
+                {
+                    let at = match frame.origin {
+                        Some((x, y)) => (view.0 + x, view.1 + y),
+                        None => (view.0, view.1),
+                    };
+                    overlay.mods.present(&frame.layers, frame.version, at);
+                    mods_now = true;
+                } else {
+                    overlay.mods.hide();
+                }
+                // Z-order, kept like fixed indexes: the menu on top of the
+                // panels' surface — the mods' window right under the menu's.
+                // Checked, not forced: `GW_HWNDPREV` answers the window above
+                // the mods' one; only a real disorder earns a SetWindowPos,
+                // so presents never fight a constant reinsert.
+                // With the game in front, the panels' surface (the editor, the
+                // HUD) joins the topmost band, right under the menu: in the
+                // normal band the title can stay over it until it loses the
+                // focus. Another window in front takes it back down, so it
+                // never covers that one.
+                // A window the player put over the game covers the trainer
+                // as it covers the game: everything goes right under it,
+                // whatever is in front.
+                let want = !under_cover && (game.topmost || (mods_now && title_in_front()));
+                if under_cover {
+                    mods_topmost = false;
+                    if !cover.is_null() {
+                        let shown = [
+                            (overlay.pointer.hwnd, pointer_now),
+                            (overlay.menu.hwnd, shown_now),
+                            (overlay.mods.hwnd, mods_now),
+                        ];
+                        let chain: Vec<HWND> =
+                            shown.iter().filter(|s| s.1).map(|s| s.0).collect();
+                        keep_under(cover, &chain);
+                    }
+                } else if want != mods_topmost {
+                    mods_topmost = want;
+                    let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING;
+                    let band = if want { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                    SetWindowPos(overlay.mods.hwnd, band, 0, 0, 0, 0, keep);
+                    if want {
+                        SetWindowPos(overlay.mods.hwnd, overlay.menu.hwnd, 0, 0, 0, 0, keep);
+                    } else {
+                        // Back over the game at once, not at the next look.
+                        last_z = Instant::now() - FIND_EVERY;
+                    }
+                    last_order = Instant::now() - ORDER_EVERY;
+                }
+                // The editor's pointer stays over its panels.
+                if want && pointer_now && order_due {
+                    SetWindowPos(
+                        overlay.pointer.hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING,
+                    );
+                }
+                if shown_now && mods_now && order_due && mods_topmost {
+                    if GetWindow(overlay.mods.hwnd, GW_HWNDPREV) != overlay.menu.hwnd {
+                        SetWindowPos(
+                            overlay.mods.hwnd,
+                            overlay.menu.hwnd,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_NOACTIVATE
+                                | SWP_NOREDRAW
+                                | SWP_NOSENDCHANGING,
+                        );
+                    }
+                }
+                // Z-order against the game: not topmost, the lowest shown
+                // surface is kept directly over the game's window — other
+                // windows can then cover the trainer like they cover the
+                // game. The window under it must be the game's; the anchor
+                // is whatever sits right above the game. Only re-checked a
+                // few times a second: z-order moves slowly, and a topmost
+                // game can never sit under a normal window — skip it.
+                if last_z.elapsed() >= FIND_EVERY
+                    && let Some(game_hwnd) = game.hwnd
+                {
+                    last_z = Instant::now();
+                    if !mods_topmost && !under_cover && mods_now {
+                        let bottom = overlay.mods.hwnd;
+                        if next_visible_after(bottom) != game_hwnd {
+                            let above = visible_above(game_hwnd);
+                            // Under a topmost window the surface would turn
+                            // topmost itself and cover other programs.
+                            let above_is_topmost = !above.is_null()
+                                && GetWindowLongW(above, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+                            if !above.is_null() && above != bottom && !above_is_topmost {
+                                SetWindowPos(
+                                    bottom,
+                                    above,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE
+                                        | SWP_NOSIZE
+                                        | SWP_NOACTIVATE
+                                        | SWP_NOREDRAW
+                                        | SWP_NOSENDCHANGING,
+                                );
+                            } else {
+                                // The game tops the z-order (or only our
+                                // surfaces are above it): the top of the
+                                // normal band.
+                                SetWindowPos(
+                                    bottom,
+                                    HWND_TOP,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE
+                                        | SWP_NOSIZE
+                                        | SWP_NOACTIVATE
+                                        | SWP_NOREDRAW
+                                        | SWP_NOSENDCHANGING,
+                                );
+                            }
                         }
                     }
                 }
             }
+        }))
+        .is_err()
+        {
+            log("overlay: a beat panicked — the surfaces are cleared, the drawing goes on");
+            overlay.menu.hide();
+            overlay.mods.hide();
+            overlay.pointer.hide();
+            cptn_trainer_menu::spooner::close_menu_soon();
+            std::thread::sleep(Duration::from_millis(500));
         }
         // "Remove trainer injection": the menu's own switch is already
         // off; every thread of ours stops, the title's call and the
@@ -882,6 +948,87 @@ unsafe fn visible_above(hwnd: HWND) -> HWND {
         at = GetWindow(at, GW_HWNDPREV);
     }
     at
+}
+
+/// The lowest window of another program that lies over the game's picture:
+/// whatever the trainer draws goes under it. Null when there is none.
+/// Click-through glass (screen overlays of other tools) does not count.
+/// # Safety
+/// Plain window queries.
+unsafe fn covering_window(game: HWND) -> HWND {
+    let mut area = RECT::default();
+    if GetWindowRect(game, &mut area) == 0 {
+        return std::ptr::null_mut();
+    }
+    let ours = GetCurrentProcessId();
+    let mut at = GetWindow(game, GW_HWNDPREV);
+    // Bounded: the order can change under a walk.
+    for _ in 0..2000 {
+        if at.is_null() {
+            break;
+        }
+        let mut process = 0;
+        GetWindowThreadProcessId(at, &mut process);
+        let glass = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        if process != ours
+            && IsWindowVisible(at) != 0
+            && IsIconic(at) == 0
+            && GetWindowLongW(at, GWL_EXSTYLE) as u32 & glass != glass
+        {
+            let mut r = RECT::default();
+            if GetWindowRect(at, &mut r) != 0 && overlaps(&r, &area) {
+                return at;
+            }
+        }
+        at = GetWindow(at, GW_HWNDPREV);
+    }
+    std::ptr::null_mut()
+}
+
+/// Whether two rectangles share more than a sliver.
+fn overlaps(a: &RECT, b: &RECT) -> bool {
+    let wide = a.right.min(b.right) - a.left.max(b.left);
+    let high = a.bottom.min(b.bottom) - a.top.max(b.top);
+    wide > 24 && high > 24
+}
+
+/// Keeps `chain`, from the top down, right under `cover`: over the game and
+/// never over the window the player put there. Only windows out of place
+/// are moved.
+/// # Safety
+/// Plain window queries and z-order moves of the trainer's own windows.
+unsafe fn keep_under(cover: HWND, chain: &[HWND]) {
+    let mut above = cover;
+    for &hwnd in chain {
+        if next_visible_after(above) != hwnd {
+            // A topmost window put after a normal one stays topmost: it
+            // leaves that band first.
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+                && GetWindowLongW(above, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+            {
+                SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, KEEP);
+            }
+            SetWindowPos(hwnd, above, 0, 0, 0, 0, KEEP);
+        }
+        above = hwnd;
+    }
+}
+
+/// A z-order move that changes nothing else.
+const KEEP: u32 = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING;
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_counts_only_when_it_really_covers() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let game = r(0, 0, 1920, 1080);
+        assert!(overlaps(&r(100, 100, 600, 500), &game));
+        assert!(!overlaps(&r(1920, 0, 3840, 1080), &game), "the next screen");
+        assert!(!overlaps(&r(1910, 0, 2500, 1080), &game), "a border's sliver");
+    }
 }
 
 /// Whether the window in front is the title's (one of this process's).
@@ -1190,31 +1337,8 @@ fn shot(hwnd: Option<HWND>, rect: (i32, i32, u32, u32)) {
 /// menu's own messages go (the DLL has no console of its own) — only
 /// while the menu's Logs toggle is on.
 pub(crate) fn log(line: &str) {
-    if !cptn_trainer_menu::settings::logs_on() {
-        return;
-    }
-    let path = cptn_trainer_menu::settings::log_file();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let s = t.as_secs();
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(
-            f,
-            "{:02}:{:02}:{:02}.{:03} trainer-dll: {line}",
-            s / 3600 % 24,
-            s / 60 % 60,
-            s % 60,
-            t.subsec_millis()
-        );
+    if cptn_trainer_menu::settings::logs_on() {
+        cptn_trainer_menu::logfile::line("trainer-dll: ", line);
     }
 }
 
@@ -1289,15 +1413,45 @@ impl Drop for Dib {
     }
 }
 
-/// Captures the screen rectangle `rect` to a PNG at `path`. The game's
-/// window is asked to render itself into a bitmap first (`PrintWindow`
-/// with `PW_RENDERFULLCONTENT`, which sees hardware swapchains the
-/// screen DC cannot); the plain screen grab stays the fallback.
+/// Captures the screen rectangle `rect` to a PNG at `path`.
 fn capture(
     hwnd: Option<HWND>,
     rect: (i32, i32, u32, u32),
     path: &std::path::Path,
 ) -> Result<(), String> {
+    let (w, h, rgba) = grab(hwnd, rect, true)?;
+    let png = cptn_trainer_menu::png::encode(w, h, 4, (w * 4) as usize, &rgba);
+    std::fs::write(path, png).map_err(|e| e.to_string())
+}
+
+/// The picture of an object or a menu entry the trainer asked for
+/// ([`knobs::ask_thumbnail`]): a square of the game's frame.
+fn thumbnail(hwnd: Option<HWND>, rect: (i32, i32, u32, u32)) {
+    let Some((name, at, shot)) = knobs::take_thumbnail() else {
+        return;
+    };
+    // The game's window alone: the screen would photograph the editor's
+    // panels into the picture.
+    let kept = grab(hwnd, rect, false)
+        .and_then(|(w, h, rgba)| {
+            cptn_trainer_menu::thumbs::shot(&name, w, h, &rgba, at, shot).map_err(|e| e.to_string())
+        });
+    if let Err(why) = kept {
+        cptn_trainer_menu::thumbs::shot_failed(&name);
+        log(&format!("thumbnail {name} failed: {why}"));
+    }
+}
+
+/// The screen rectangle `rect` as RGBA. The game's window is asked to
+/// render itself into a bitmap first (`PrintWindow` with
+/// `PW_RENDERFULLCONTENT`, which sees hardware swapchains the screen DC
+/// cannot, and none of the trainer's windows); the plain screen grab stays
+/// the fallback.
+fn grab(
+    hwnd: Option<HWND>,
+    rect: (i32, i32, u32, u32),
+    screen_too: bool,
+) -> Result<(u32, u32, Vec<u8>), String> {
     let (x, y, w, h) = rect;
     let (w, h) = (w as i32, h as i32);
     unsafe {
@@ -1328,7 +1482,7 @@ fn capture(
                 }
             }
         }
-        if !got {
+        if !got && screen_too {
             let screen = GetDC(std::ptr::null_mut());
             if screen.is_null() {
                 return Err("no screen dc".into());
@@ -1345,8 +1499,7 @@ fn capture(
         for px in pixels.chunks_exact(4) {
             rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
         }
-        let png = cptn_trainer_menu::png::encode(w as u32, h as u32, 4, (w * 4) as usize, &rgba);
-        std::fs::write(path, png).map_err(|e| e.to_string())
+        Ok((w as u32, h as u32, rgba))
     }
 }
 

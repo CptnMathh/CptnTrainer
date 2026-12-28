@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The menu's model, with no drawing and no game in it: pages, items, values, the inputs, and
+//! the `Menu` that navigates them.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -129,7 +132,7 @@ pub trait Backend {
     }
     /// Item `id` was given the typed `name`.
     fn rename(&mut self, _id: Id, _name: &str) -> Result<Option<String>, String> {
-        Err("this row takes no name".into())
+        Err(crate::lang::tr("this row takes no name").into())
     }
 }
 
@@ -138,6 +141,8 @@ pub trait Backend {
 pub const SEARCH_ID: Id = "menu.search";
 /// The Settings row that empties the favourites.
 pub const FAV_CLEAR_ID: Id = "menu.favourites_clear";
+/// The Settings row that undoes what was dragged.
+pub const LAYOUT_RESET_ID: Id = "menu.layout_reset";
 /// The main menu's favourites row: Enter opens the favourites page.
 pub const FAV_ID: Id = "menu.favourites";
 /// The star a favourite wears before its label.
@@ -148,6 +153,28 @@ const STAR: &str = "\u{2605} ";
 const PIN: &str = "\u{2690} ";
 /// The search results' page, outside the page list.
 const SEARCH_PAGE: usize = usize::MAX;
+const EMPTY_PAGE: &str = "Nothing here in this build: the data for this list is not included.";
+
+/// Lower case without the accents, so "meteo" finds "Météo".
+fn fold(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' => Some('a'),
+            'é' | 'è' | 'ê' | 'ë' => Some('e'),
+            'ì' | 'í' | 'î' | 'ï' | 'ı' => Some('i'),
+            'ò' | 'ó' | 'ô' | 'ö' => Some('o'),
+            'ù' | 'ú' | 'û' | 'ü' => Some('u'),
+            'ç' => Some('c'),
+            'ñ' => Some('n'),
+            'ğ' => Some('g'),
+            'ş' => Some('s'),
+            // The dot a lowercased "İ" leaves behind.
+            '\u{307}' => None,
+            other => Some(other),
+        })
+        .collect()
+}
 /// The favourites' page, outside the page list too.
 const FAV_PAGE: usize = usize::MAX - 1;
 /// The most results one search lists.
@@ -236,6 +263,8 @@ impl Slider {
 /// One row as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    /// The item's id, for its picture.
+    pub id: Id,
     pub label: String,
     pub right: Right,
     /// Dimmed when not.
@@ -265,6 +294,14 @@ pub enum PcHit {
     Page(bool),
     /// The search bar at the top of the content column.
     Search,
+    /// The Nova sidebar's favourites.
+    Favourites,
+    /// The star of the detail panel: the selected row.
+    Star,
+    /// The Nova header's cross.
+    Close,
+    /// A choice's arrow on a visible row: back (false) or forward.
+    Step(usize, bool),
 }
 
 /// A parent-category button on the New layout's left rail: its label
@@ -304,9 +341,11 @@ pub struct View {
     /// highlight jumps instead of sliding.
     pub page: usize,
     pub scroll: usize,
-    /// The New layout's left rail: every top-level category on the
-    /// first page, only the open one inside a category.
-    pub rail: Vec<RailEntry>,
+    /// The Horizon layout's band: every entry of the first page, the one
+    /// being shown marked active. Empty on the other layouts.
+    pub band: Vec<RailEntry>,
+    /// The titles of the pages entered, the section first.
+    pub crumbs: Vec<String>,
     /// The PC layout's sidebar: every top-level category, the open one
     /// marked active.
     pub categories: Vec<RailEntry>,
@@ -317,6 +356,12 @@ pub struct View {
     /// The selected row's picture key (a vehicle's thumbnail), when it
     /// has one — the New PC layout shows it beside the row.
     pub preview: Option<Id>,
+    /// Rows per line: more than 1 where the page is a grid of pictures.
+    pub columns: usize,
+    /// Every row of the page, shown or not.
+    pub total: usize,
+    /// The favourites' page is the one shown.
+    pub on_favourites: bool,
 }
 
 /// The menu: its pages and where the cursor is.
@@ -326,6 +371,19 @@ pub struct Menu {
     open: bool,
     /// Rows shown at once.
     visible: usize,
+    /// The layout's grid for pages of pictures: cells across and down.
+    grid: Option<(usize, usize)>,
+    /// The grid of the other pages, where the layout shows tiles.
+    tiles: Option<(usize, usize)>,
+    /// The first page's entries are a band of tabs (the Horizon layout):
+    /// the cursor always stays inside one of them.
+    band: bool,
+    /// Each page's order as the program made it.
+    original: Vec<Vec<Id>>,
+    /// The orders the player dragged, one page each, by ids.
+    custom: Vec<Vec<String>>,
+    order_changed: bool,
+    layout_reset: bool,
     /// The backend's last answer, until the cursor moves.
     message: Option<(String, bool)>,
     /// The welcome note, until it has been shown (the bar's middle).
@@ -369,6 +427,13 @@ impl Menu {
             }],
             open: false,
             visible: visible.max(1),
+            grid: None,
+            tiles: None,
+            band: false,
+            original: Vec::new(),
+            custom: Vec::new(),
+            order_changed: false,
+            layout_reset: false,
             message: None,
             notice: None,
             drafts: std::collections::HashMap::new(),
@@ -391,12 +456,200 @@ impl Menu {
         .with_home()
     }
 
+    /// The layout's room: `rows` lines on a list page and, where it has
+    /// one, a `grid` (across, down) for the pages of pictures. Whether
+    /// anything changed.
+    pub fn set_view(&mut self, rows: usize, grid: Option<(usize, usize)>) -> bool {
+        let rows = rows.max(1);
+        if self.visible == rows && self.grid == grid {
+            return false;
+        }
+        self.visible = rows;
+        self.grid = grid;
+        self.scroll_to_selection();
+        true
+    }
+
+    /// Turns the band of tabs on or off.
+    pub fn set_band(&mut self, on: bool) {
+        if self.band == on {
+            return;
+        }
+        self.band = on;
+        // The first time round, an empty favourites page is no welcome:
+        // start on the first section instead.
+        let empty_first = self.pages[0].items.first().is_some_and(|i| i.id == FAV_ID)
+            && self.pages[0].items.len() > 1
+            && self.favourites.is_empty();
+        if on && self.stack[0].selected == 0 && empty_first {
+            self.stack[0].selected = 1;
+        }
+        self.settle_band();
+    }
+
+    /// The next tab of the band, or the one before; round at both ends.
+    pub fn band_step(&mut self, forward: bool) -> bool {
+        if !self.open || !self.band {
+            return false;
+        }
+        let items = &self.pages[0].items;
+        let n = items.len();
+        let mut at = self.stack[0].selected;
+        for _ in 0..n {
+            at = if forward { (at + 1) % n } else { (at + n - 1) % n };
+            if items[at].id != SEARCH_ID {
+                break;
+            }
+        }
+        self.close_entry();
+        self.stack.truncate(1);
+        self.stack[0].selected = at;
+        self.message = None;
+        self.settle_band();
+        true
+    }
+
+    /// With a band, a cursor left on the first page goes into the tab it
+    /// points at — even an empty one, which then says so.
+    fn settle_band(&mut self) {
+        if !self.band || self.stack.len() != 1 {
+            return;
+        }
+        let Some(item) = self.pages[0].items.get(self.stack[0].selected) else {
+            return;
+        };
+        let page = match item.kind {
+            _ if item.id == FAV_ID => {
+                self.refresh_favourites_page();
+                FAV_PAGE
+            }
+            Kind::Submenu(page) if page < self.pages.len() => page,
+            _ => return,
+        };
+        self.stack.push(Cursor { page, selected: 0, scroll: 0 });
+    }
+
+    /// The grid of the pages without pictures; `None` keeps them lists.
+    pub fn set_tiles(&mut self, tiles: Option<(usize, usize)>) {
+        if self.tiles != tiles {
+            self.tiles = tiles;
+            self.scroll_to_selection();
+        }
+    }
+
+    /// Whether the page shown is a grid of plain tiles.
+    fn tiled(&self) -> bool {
+        self.tiles.is_some() && !(self.grid.is_some() && pictured_page(self.page()))
+    }
+
+    /// The place in the page of visible row `row`, and its id.
+    pub fn row_at(&self, row: usize) -> Option<(usize, Id)> {
+        let at = self.cursor().scroll + row;
+        self.page().items.get(at).map(|i| (at, i.id))
+    }
+
+    /// The id of the item at `at` in the page shown.
+    pub fn id_at(&self, at: usize) -> Option<Id> {
+        self.page().items.get(at).map(|i| i.id)
+    }
+
+    /// Drags the item at `from` to the place of the one at `to`, both
+    /// places in the page. Favourites still lead their page. Whether
+    /// anything moved.
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        let page = self.cursor().page;
+        if !self.open || from == to || matches!(page, SEARCH_PAGE | FAV_PAGE) {
+            return false;
+        }
+        let Some(items) = self.pages.get(page).map(|p| &p.items) else {
+            return false;
+        };
+        let (Some(a), Some(b)) = (items.get(from).map(|i| i.id), items.get(to).map(|i| i.id)) else {
+            return false;
+        };
+        if self.favourites.contains(a) != self.favourites.contains(b) {
+            return false;
+        }
+        let order = &mut self.home[page];
+        let (Some(i), Some(j)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) else {
+            return false;
+        };
+        let id = order.remove(i);
+        order.insert(j, id);
+        let line: Vec<String> = order.iter().map(|&x| x.to_owned()).collect();
+        let kept = std::mem::take(&mut self.custom);
+        self.custom = kept.into_iter().filter(|c| self.page_of(c) != Some(page)).collect();
+        self.custom.push(line);
+        self.order_changed = true;
+        self.cursor_mut().selected = from;
+        self.reorder();
+        self.message = None;
+        true
+    }
+
+    /// The page most of these ids are on, if at least half of them are.
+    fn page_of(&self, ids: &[String]) -> Option<usize> {
+        self.pages
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i, p.items.iter().filter(|x| ids.iter().any(|id| id == x.id)).count()))
+            .max_by_key(|&(_, n)| n)
+            .filter(|&(_, n)| n > 0 && n * 2 >= ids.len())
+            .map(|(i, _)| i)
+    }
+
+    /// Puts the dragged orders back on the pages' own.
+    fn arrange(&mut self) {
+        for c in &self.custom {
+            let Some(page) = self.page_of(c) else { continue };
+            // A row the saved order does not know stays at the end.
+            self.home[page].sort_by_key(|&id| c.iter().position(|x| x == id).unwrap_or(usize::MAX));
+        }
+    }
+
+    /// The orders the settings file left, a comma list of ids per page.
+    pub fn set_order(&mut self, lines: &[String]) {
+        self.custom = lines
+            .iter()
+            .map(|l| l.split(',').map(str::to_owned).collect())
+            .collect();
+        self.arrange();
+        self.reorder();
+    }
+
+    /// The orders to save, when they changed since the last ask.
+    pub fn take_order_changed(&mut self) -> Option<Vec<String>> {
+        std::mem::take(&mut self.order_changed).then(|| self.custom.iter().map(|c| c.join(",")).collect())
+    }
+
+    /// Whether the layout was reset since the last ask.
+    pub fn take_layout_reset(&mut self) -> bool {
+        std::mem::take(&mut self.layout_reset)
+    }
+
+    /// Cells across on the page shown: 1 on a list.
+    pub fn columns(&self) -> usize {
+        match self.grid {
+            Some((across, _)) if pictured_page(self.page()) => across.max(1),
+            _ => self.tiles.map_or(1, |(across, _)| across.max(1)),
+        }
+    }
+
+    /// Rows (or cells) of the page shown at once.
+    fn window(&self) -> usize {
+        match self.grid {
+            Some((across, down)) if pictured_page(self.page()) => (across * down).max(1),
+            _ => self.tiles.map_or(self.visible, |(across, down)| (across * down).max(1)),
+        }
+    }
+
     fn with_home(mut self) -> Menu {
         self.home = self
             .pages
             .iter()
             .map(|p| p.items.iter().map(|i| i.id).collect())
             .collect();
+        self.original = self.home.clone();
         self
     }
 
@@ -445,9 +698,9 @@ impl Menu {
         self.fav_changed = true;
         self.message = Some((
             if added {
-                "Added to favourites: it leads its page and is in the main menu's Favourites.".into()
+                crate::lang::tr("Added to favourites: it leads its page and is in the main menu's Favourites.").into()
             } else {
-                "Removed from favourites.".into()
+                crate::lang::tr("Removed from favourites.").into()
             },
             false,
         ));
@@ -577,6 +830,8 @@ impl Menu {
             .iter()
             .map(|p| p.items.iter().map(|i| i.id).collect())
             .collect();
+        self.original = self.home.clone();
+        self.arrange();
         self.reorder();
         while self.stack.len() > 1
             && self
@@ -593,6 +848,22 @@ impl Menu {
         }
         self.scroll_to_selection();
         self.message = None;
+    }
+
+    /// [`Menu::replace_pages`] for pages whose content changed in place
+    /// (the shop after a fit): the player stays where they are as long as
+    /// the page there is still the same page.
+    pub fn refresh_pages(&mut self, pages: Vec<Page>, volatile: usize) {
+        let titles: Vec<(usize, &'static str)> = self
+            .stack
+            .iter()
+            .filter_map(|c| self.pages.get(c.page).map(|p| (c.page, p.title)))
+            .collect();
+        let same = titles
+            .iter()
+            .all(|&(i, title)| pages.get(i).is_some_and(|p| p.title == title));
+        let volatile = if same { pages.len() } else { volatile };
+        self.replace_pages(pages, volatile);
     }
 
     pub fn visible(&self) -> usize {
@@ -630,10 +901,20 @@ impl Menu {
 
     /// Applies `input`; whether anything changed (a redraw is due).
     pub fn handle(&mut self, input: Input, backend: &mut dyn Backend) -> bool {
+        let changed = self.handle_input(input, backend);
+        self.settle_band();
+        changed
+    }
+
+    fn handle_input(&mut self, input: Input, backend: &mut dyn Backend) -> bool {
         if input == Input::Toggle {
             self.close_entry();
             self.open = !self.open;
-            self.message = None;
+            self.message = if self.open {
+                crate::crashguard::take_notice().map(|note| (note, false))
+            } else {
+                None
+            };
             return true;
         }
         if !self.open {
@@ -650,13 +931,13 @@ impl Menu {
                 Input::Select => {
                     self.entry = None;
                     self.message = Some(match backend.rename(id, text.trim()) {
-                        Ok(line) => (line.unwrap_or_else(|| "Renamed.".into()), false),
+                        Ok(line) => (line.unwrap_or_else(|| crate::lang::tr("Renamed.").into()), false),
                         Err(why) => (why, true),
                     });
                 }
                 Input::Back => {
                     self.entry = None;
-                    self.message = Some(("Rename cancelled.".into(), false));
+                    self.message = Some((crate::lang::tr("Rename cancelled.").into(), false));
                 }
                 _ => return false,
             }
@@ -675,10 +956,32 @@ impl Menu {
                 if count == 0 {
                     return false;
                 }
+                let across = self.columns();
+                let tiled = self.tiled();
                 let c = self.cursor_mut();
-                c.selected = match input {
-                    Input::Up => (c.selected + count - 1) % count,
-                    _ => (c.selected + 1) % count,
+                c.selected = if across > 1 && tiled {
+                    // Tiles: down a column, then on to the next one, so
+                    // Up and Down alone reach every tile (Left and Right
+                    // stay with the tile's value).
+                    let order: Vec<usize> = (0..across)
+                        .flat_map(|col| (col..count).step_by(across))
+                        .collect();
+                    let at = order.iter().position(|&i| i == c.selected).unwrap_or(0);
+                    let step = if input == Input::Up { count - 1 } else { 1 };
+                    order[(at + step) % count]
+                } else if across > 1 {
+                    // A grid: the same column, a line up or down, round.
+                    let last = (count - 1) / across;
+                    let (line, column) = (c.selected / across, c.selected % across);
+                    let line = match input {
+                        Input::Up => if line == 0 { last } else { line - 1 },
+                        _ => if line >= last { 0 } else { line + 1 },
+                    };
+                    (line * across + column).min(count - 1)
+                } else if input == Input::Up {
+                    (c.selected + count - 1) % count
+                } else {
+                    (c.selected + 1) % count
                 };
                 self.scroll_to_selection();
                 self.message = None;
@@ -692,6 +995,20 @@ impl Menu {
                 // wallet's memory scan runs here, once).
                 backend.wake(item.id);
                 let forward = input == Input::Right;
+                // In a grid the arrows move from cell to cell; Left on
+                // the very first one still goes back.
+                let tiled = self.tiled();
+                let moves = matches!(item.kind, Kind::Action)
+                    || (tiled && matches!(item.kind, Kind::Submenu(_) | Kind::Toggle));
+                if self.columns() > 1 && moves {
+                    let c = self.cursor_mut();
+                    if forward || c.selected > 0 {
+                        c.selected = if forward { (c.selected + 1) % count } else { c.selected - 1 };
+                        self.scroll_to_selection();
+                        self.message = None;
+                        return true;
+                    }
+                }
                 // Right opens a submenu like Select does; Left on a
                 // row with no left-right pick goes back like Back.
                 // Toggles, numbers and choices answer the arrows at
@@ -699,16 +1016,11 @@ impl Menu {
                 // except the items the backend marks as confirmed,
                 // whose arrows only move a pick Enter applies.
                 match item.kind {
-                    Kind::Submenu(page) if forward => {
-                        if page < self.pages.len() {
-                            self.stack.push(Cursor {
-                                page,
-                                selected: 0,
-                                scroll: 0,
-                            });
-                            self.message = None;
-                        }
+                    // The first tile: Left goes back.
+                    Kind::Submenu(_) | Kind::Toggle if tiled && !forward => {
+                        return self.handle(Input::Back, backend);
                     }
+                    Kind::Submenu(page) if forward => self.enter(page),
                     Kind::Toggle => {
                         let on = matches!(backend.value(item.id), Value::Bool(true));
                         if on == forward {
@@ -761,9 +1073,12 @@ impl Menu {
                     }
                     // Left on a page or an action is Back; Right on an
                     // action still waits for Select.
+                    // On a tab's own page the arrows go along the band.
+                    _ if self.band && self.stack.len() == 2 => return self.band_step(forward),
                     _ if !forward => {
                         if self.stack.len() > 1 {
                             self.stack.pop();
+                            self.scroll_to_selection();
                         } else {
                             self.open = false;
                         }
@@ -778,16 +1093,7 @@ impl Menu {
                     return false;
                 };
                 match item.kind {
-                    Kind::Submenu(page) => {
-                        if page < self.pages.len() {
-                            self.stack.push(Cursor {
-                                page,
-                                selected: 0,
-                                scroll: 0,
-                            });
-                            self.message = None;
-                        }
-                    }
+                    Kind::Submenu(page) => self.enter(page),
                     Kind::Toggle => {
                         let on = matches!(backend.value(item.id), Value::Bool(true));
                         self.apply(&item, Value::Bool(!on), backend);
@@ -798,6 +1104,17 @@ impl Menu {
                     Kind::Action if item.id == FAV_ID => {
                         self.favourites_open();
                     }
+                    Kind::Action if item.id == LAYOUT_RESET_ID => {
+                        self.custom.clear();
+                        self.home = self.original.clone();
+                        self.reorder();
+                        self.order_changed = true;
+                        self.layout_reset = true;
+                        self.message = Some((
+                            crate::lang::tr("Layout reset: the buttons and the window are back in place.").into(),
+                            false,
+                        ));
+                    }
                     Kind::Action if item.id == FAV_CLEAR_ID => {
                         self.favourites.clear();
                         self.reorder();
@@ -806,14 +1123,17 @@ impl Menu {
                         }
                         self.fav_changed = true;
                         self.message = Some((
-                            "Favourites cleared: every page is back in its own order.".into(),
+                            crate::lang::tr("Favourites cleared: every page is back in its own order.").into(),
                             false,
                         ));
                     }
                     // Enter opens the rename window on the dedicated
                     // rename rows only: a saved slot's own row executes
                     // (the teleport, the character), F2 renames it.
-                    Kind::Action if item.id.ends_with("slot_rename") && backend.renamable(item.id) => {
+                    Kind::Action
+                        if (item.id.ends_with("slot_rename") || item.id.ends_with(".type_name"))
+                            && backend.renamable(item.id)
+                     => {
                         self.rename_open(item.id, &item.label);
                     }
                     Kind::Action => self.apply(&item, Value::None, backend),
@@ -845,8 +1165,11 @@ impl Menu {
                 true
             }
             Input::Back => {
-                if self.stack.len() > 1 {
+                // A band's tabs are the first level: Back there closes.
+                if self.stack.len() > if self.band { 2 } else { 1 } {
                     self.stack.pop();
+                    // The layout may have changed while deeper.
+                    self.scroll_to_selection();
                 } else {
                     self.open = false;
                 }
@@ -983,8 +1306,14 @@ impl Menu {
         if count == 0 {
             return false;
         }
-        let max_scroll = count.saturating_sub(self.visible);
-        let step = 3;
+        let (visible, across) = (self.window(), self.columns());
+        // A grid moves a line at a time and ends on a full one.
+        let max_scroll = if across > 1 {
+            count.div_ceil(across).saturating_sub(visible / across) * across
+        } else {
+            count.saturating_sub(visible)
+        };
+        let step = if across > 1 { across } else { 3 };
         let c = self.cursor_mut();
         let to = if down {
             (c.scroll + step).min(max_scroll)
@@ -1009,7 +1338,7 @@ impl Menu {
         if count == 0 {
             return false;
         }
-        let jump = self.visible.saturating_sub(1).max(1);
+        let jump = self.window().saturating_sub(self.columns()).max(1);
         let c = self.cursor_mut();
         let to = if down {
             (c.selected + jump).min(count - 1)
@@ -1025,22 +1354,15 @@ impl Menu {
         true
     }
 
-    /// The PC layout's rail click: category `index` (among the first
-    /// page's submenu items) is entered from wherever the cursor is —
-    /// the stack pops back to the first page, then into the category.
+    /// The PC layout's sidebar click: category `index` (among the first
+    /// page's submenu items, the order of [`View::categories`]) is entered
+    /// from wherever the cursor is — the stack pops back to the first page,
+    /// then into the category.
     pub fn mouse_category(&mut self, index: usize, backend: &mut dyn Backend) -> bool {
         if !self.open {
             return false;
         }
         self.close_entry();
-        // On the first page the rail leads with the favourites: their
-        // click opens the starred rows instead of a category.
-        if self.stack.len() <= 1 {
-            if index == 0 {
-                return self.favourites_open();
-            }
-            return self.mouse_category_submenu(index - 1, backend);
-        }
         self.mouse_category_submenu(index, backend)
     }
 
@@ -1065,6 +1387,23 @@ impl Menu {
         self.stack[0].selected = pos;
         self.message = None;
         self.handle(Input::Select, backend)
+    }
+
+    /// A page opened straight, for the tests of the layouts.
+    #[cfg(test)]
+    pub(crate) fn open_page(&mut self, page: usize) {
+        self.enter(page);
+    }
+
+    /// The sidebar's favourites: the page of them, from wherever the
+    /// cursor is.
+    pub fn mouse_favourites(&mut self) -> bool {
+        if !self.open || self.cursor().page == FAV_PAGE {
+            return false;
+        }
+        self.close_entry();
+        self.stack.truncate(1);
+        self.favourites_open()
     }
 
     /// Whether typed keys go to the text entry now: a rename, or the
@@ -1240,7 +1579,7 @@ impl Menu {
                 ..
             }) => {
                 self.entry = None;
-                self.message = Some(("Rename cancelled.".into(), false));
+                self.message = Some((crate::lang::tr("Rename cancelled.").into(), false));
                 true
             }
             Some(_) => {
@@ -1285,7 +1624,7 @@ impl Menu {
         let query = self
             .entry
             .as_ref()
-            .map(|e| e.text.to_lowercase())
+            .map(|e| fold(&e.text))
             .unwrap_or_default();
         let query = query.trim().to_owned();
         let words: Vec<&str> = query.split_whitespace().collect();
@@ -1299,12 +1638,12 @@ impl Menu {
             if !self.search_scope.is_empty() && !self.search_scope.contains(&pi) {
                 continue;
             }
-            let title = page.title.to_lowercase();
+            let title = fold(page.title);
             for item in &page.items {
                 if item.id == SEARCH_ID {
                     continue;
                 }
-                let label = item.label.to_lowercase();
+                let label = fold(item.label);
                 let rank = if label.starts_with(&query) || label.contains(&format!("] {query}")) {
                     0
                 } else if words.iter().all(|w| label.contains(w)) {
@@ -1327,6 +1666,28 @@ impl Menu {
             self.results.items.push(item);
             self.hits_from.push(pi);
         }
+    }
+
+    /// Opens a submenu; one with no row at all (its data is not in this
+    /// build) says so instead of showing a blank page.
+    fn enter(&mut self, page: usize) {
+        if page >= self.pages.len() {
+            return;
+        }
+        if self.pages[page].items.is_empty() {
+            self.message = Some((crate::lang::tr(EMPTY_PAGE).into(), true));
+            return;
+        }
+        self.stack.push(Cursor {
+            page,
+            selected: 0,
+            scroll: 0,
+        });
+        self.message = None;
+    }
+
+    fn leads_nowhere(&self, item: &Item) -> bool {
+        matches!(item.kind, Kind::Submenu(p) if self.pages.get(p).is_some_and(|p| p.items.is_empty()))
     }
 
     fn apply(&mut self, item: &Item, value: Value, backend: &mut dyn Backend) {
@@ -1381,9 +1742,20 @@ impl Menu {
 
     /// Keeps the selected item among the rows shown.
     fn scroll_to_selection(&mut self) {
-        let visible = self.visible;
+        let (visible, across) = (self.window(), self.columns());
         let c = self.cursor_mut();
-        if c.selected < c.scroll {
+        if across > 1 {
+            // A grid scrolls by whole lines.
+            let down = (visible / across).max(1);
+            let line = c.selected / across;
+            let mut first = c.scroll / across;
+            if line < first {
+                first = line;
+            } else if line >= first + down {
+                first = line + 1 - down;
+            }
+            c.scroll = first * across;
+        } else if c.selected < c.scroll {
             c.scroll = c.selected;
         } else if c.selected >= c.scroll + visible {
             c.scroll = c.selected + 1 - visible;
@@ -1395,7 +1767,7 @@ impl Menu {
         let c = *self.cursor();
         let page = self.page();
         let count = page.items.len();
-        let end = (c.scroll + self.visible).min(count);
+        let end = (c.scroll + self.window()).min(count);
         let searching = c.page == SEARCH_PAGE;
         let rows = page.items[c.scroll.min(end)..end]
             .iter()
@@ -1437,9 +1809,10 @@ impl Menu {
                     label = format!("{label}   \u{b7} {}", from.title);
                 }
                 Row {
+                    id: item.id,
                     label,
                     right: right(item, value),
-                    enabled: backend.available(item.id).is_ok(),
+                    enabled: backend.available(item.id).is_ok() && !self.leads_nowhere(item),
                     slider,
                     icon: matches!(item.kind, Kind::Submenu(_))
                         .then(|| crate::vector::Icon::for_id(item.id)),
@@ -1448,6 +1821,9 @@ impl Menu {
             .collect();
         let (footer, footer_warns) = match (&self.message, self.selected()) {
             (Some((line, warns)), _) => (line.clone(), *warns),
+            (None, Some(item)) if self.leads_nowhere(item) => {
+                (crate::lang::tr(EMPTY_PAGE).into(), true)
+            }
             (None, Some(item)) => match backend.available(item.id) {
                 Ok(()) => (item.help.to_owned(), false),
                 Err(why) => (why, true),
@@ -1462,9 +1838,9 @@ impl Menu {
                     .as_ref()
                     .is_some_and(|e| e.text.trim().is_empty())
                 {
-                    "Type to search every page; arrows pick a result, Enter opens it, Esc closes.".into()
+                    crate::lang::tr("Type to search every page; arrows pick a result, Enter opens it, Esc closes.").into()
                 } else {
-                    "Nothing found: fewer letters, or another word.".into()
+                    crate::lang::tr("Nothing found: fewer letters, or another word.").into()
                 },
                 false,
             ),
@@ -1472,7 +1848,7 @@ impl Menu {
         };
         let (footer, footer_warns) = match &self.entry {
             Some(Entry { kind: EntryKind::Rename(_), label, .. }) if self.message.is_none() => (
-                format!("Type the name for \"{label}\": Enter keeps it, Esc or B cancels, an empty name clears it."),
+                crate::lang::trf("Type the name for \"{label}\": Enter keeps it, Esc or B cancels, an empty name clears it.", &[("label", label.to_string())]),
                 false,
             ),
             _ => (footer, footer_warns),
@@ -1502,61 +1878,41 @@ impl Menu {
                 })
                 .collect()
         };
-        // The rail's categories: the first page's submenu items. Inside
-        // one of them only that icon stays; back on the first page all
-        // of them show again.
-        let rail = {
-            let cats: Vec<(String, usize, crate::vector::Icon)> = self.pages[0]
+        // The Horizon layout's band: the first page's entries, side by side.
+        let band: Vec<RailEntry> = if self.band {
+            let at = self.stack[0].selected;
+            self.pages[0]
                 .items
                 .iter()
-                .filter_map(|item| match item.kind {
-                    Kind::Submenu(page) => Some((
-                        item.label.to_owned(),
-                        page,
-                        crate::vector::Icon::for_id(item.id),
-                    )),
-                    _ => None,
+                .enumerate()
+                .filter(|(_, item)| item.id != SEARCH_ID)
+                .map(|(i, item)| RailEntry {
+                    label: if item.id == FAV_ID {
+                        crate::lang::tr("Favourites").to_owned()
+                    } else {
+                        item.label.to_owned()
+                    },
+                    active: i == at,
+                    icon: if item.id == FAV_ID {
+                        crate::vector::Icon::Star
+                    } else {
+                        crate::vector::Icon::for_id(item.id)
+                    },
                 })
-                .collect();
-            let entries = if self.stack.len() > 1 {
-                let cur = self.stack[1].page;
-                let mut entries: Vec<RailEntry> = cats
-                    .iter()
-                    .filter(|(_, p, _)| *p == cur)
-                    .map(|(l, _, icon)| RailEntry {
-                        label: l.clone(),
-                        active: true,
-                        icon: *icon,
-                    })
-                    .collect();
-                if entries.is_empty() {
-                    entries.push(RailEntry {
-                        label: self
-                            .pages
-                            .get(cur)
-                            .map_or_else(String::new, |p| p.title.to_owned()),
-                        active: true,
-                        icon: crate::vector::Icon::Dot,
-                    });
-                }
-                entries
-            } else {
-                // The favourites lead the rail, ahead of every
-                // category — the starred rows are the user's own home.
-                let mut entries = vec![RailEntry {
-                    label: "Favourites".to_owned(),
-                    active: false,
-                    icon: crate::vector::Icon::House,
-                }];
-                entries.extend(cats.into_iter().map(|(l, _, icon)| RailEntry {
-                    label: l,
-                    active: false,
-                    icon,
-                }));
-                entries
-            };
-            entries
+                .collect()
+        } else {
+            Vec::new()
         };
+        let crumbs = self
+            .stack
+            .iter()
+            .skip(1)
+            .map(|c| match c.page {
+                FAV_PAGE => crate::lang::tr("Favourites").to_owned(),
+                SEARCH_PAGE => crate::lang::tr("Search").to_owned(),
+                p => self.pages.get(p).map_or_else(String::new, |p| p.title.to_owned()),
+            })
+            .collect();
         let caption = match (&self.entry, searching) {
             (
                 Some(Entry {
@@ -1565,16 +1921,20 @@ impl Menu {
                     ..
                 }),
                 _,
-            ) => format!("RENAME: {text}_"),
-            (Some(e), true) => format!("SEARCH: {}_", e.text),
-            _ => page.title.to_uppercase(),
+            ) => crate::lang::trf("RENAME: {text}_", &[("text", text.to_string())]),
+            (Some(e), true) => crate::lang::trf("SEARCH: {}_", &[("", e.text.to_string())]),
+            // These two pages are made once: their titles are put in the
+            // language here, which the settings can change at any time.
+            _ if c.page == FAV_PAGE => crate::lang::upper(crate::lang::tr("Favourites")),
+            _ if searching => crate::lang::upper(crate::lang::tr("Search")),
+            _ => crate::lang::upper(page.title),
         };
         View {
             caption,
             counter: if count == 0 {
                 "0 / 0".into()
             } else if searching {
-                format!("{} / {count} found", c.selected + 1)
+                crate::lang::trf("{} / {count} found", &[("", (c.selected + 1).to_string()), ("count", count.to_string())])
             } else {
                 format!("{} / {}", c.selected + 1, count)
             },
@@ -1595,15 +1955,41 @@ impl Menu {
             depth: self.depth(),
             page: c.page,
             scroll: c.scroll,
-            rail,
+            band,
+            crumbs,
             categories,
             entry,
             entry_rename,
+            columns: self.columns(),
+            total: count,
+            on_favourites: c.page == FAV_PAGE,
             preview: self
                 .selected()
                 .map(|i| i.id)
                 .filter(|id| crate::previews::has(id)),
         }
+    }
+}
+
+/// Whether an item is a catalogue entry that has a face: a vehicle or a
+/// person to spawn or to play.
+pub fn pictured(id: &str) -> bool {
+    ["spawn.model.", "people.model_", "people.spawnped_"].iter().any(|head| id.starts_with(head))
+}
+
+/// A page that is mostly such entries: the grid's.
+fn pictured_page(page: &Page) -> bool {
+    let count = page.items.len();
+    count >= 4 && page.items.iter().filter(|i| pictured(i.id)).count() * 4 >= count * 3
+}
+
+/// A choice's word on its row. The layouts are called by their names, the
+/// same in every language.
+fn option_word(item: &Item, option: &'static str) -> String {
+    if item.id == "menu.visual" {
+        option.to_owned()
+    } else {
+        crate::lang::tr(option).to_owned()
     }
 }
 
@@ -1620,12 +2006,12 @@ fn right(item: &Item, value: Value) -> Right {
             Value::Number(v),
         ) => Right::Value(format!("{v:.prec$}{suffix}", prec = usize::from(*decimals))),
         (Kind::Choice(options), Value::Index(i)) => {
-            Right::Value(crate::lang::tr(options.get(i).copied().unwrap_or("?")).to_owned())
+            Right::Value(option_word(item, options.get(i).copied().unwrap_or("?")))
         }
         // A value the backend does not have (a feature not there).
         (Kind::Number { .. }, _) => Right::Value("--".into()),
         (Kind::Choice(options), _) => {
-            Right::Value(crate::lang::tr(options.first().copied().unwrap_or("--")).to_owned())
+            Right::Value(option_word(item, options.first().copied().unwrap_or("--")))
         }
         _ => Right::Nothing,
     }
@@ -1743,6 +2129,39 @@ mod tests {
     }
 
     #[test]
+    fn a_band_keeps_the_cursor_inside_a_tab() {
+        let (mut m, mut b) = (menu(), Fake::default());
+        m.set_band(true);
+        // The first entry is a page: the cursor went in, the band says so.
+        assert_eq!(m.view(&b).rows.len(), 5);
+        assert!(m.view(&b).band[0].active);
+        assert_eq!(m.view(&b).crumbs, ["Sub"]);
+        // The next entry is no page: the cursor stays on the first page.
+        assert!(m.band_step(true));
+        assert_eq!(m.view(&b).depth, 0);
+        assert!(m.view(&b).band[1].active);
+        // Round at both ends, and back into the page.
+        assert!(m.band_step(false));
+        assert!(m.band_step(false));
+        assert!(m.view(&b).band[5].active);
+        assert!(m.band_step(true));
+        assert_eq!(m.view(&b).crumbs, ["Sub"]);
+        // Back from a tab's page closes; it opens on the same tab.
+        assert!(m.handle(Input::Back, &mut b));
+        assert!(!m.is_open());
+        assert!(!m.band_step(true));
+        m.handle(Input::Toggle, &mut b);
+        assert_eq!(m.view(&b).crumbs, ["Sub"]);
+        // Right on a plain action moves along the band.
+        assert!(m.handle(Input::Right, &mut b));
+        assert!(m.view(&b).band[1].active);
+        // Off again: the classic first page answers as before.
+        m.set_band(false);
+        assert!(m.view(&b).band.is_empty());
+        assert!(!m.band_step(true));
+    }
+
+    #[test]
     fn the_mouse_hovers_clicks_drags_and_pages() {
         let (mut m, mut b) = (menu(), Fake::default());
         // Hover moves the selection; the same row again changes nothing.
@@ -1777,7 +2196,7 @@ mod tests {
         assert_eq!(m.view(&b).rows[2].slider.map(|s| s.value), Some(0.0));
         // The category opens from anywhere; the sub page pages by
         // screenfuls without wrapping.
-        assert!(m.mouse_category(1, &mut b));
+        assert!(m.mouse_category(0, &mut b));
         assert_eq!((m.depth(), m.page().title), (1, "Sub"));
         assert!(!m.mouse_category(0, &mut b), "already there");
         assert!(m.mouse_page(true));
@@ -1792,7 +2211,7 @@ mod tests {
     #[test]
     fn the_wheel_scrolls_the_page_not_the_selection() {
         let (mut m, mut b) = (menu(), Fake::default());
-        m.mouse_category(1, &mut b);
+        m.mouse_category(0, &mut b);
         // The picked line is the sub page's first; scrolling leaves it
         // picked while the rows move under it.
         let picked = m.selected().unwrap().id.to_owned();

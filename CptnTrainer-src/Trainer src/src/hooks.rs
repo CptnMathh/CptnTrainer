@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The input hooks: `GetAsyncKeyState`, XInput, the GameInput readings, the mouse and the
+//! cursor. They hide from the title what the menu, the editor and the wheel consume.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -53,7 +56,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, PostThreadMessageW,
     SetWindowsHookExW,
     UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WS_EX_TRANSPARENT, WindowFromPoint,
+    GA_ROOT, GetAncestor,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WS_EX_LAYERED, WS_EX_TRANSPARENT, WindowFromPoint,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
@@ -87,10 +91,6 @@ const MASKED_VKS: [i32; 18] = [
 /// The pad buttons the menu masks while open that were down at the
 /// close: they stay hidden until let go.
 static PAD_HOLD: AtomicU16 = AtomicU16::new(0);
-/// The pad buttons the menu consumes while open. Buttons it does not
-/// consume — X, Y, LB, the sticks and triggers among them — still reach
-/// the title.
-const PAD_MASK: u16 = cptn_trainer_menu::input::PAD_MENU;
 /// The mouse's buttons (left, right, middle, X1, X2): the New PC menu's
 /// own while it is open.
 const MOUSE_VKS: [i32; 5] = [0x01, 0x02, 0x04, 0x05, 0x06];
@@ -468,11 +468,12 @@ unsafe extern "system" fn keyboard_ll_proc(code: i32, wparam: WPARAM, lparam: LP
         // The physical state is followed always, swallowed or not: a
         // swallowed press never reaches the key state, and the menu
         // reads this view to still see its own keys.
-        if let Ok(vk8) = u8::try_from(vk) {
-            cptn_trainer_menu::knobs::set_ll_key(vk8, !release);
-        }
         KB_LL_SEEN.store(true, Ordering::Relaxed);
-        if !release && menu_key_blocked(vk) {
+        let swallow = match u8::try_from(vk) {
+            Ok(vk8) => cptn_trainer_menu::knobs::ll_event(vk8, !release, || menu_key_blocked(vk)),
+            Err(_) => !release && menu_key_blocked(vk),
+        };
+        if swallow {
             KB_SWALLOWED.fetch_add(1, Ordering::Relaxed);
             return 1;
         }
@@ -527,7 +528,7 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
         // atomics and nothing more.
         let mut swallow = false;
         if !is_release
-            && knobs::pc_open()
+            && knobs::mouse_ours()
             && knobs::in_game_rect(mouse.pt.x, mouse.pt.y) == Some(true)
         {
             let point_is_title = {
@@ -535,11 +536,18 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 use std::time::Instant;
                 // bit 0: the verdict; the rest: fresh while younger than 48 ms.
                 static VERDICT: AtomicI64 = AtomicI64::new(-1);
-                static AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+                static AT: std::sync::Mutex<Option<(Instant, i32, i32)>> =
+                    std::sync::Mutex::new(None);
+                // Fresh only close to where it was asked: the pointer may
+                // have gone over another window's edge since.
                 let fresh = AT
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(48));
+                    .is_some_and(|(t, x, y)| {
+                        t.elapsed() < std::time::Duration::from_millis(48)
+                            && (mouse.pt.x - x).abs() < 16
+                            && (mouse.pt.y - y).abs() < 16
+                    });
                 let cached = VERDICT.load(Ordering::Relaxed);
                 if fresh && cached >= 0 {
                     cached != 0
@@ -547,11 +555,20 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
                     let mut process = 0u32;
                     // SAFETY: plain queries; a null window gives process 0.
                     let verdict = unsafe {
-                        let under = WindowFromPoint(POINT {
+                        let mut under = WindowFromPoint(POINT {
                             x: mouse.pt.x,
                             y: mouse.pt.y,
                         });
+                        // The window that owns the spot, not the child of
+                        // it that was hit: browsers and chat programs put
+                        // children with WS_EX_TRANSPARENT inside perfectly
+                        // clickable windows, and their clicks were taken
+                        // for the game's.
                         if !under.is_null() {
+                            let root = GetAncestor(under, GA_ROOT);
+                            if !root.is_null() {
+                                under = root;
+                            }
                             GetWindowThreadProcessId(under, &mut process);
                         }
                         if process == GetCurrentProcessId() {
@@ -562,15 +579,18 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
                             // A foreign window in the way only matters
                             // when it can answer the click. Click-through
                             // glass — the overlays of capture and tuning
-                            // tools (WS_EX_TRANSPARENT) — never can: the
-                            // click falls to the title beneath, so the
-                            // menu keeps the mouse as if it were not there.
+                            // tools (layered and WS_EX_TRANSPARENT) — never
+                            // can: the click falls to the title beneath, so
+                            // the menu keeps the mouse as if it were not
+                            // there.
+                            let glass = WS_EX_LAYERED | WS_EX_TRANSPARENT;
                             let style = GetWindowLongPtrW(under, GWL_EXSTYLE) as u32;
-                            style & WS_EX_TRANSPARENT != 0
+                            style & glass == glass
                         }
                     };
                     VERDICT.store(i64::from(verdict), Ordering::Relaxed);
-                    *AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                    *AT.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((Instant::now(), mouse.pt.x, mouse.pt.y));
                     verdict
                 }
             };
@@ -695,7 +715,7 @@ unsafe fn arm_ll() -> bool {
 /// from the key state at each setting — nothing is swallowed then.
 unsafe fn sync_mouse_ll() {
     unsafe {
-        let want = cptn_trainer_menu::knobs::pc_open();
+        let want = cptn_trainer_menu::knobs::mouse_hook_wanted();
         let have = MOUSE_LL.load(Ordering::Relaxed) != 0;
         if want == have {
             return;
@@ -735,6 +755,38 @@ fn rearm_ll() {
     }
 }
 
+/// Tells a dropped mouse hook from the two views of the buttons. A press
+/// the hook keeps from the title never reaches the key state, so the key
+/// state can only show what the hook saw too: down while the hook's view
+/// says up, or up again while the view still says down, is an event the
+/// hook never got.
+struct MissedButtons {
+    /// Buttons the key state has shown down since the view last let go.
+    shown: u8,
+    /// What disagreed on the last beat: one beat may fall between an
+    /// event and its mark.
+    last: u8,
+}
+
+impl MissedButtons {
+    const fn new() -> MissedButtons {
+        MissedButtons { shown: 0, last: 0 }
+    }
+
+    /// One beat, a bit per button; true when the hook has missed one.
+    fn step(&mut self, state: u8, view: u8) -> bool {
+        self.shown |= state;
+        let odd = (state & !view) | (self.shown & view & !state);
+        self.shown &= state | view;
+        let missed = odd & self.last != 0;
+        self.last = if missed { 0 } else { odd };
+        if missed {
+            self.shown = state;
+        }
+        missed
+    }
+}
+
 /// The keyboard barrier's keeper, called on the overlay's every beat:
 /// - each opening of the menu sets the hooks afresh, so the barrier
 ///   that matters is never one Windows quietly dropped earlier;
@@ -742,8 +794,11 @@ fn rearm_ll() {
 ///   never saw proves the hook dead (alive, it records every press,
 ///   and a press it swallows never reaches the key state): re-armed;
 /// - a key the hook's view holds down, up in the key state, with no
-///   keyboard event for two seconds is a release lost with a dead hook
-///   (a held key repeats): that key's view is cleared;
+///   keyboard event for two seconds is a release lost with a dead hook:
+///   that key's view is cleared. Never a key whose press was kept from
+///   the title: the key state says "up" for it all along, and a held key
+///   stops repeating as soon as another one is pressed;
+/// - a kept key that does show in the key state proves the hook dead;
 /// - at each close, what every barrier kept from the title is logged.
 pub fn ll_watchdog() {
     use std::sync::atomic::AtomicBool;
@@ -760,7 +815,7 @@ pub fn ll_watchdog() {
     let open = cptn_trainer_menu::is_open();
     let was_open = WAS_OPEN.swap(open, Ordering::Relaxed);
     static WAS_PC: AtomicBool = AtomicBool::new(false);
-    let pc = cptn_trainer_menu::knobs::pc_open();
+    let pc = cptn_trainer_menu::knobs::mouse_hook_wanted();
     if WAS_PC.swap(pc, Ordering::Relaxed) != pc {
         let tid = MOUSE_LL_TID.load(Ordering::Relaxed);
         // SAFETY: a plain post to the hook thread's queue.
@@ -788,6 +843,31 @@ pub fn ll_watchdog() {
             LL_REARMS.swap(0, Ordering::Relaxed),
         ));
     }
+    // The mouse hook can be dropped the same way, and in the editor no
+    // menu opening would set it again: its buttons are read from the
+    // hook's view, which would then stay as it was, and no click would
+    // answer any more.
+    if MOUSE_LL.load(Ordering::Relaxed) != 0 {
+        let mut state = 0u8;
+        for (bit, vk) in MOUSE_VKS.iter().take(3).enumerate() {
+            // SAFETY: a plain key query.
+            if unsafe { gaks(*vk) } < 0 {
+                state |= 1 << bit;
+            }
+        }
+        let view = (0..3u8).fold(0u8, |v, bit| {
+            v | u8::from(cptn_trainer_menu::knobs::ll_button(bit) == Some(true)) << bit
+        });
+        static MISSED: std::sync::Mutex<MissedButtons> =
+            std::sync::Mutex::new(MissedButtons::new());
+        let missed = MISSED.lock().unwrap_or_else(|e| e.into_inner()).step(state, view);
+        if missed && now.duration_since(*last_rearm) >= Duration::from_millis(250) {
+            log("mouse hook: a button moved unseen — the hook was dropped, re-armed");
+            rearm_ll();
+            *last_rearm = now;
+            return;
+        }
+    }
     let typing = cptn_trainer_menu::knobs::typing();
     // The key-state sweep at most every 40 ms: a key press lasts far
     // longer, and the beat itself comes every few milliseconds.
@@ -799,15 +879,21 @@ pub fn ll_watchdog() {
         }
         due
     };
-    if sweep && (open || typing) && now.duration_since(*last_rearm) >= Duration::from_millis(250) {
-        let letters = if typing { 0x30..0x5B } else { 0..0 };
-        let dead = MASKED_VKS.iter().copied().chain(letters).any(|vk| {
+    let editor = cptn_trainer_menu::spooner::editor_on();
+    if sweep && (open || typing || editor) && now.duration_since(*last_rearm) >= Duration::from_millis(250) {
+        use cptn_trainer_menu::knobs;
+        // The key that looks wrong, and on the beat before: one look may
+        // fall between an event and its mark.
+        static ODD: AtomicU32 = AtomicU32::new(0);
+        let odd = (8u8..=254).find(|&vk| {
             // SAFETY: a plain key query.
-            let physical = unsafe { gaks(vk) } < 0;
-            physical && menu_key_blocked(vk) && !cptn_trainer_menu::knobs::ll_key(vk as u8)
+            let physical = unsafe { gaks(i32::from(vk)) } < 0;
+            physical && (knobs::ll_kept(vk) || (menu_key_blocked(i32::from(vk)) && !knobs::ll_key(vk)))
         });
-        if dead {
-            log("keyboard hook: a menu key reached the key state unseen — the hook was dropped, re-armed");
+        let before = ODD.swap(odd.map_or(0, u32::from), Ordering::Relaxed);
+        if odd.is_some_and(|vk| u32::from(vk) == before) {
+            log("keyboard hook: a kept key reached the key state — the hook was dropped, re-armed");
+            ODD.store(0, Ordering::Relaxed);
             rearm_ll();
             *last_rearm = now;
             return;
@@ -815,9 +901,10 @@ pub fn ll_watchdog() {
     }
     if now.duration_since(*last_event) >= Duration::from_secs(2) {
         for vk in 1u8..=254 {
+            use cptn_trainer_menu::knobs;
             // SAFETY: a plain key query.
-            if cptn_trainer_menu::knobs::ll_key(vk) && unsafe { gaks(i32::from(vk)) } >= 0 {
-                cptn_trainer_menu::knobs::set_ll_key(vk, false);
+            if knobs::ll_seen(vk) && !knobs::ll_kept(vk) && unsafe { gaks(i32::from(vk)) } >= 0 {
+                knobs::set_ll_key(vk, false);
             }
         }
         *last_event = now;
@@ -978,12 +1065,34 @@ fn ctrl_really_down() -> bool {
 /// masked set first; then F, but only while Ctrl is held — bare F is
 /// the game's own (it enters vehicles), Ctrl+F is the menu's search,
 /// and only the chord may be kept. While typing, every typing key.
+fn emote_owns_pad() -> bool {
+    cptn_trainer_menu::emotewheel::wheel_open() || cptn_trainer_menu::emotewheel::locker_open()
+}
+
 fn menu_key_blocked(vk: i32) -> bool {
+    if cptn_trainer_menu::emotewheel::locker_open()
+        && (typing_key(vk) || matches!(vk, 0x08 | 0x09 | 0x0D | 0x21..=0x28 | 0xBC | 0xBE))
+    {
+        return true;
+    }
+    if cptn_trainer_menu::emotewheel::wheel_open()
+        && matches!(
+            vk,
+            0x09 | 0x1B | 0x21 | 0x22 | 0x31..=0x38 | 0x45 | 0x46 | 0x51 | 0x52 | 0x59 | 0x5A | 0xBC | 0xBE
+        )
+    {
+        return true;
+    }
     if cptn_trainer_menu::knobs::typing() && typing_key(vk) {
         return true;
     }
     if !cptn_trainer_menu::is_open() {
-        return false;
+        // The hook is system-wide: the editor keeps its keys only while
+        // the game is in front, and never an Alt chord (Alt+Tab).
+        let ll = cptn_trainer_menu::knobs::ll_key;
+        return cptn_trainer_menu::spooner::editor_blocks(vk)
+            && !(ll(0x12) || ll(0xA4) || ll(0xA5))
+            && foreground_is_here();
     }
     MASKED_VKS.contains(&vk) || (vk == 0x46 && ctrl_really_down())
 }
@@ -994,7 +1103,7 @@ unsafe extern "system" fn gak_detour(vk: i32) -> i16 {
     let real: unsafe extern "system" fn(i32) -> i16 =
         std::mem::transmute(REAL_GAKS.load(Ordering::Relaxed));
     // The mouse's buttons belong to the New PC menu while it is open.
-    if MOUSE_VKS.contains(&vk) && cptn_trainer_menu::knobs::pc_open() {
+    if MOUSE_VKS.contains(&vk) && cptn_trainer_menu::knobs::mouse_ours() {
         return 0;
     }
     if !menu_key_blocked(vk) {
@@ -1088,20 +1197,35 @@ unsafe extern "system" fn xinput_detour(index: u32, state: *mut XINPUT_STATE) ->
     let result = real(index, state);
     if result == 0 && !state.is_null() {
         let buttons = (*state).Gamepad.wButtons;
-        if cptn_trainer_menu::is_open() {
-            (*state).Gamepad.wButtons = buttons & !PAD_MASK;
+        if editor_owns_pad() || emote_owns_pad() {
+            // The editor or emote wheel/locker owns the pad: keep camera
+            // still too while picking slices or browsing the locker.
+            PAD_HOLD.store(buttons, Ordering::Relaxed);
+            (*state).Gamepad.wButtons = 0;
+            (*state).Gamepad.bLeftTrigger = 0;
+            (*state).Gamepad.bRightTrigger = 0;
+            (*state).Gamepad.sThumbLX = 0;
+            (*state).Gamepad.sThumbLY = 0;
+            (*state).Gamepad.sThumbRX = 0;
+            (*state).Gamepad.sThumbRY = 0;
+        } else if cptn_trainer_menu::is_open() {
+            let mask = cptn_trainer_menu::input::open_mask();
+            (*state).Gamepad.wButtons = buttons & !mask;
             // Which menu buttons are down right now: at the close
             // these are the ones that must stay hidden.
-            PAD_HOLD.store(buttons & PAD_MASK, Ordering::Relaxed);
+            PAD_HOLD.store(buttons & mask, Ordering::Relaxed);
         } else {
             // Keep hiding the buttons still held from the close; a
             // press after it reaches the game. PAD_LINGER is the menu
             // thread's own snapshot: it covers the press that closed
             // the menu, which no open-state poll ever saw down.
-            let hold = (PAD_HOLD.load(Ordering::Relaxed) | cptn_trainer_menu::input::pad_linger())
+            let chord = wheel_chord(buttons);
+            let hold = (PAD_HOLD.load(Ordering::Relaxed)
+                | cptn_trainer_menu::input::pad_linger()
+                | chord)
                 & buttons;
             PAD_HOLD.store(
-                PAD_HOLD.load(Ordering::Relaxed) & buttons,
+                (PAD_HOLD.load(Ordering::Relaxed) | chord) & buttons,
                 Ordering::Relaxed,
             );
             (*state).Gamepad.wButtons = buttons & !hold;
@@ -1118,9 +1242,10 @@ unsafe extern "system" fn xinput_detour(index: u32, state: *mut XINPUT_STATE) ->
 /// game, whatever the pad and the backend: hollowed there, nothing of
 /// the menu's buttons is left for the title.
 ///
-/// The reading's vtable lies in the host image's read-only data; it is
-/// found by its shape, not by an address, so a rebuilt port still
-/// matches: an array of at least 25 code pointers (IUnknown and the 22
+/// The reading's vtable lies in the read-only data of the port's image:
+/// its executable, or a library of its own beside it (`larp_runtime.dll`).
+/// It is found by its shape, not by an address or a module name, so every
+/// port and a rebuilt one still match: an array of at least 25 code pointers (IUnknown and the 22
 /// methods of `IGameInputReading`) whose `GetInputKind` (slot 3)
 /// answers keyboard (0x10) or gamepad (0x40000) and whose
 /// `GetGamepadState` (slot 22) begins by testing its out pointer.
@@ -1173,20 +1298,45 @@ fn xinput_to_gi(x: u16) -> u32 {
 /// path's exact rules, in GameInput's bit space.
 fn pad_visible(buttons: u32) -> u32 {
     let down = gi_to_xinput(buttons);
-    let hidden = if cptn_trainer_menu::is_open() {
+    let hidden = if editor_owns_pad() || emote_owns_pad() {
+        GI_HOLD.store(down, Ordering::Relaxed);
+        return 0;
+    } else if cptn_trainer_menu::is_open() {
         // Which menu buttons are down right now: at the close these
         // are the ones that must stay hidden.
-        GI_HOLD.store(down & PAD_MASK, Ordering::Relaxed);
-        PAD_MASK
+        let mask = cptn_trainer_menu::input::open_mask();
+        GI_HOLD.store(down & mask, Ordering::Relaxed);
+        mask
     } else {
         // The buttons still held from the close stay hidden; a press
         // after it reaches the game. PAD_LINGER is the menu thread's
         // snapshot of the press that closed the menu.
-        let hold = (GI_HOLD.load(Ordering::Relaxed) | cptn_trainer_menu::input::pad_linger()) & down;
-        GI_HOLD.store(GI_HOLD.load(Ordering::Relaxed) & down, Ordering::Relaxed);
+        let chord = wheel_chord(down);
+        let hold = (GI_HOLD.load(Ordering::Relaxed) | cptn_trainer_menu::input::pad_linger() | chord) & down;
+        GI_HOLD.store((GI_HOLD.load(Ordering::Relaxed) | chord) & down, Ordering::Relaxed);
         hold
     };
     buttons & !xinput_to_gi(hidden)
+}
+
+/// RB + B, the Emote Wheel's key: once both are down (wheel enabled) the
+/// pair is kept from the title until it is let go, so the press that opens
+/// the wheel does not also fire RB's and B's own actions. B never leaks
+/// when RB goes down first; RB itself reaches the title for the instant
+/// before B lands (and B pressed before RB leaks too) — a pad cannot be
+/// read ahead of its own buttons.
+fn wheel_chord(buttons: u16) -> u16 {
+    const RB_B: u16 = 0x0200 | 0x2000;
+    if cptn_trainer_menu::emotewheel::wheel_enabled() && buttons & RB_B == RB_B {
+        RB_B
+    } else {
+        0
+    }
+}
+
+/// The spooner editor flies with the pad while the menu is closed.
+fn editor_owns_pad() -> bool {
+    cptn_trainer_menu::spooner::editor_on() && !cptn_trainer_menu::is_open()
 }
 
 /// `IGameInputReading::GetGamepadState`: the reading's state, its menu
@@ -1205,6 +1355,18 @@ unsafe extern "system" fn pad_state_detour(this: *mut c_void, state: *mut u32) -
         if visible != buttons {
             PAD_HIDDEN.fetch_add(1, Ordering::Relaxed);
             state.write_unaligned(visible);
+        }
+        if editor_owns_pad() {
+            // After the buttons: the two triggers, then the left stick
+            // (the right stick, the camera, is left alone).
+            for i in 1..=4 {
+                state.add(i).write_unaligned(0);
+            }
+        } else if emote_owns_pad() {
+            // Triggers + left stick + right stick zeroed while wheel/locker is open.
+            for i in 1..=6 {
+                state.add(i).write_unaligned(0);
+            }
         }
     }
     ok
@@ -1282,21 +1444,87 @@ fn find_pad_slots(base: usize) -> Vec<usize> {
     found
 }
 
-/// Finds the reading vtables once and points their `GetGamepadState`
-/// at the detour; later calls only re-point a slot something reverted.
-/// Logged once: how many were found — none means the controller goes
-/// through the XInput detour alone.
+/// The modules a port's own code can be in, in the order they are
+/// searched: the executable (listed first), then the libraries under its
+/// folder, those named `*runtime*` before the others.
+fn pad_search_order(modules: Vec<(usize, String)>) -> Vec<(usize, String)> {
+    let mut modules = modules.into_iter();
+    let Some(exe) = modules.next() else {
+        return Vec::new();
+    };
+    let folder = exe.1[..exe.1.rfind(['\\', '/']).map_or(0, |at| at + 1)].to_lowercase();
+    let mut libraries: Vec<(usize, String)> = modules
+        .filter(|(_, path)| !folder.is_empty() && path.to_lowercase().starts_with(&folder))
+        .collect();
+    // The folder's length is that of its lower case: not always a character's
+    // boundary in the path as written.
+    libraries.sort_by_key(|(_, path)| !path.get(folder.len()..).unwrap_or(path).to_lowercase().contains("runtime"));
+    let mut order = vec![exe];
+    order.append(&mut libraries);
+    order
+}
+
+/// Every module of this process with its path, the executable first.
+fn loaded_modules() -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    // SAFETY: a snapshot of this process's modules, closed below.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+        if snap == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut entry: MODULEENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+        if Module32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let len = entry
+                    .szExePath
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExePath.len());
+                out.push((entry.modBaseAddr as usize, String::from_utf16_lossy(&entry.szExePath[..len])));
+                if Module32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        windows_sys::Win32::Foundation::CloseHandle(snap);
+    }
+    out
+}
+
+/// Looks for the reading vtables in the modules not searched yet: a
+/// library the port loads later is still found.
+fn search_pad_slots() -> Vec<usize> {
+    static SEARCHED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+    static TOLD_NONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mut searched = SEARCHED.lock().unwrap_or_else(|e| e.into_inner());
+    for (base, path) in pad_search_order(loaded_modules()) {
+        if searched.contains(&base) {
+            continue;
+        }
+        searched.push(base);
+        let found = find_pad_slots(base);
+        if !found.is_empty() {
+            let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+            log(&format!("pad hook: {} GameInput reading vtable(s) found in {name}", found.len()));
+            return found;
+        }
+    }
+    if !TOLD_NONE.swap(true, Ordering::Relaxed) {
+        log("pad hook: 0 GameInput reading vtable(s) found — the controller is masked through XInput only");
+    }
+    Vec::new()
+}
+
+/// Finds the reading vtables and points their `GetGamepadState` at the
+/// detour; once found, later calls only re-point a slot something
+/// reverted. None found means the controller goes through the XInput
+/// detour alone.
 fn ensure_pad_state() {
-    static SEARCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let mut slots = PAD_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
-    if !SEARCHED.swap(true, Ordering::Relaxed) {
-        // SAFETY: the process's own exe, always mapped.
-        *slots = find_pad_slots(unsafe { GetModuleHandleW(std::ptr::null()) } as usize);
-        log(&format!(
-            "pad hook: {} GameInput reading vtable(s) found{}",
-            slots.len(),
-            if slots.is_empty() { " — the controller is masked through XInput only" } else { "" }
-        ));
+    if slots.is_empty() {
+        *slots = search_pad_slots();
     }
     let detour = pad_state_detour as *const () as usize;
     for &slot in slots.iter() {
@@ -1330,7 +1558,7 @@ fn ensure_pad_state() {
 #[inline(never)]
 unsafe extern "system" fn set_cursor_detour(x: i32, y: i32) -> i32 {
     let _activity = DetourActivity::enter();
-    if cptn_trainer_menu::knobs::pc_open() {
+    if cptn_trainer_menu::knobs::mouse_ours() {
         return 1;
     }
     let real: unsafe extern "system" fn(i32, i32) -> i32 =
@@ -1360,7 +1588,7 @@ unsafe extern "system" fn clip_cursor_detour(rect: *const c_void) -> i32 {
     let _activity = DetourActivity::enter();
     let real: unsafe extern "system" fn(*const c_void) -> i32 =
         std::mem::transmute(REAL_CLIP_CURSOR.load(Ordering::Relaxed));
-    if cptn_trainer_menu::knobs::pc_open() && !rect.is_null() {
+    if cptn_trainer_menu::knobs::mouse_ours() && !rect.is_null() {
         if foreground_is_here() {
             return real(std::ptr::null());
         }
@@ -1449,7 +1677,7 @@ unsafe fn hollow_packet(data: *mut u8, available: usize) {
             hollow_keyboard(data.add(RAW_HEADER));
         } else if kind == RIM_TYPEMOUSE
             && available >= RAW_HEADER + 20
-            && cptn_trainer_menu::knobs::pc_open()
+            && cptn_trainer_menu::knobs::mouse_ours()
         {
             hollow_mouse(data.add(RAW_HEADER));
         }
@@ -1769,7 +1997,7 @@ fn wide(text: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ImportTarget, PAD_MASK, RAW_HEADER, REAL_RAW_INPUT_BUFFER, patch_module,
+        ImportTarget, MissedButtons, RAW_HEADER, REAL_RAW_INPUT_BUFFER, patch_module,
         raw_input_buffer_detour,
     };
     use cptn_trainer_menu::input::{PAD_MENU, PAD_R3, PAD_Y};
@@ -1867,6 +2095,37 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_mouse_hook_is_told_from_a_working_one() {
+        // Working: a swallowed press shows in the view alone, a press
+        // that passes shows in both, a release clears both.
+        let mut m = MissedButtons::new();
+        for (state, view) in [(0, 0), (0, 1), (0, 1), (0, 0), (1, 1), (1, 1), (0, 0), (0, 0)] {
+            assert!(!m.step(state, view), "{state} {view}");
+        }
+        // Dropped with the button up: the next press is never marked.
+        let mut m = MissedButtons::new();
+        assert!(!m.step(1, 0));
+        assert!(m.step(1, 0));
+        // Dropped with the button down: the release is never marked.
+        let mut m = MissedButtons::new();
+        assert!(!m.step(2, 2));
+        assert!(!m.step(0, 2));
+        assert!(m.step(0, 2));
+    }
+
+    #[test]
+    fn the_pad_search_reads_the_exe_then_the_port_s_libraries() {
+        let module = |base: usize, path: &str| (base, path.to_string());
+        let order = super::pad_search_order(vec![
+            module(1, "D:\\Port\\darner.exe"),
+            module(2, "C:\\Windows\\System32\\user32.dll"),
+            module(3, "D:\\Port\\SDL3.dll"),
+            module(4, "d:\\port\\darner_runtime.dll"),
+        ]);
+        assert_eq!(order.iter().map(|m| m.0).collect::<Vec<_>>(), [1, 4, 3]);
+    }
+
+    #[test]
     fn gameinput_buttons_map_both_ways() {
         // A, B, the D-pad, RB, L3 and R3 in GameInput's bits.
         assert_eq!(super::xinput_to_gi(PAD_MENU), 0x3BCC);
@@ -1914,9 +2173,10 @@ mod tests {
 
     #[test]
     fn open_menu_hides_r3_but_not_y_from_the_title() {
-        assert_eq!(PAD_MASK, PAD_MENU);
-        assert_ne!(PAD_MASK & PAD_R3, 0);
-        assert_eq!(PAD_MASK & PAD_Y, 0);
+        // Off the Horizon layout the mask is the menu's own.
+        assert_eq!(cptn_trainer_menu::input::open_mask() & !cptn_trainer_menu::input::PAD_LB, PAD_MENU);
+        assert_ne!(PAD_MENU & PAD_R3, 0);
+        assert_eq!(PAD_MENU & PAD_Y, 0);
     }
 
     /// A staged fake for the real `GetRawInputBuffer`: copies the bytes

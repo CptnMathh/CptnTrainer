@@ -45,7 +45,7 @@ static MODELS: OnceLock<Vec<Model>> = OnceLock::new();
 /// Every row in the bundled list, parsed once at startup.
 pub fn all() -> &'static [Model] {
     MODELS.get_or_init(|| {
-        include_str!("data/peds.txt")
+        include_str!(concat!(env!("OUT_DIR"), "/peds.txt"))
             .lines()
             .filter_map(|line| {
                 let line = line.trim();
@@ -76,7 +76,7 @@ pub fn find(key: u64) -> Option<&'static Model> {
 }
 
 mod npc_display {
-    include!("npc_display.inc");
+    include!(concat!(env!("OUT_DIR"), "/npc_display.inc"));
 }
 
 /// The proper character name for a model, when the community sites know
@@ -202,6 +202,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn bundled_model_names_have_unique_full_width_keys() {
         let models = all();
         assert_eq!(models.len(), 2496);
@@ -219,6 +220,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn each_model_filter_has_rows() {
         for category in PED_CATEGORIES.into_iter().chain(ANIMAL_CATEGORIES) {
             assert!(

@@ -145,6 +145,12 @@ fn is_error(line: &str) -> bool {
 /// cell count — a longer line would wrap and break the pinned header's
 /// scroll region, so it is cut with an ellipsis (0: no limit).
 fn show(line: &str, filter: usize, width: usize, out: &mut impl Write) {
+    // A session's mark shows under every filter.
+    if line.starts_with("=====") {
+        let cut: String = line.chars().take(if width > 2 { width - 1 } else { usize::MAX }).collect();
+        let _ = writeln!(out, "{BOLD}{cut}{RESET}");
+        return;
+    }
     let cat = classify(line);
     let index = match cat {
         Cat::Menu => 1,
@@ -329,6 +335,16 @@ pub fn run() -> i32 {
         std::collections::VecDeque::with_capacity(HISTORY);
     let mut chunk = [0u8; 8192];
     loop {
+        // The trainer cuts old sessions from the file at a start: read it
+        // over when it shrank under the reader.
+        if let Ok(at) = file.stream_position()
+            && file.metadata().is_ok_and(|m| m.len() < at)
+            && file.seek(SeekFrom::Start(0)).is_ok()
+        {
+            pending.clear();
+            history.clear();
+            repaint(filter, pinned, height, width, &path, &history, &mut out);
+        }
         // New bytes since the last read.
         match file.read(&mut chunk) {
             Ok(0) => {}

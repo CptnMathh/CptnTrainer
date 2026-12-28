@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The game side: finds the title's image, runs the boot (dormant until the player ped has
+//! settled), installs the hook, and holds the state the actions share.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -34,9 +37,9 @@
 
 mod actions;
 pub(crate) mod bodyshape;
+mod crashtrap;
 mod mem;
 mod metaped;
-pub(super) mod money;
 mod natives;
 mod pattern;
 mod pe;
@@ -47,20 +50,18 @@ mod sites;
 mod wallet;
 
 pub(crate) use actions::{
-    REGION_NAMES, SPEEDO_GEAR_DRIVE, WEATHER_LABELS, esp_marks, esp_state, extra_saves,
+    broken, frames, SPEEDO_GEAR_DRIVE, WEATHER_LABELS, esp_marks, esp_state, extra_saves,
     flush_npc_shape, flush_npc_shape_final, kept_toggles, menu_visibility, noclip_on, renamable,
     rename_slot, WEATHER_EXTRA, WEATHER_GROUPS,
-    restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo_colour,
+    drop_quarantined, restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo_colour,
     set_speedo_mode, set_speedo_refresh, set_speedo_style, set_speedo_text_colour, set_speedo_units,
-    slot_suffix, speedo, speedo_colour, speedo_mode, speedo_refresh, speedo_style,
+    heading, position, race_poll, race_toggle, slot_suffix, speedo, speedo_colour, speedo_mode, speedo_refresh, speedo_style,
     speedo_text_colour, speedo_units, trainer_cost, trainer_cost_regions, Speedo, weapon_catalog,
+    reset_vipose_for_reload,
 };
 
-/// The boot's outcome for the dormancy's wake: still looking, the game
-/// actions fully in, or conclusively failed (the module never appeared,
-/// or the pieces the actions need were not there). On failure the
-/// dormant overlay still wakes — a degraded trainer the player can open
-/// beats one that never answers.
+/// The boot's outcome: 0 while the title or the player is waited for (the
+/// menu stays shut), then the game actions fully in, or failed for good.
 static BOOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 const BOOT_READY: u8 = 1;
 const BOOT_FAILED: u8 = 2;
@@ -74,11 +75,18 @@ pub(crate) fn world_reached() -> bool {
     actions::world_reached()
 }
 
-/// Whether the game side's boot conclusively failed — the dormancy's
+/// Whether the game side's boot failed (so far) — the dormancy's
 /// wake of last resort: the interface comes up degraded rather than
 /// never.
 pub(crate) fn boot_failed() -> bool {
     BOOT.load(std::sync::atomic::Ordering::Relaxed) == BOOT_FAILED
+}
+
+/// Whether the menu stays shut: the game side is still waiting for the
+/// title or for the player. A boot that failed for good opens it, so the
+/// player is not left with a trainer that never answers.
+pub(crate) fn menu_locked() -> bool {
+    BOOT.load(std::sync::atomic::Ordering::Relaxed) == 0
 }
 
 /// The title module's base in this process, once the driver found it
@@ -326,9 +334,16 @@ pub(crate) fn hold_threads() -> HeldThreads {
     }
 }
 
+/// An executable at least this large carries the title itself. Since
+/// LarpMoreBetter links the game into `larp.exe` (about 180 MB mapped)
+/// there is no `*-image-*.dll` any more; the hosts that still load one are
+/// a few tens of MB.
+const GAME_EXE_MIN: usize = 96 * 1024 * 1024;
+
 /// The base of the title's module in this process: the largest of the
 /// `*-image-*.dll`s (the game's own executable; the others are its
-/// libraries), from a Toolhelp module snapshot.
+/// libraries), else the process's own executable when it is large enough
+/// to be the title ([`GAME_EXE_MIN`]). From a Toolhelp module snapshot.
 #[cfg(windows)]
 fn find_module() -> Option<usize> {
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -344,6 +359,9 @@ fn find_module() -> Option<usize> {
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
     let mut found = None;
+    // The snapshot lists the process's executable first.
+    let mut exe = None;
+    let mut first = true;
     // SAFETY: filled by the snapshot calls.
     unsafe {
         if Module32FirstW(snap, &mut entry) != 0 {
@@ -354,6 +372,18 @@ fn find_module() -> Option<usize> {
                     .position(|&c| c == 0)
                     .unwrap_or(entry.szModule.len());
                 let name = String::from_utf16_lossy(&entry.szModule[..len]).to_ascii_lowercase();
+                if std::mem::take(&mut first) && entry.modBaseSize as usize >= GAME_EXE_MIN {
+                    let plen = entry
+                        .szExePath
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExePath.len());
+                    exe = Some((
+                        entry.modBaseAddr as usize,
+                        entry.modBaseSize as usize,
+                        String::from_utf16_lossy(&entry.szExePath[..plen]),
+                    ));
+                }
                 // Any port's image: `*-image-*.dll`, `darner-image-*.dll`,
                 // `foxhound-image-*.dll`… the game's executable is always the
                 // largest of them.
@@ -381,6 +411,7 @@ fn find_module() -> Option<usize> {
         }
     }
     unsafe { CloseHandle(snap) };
+    let found = found.or(exe);
     #[cfg(windows)]
     if let Some((_, _, path)) = &found {
         *MODULE_PATH.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -401,6 +432,31 @@ fn title_image() -> Option<(usize, pe::Image)> {
 static WAIT_THREAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> =
     std::sync::Mutex::new(None);
 
+/// How long the title's module is looked for twice a second.
+#[cfg(windows)]
+const FAST_SEARCH: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The wait between two tries once something was not found.
+#[cfg(windows)]
+const RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Sleeps `pause` in short slices, so a shutdown never waits a whole
+/// minute for this thread. `false` when the trainer is quitting.
+#[cfg(windows)]
+fn pause_unless_quitting(pause: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + pause;
+    loop {
+        if actions::quit_requested() {
+            return false;
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_millis(250)));
+    }
+}
+
 /// Starts the game actions: a thread that waits for the title's module,
 /// finds the places of [`sites`], hooks the cheat update and starts the
 /// actions. Returns at once; everything after is logged to
@@ -417,14 +473,40 @@ pub fn start() {
         let spawned = std::thread::Builder::new()
             .name("CptnTrainer-game-actions".into())
             .spawn(|| {
-                // The module is mapped before the first frame; give the loader
-                // a moment, then look for up to two minutes.
-                for _ in 0..240 {
-                    if actions::quit_requested() {
-                        return;
-                    }
+                // The module is mapped before the first frame: look twice a
+                // second for two minutes, then once a minute for as long as
+                // the game runs — giving up would leave the cheats asleep
+                // for the whole session.
+                let started = std::time::Instant::now();
+                let mut late_tries = 0u32;
+                while !actions::quit_requested() {
                     if let Some((base, info)) = title_image() {
                         MODULE_BASE.store(base, std::sync::atomic::Ordering::Relaxed);
+                        // Nothing of the title is rewritten until the
+                        // player says they are in game: no delay or frame
+                        // count is right on every computer.
+                        // SAFETY: `base`/`info` describe the mapped image.
+                        if !unsafe { wait_for_activation(base, &info) } {
+                            return;
+                        }
+                        // The install happens once, so what the hook needs is
+                        // checked first, again every minute until it is there.
+                        let mut checks = 1u32;
+                        loop {
+                            // SAFETY: a read-only scan of the mapped image.
+                            let sites = unsafe { sites::find(base, &info) };
+                            let needed = [sites::Site::HookCall, sites::Site::CheatsUpdate, sites::Site::Defer];
+                            if needed.iter().all(|&site| sites.get(site).is_some()) {
+                                break;
+                            }
+                            log(&format!(
+                                "boot: the hook's places are not all there (check {checks}) — looking again in a minute"
+                            ));
+                            checks += 1;
+                            if !pause_unless_quitting(RETRY_EVERY) {
+                                return;
+                            }
+                        }
                         // SAFETY: `base` is the mapped image `info` was parsed
                         // from; `install` holds every other thread for its one
                         // patch to the title's code.
@@ -447,10 +529,19 @@ pub fn start() {
                         // demand, when the menu first asks about the money.
                         return;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let pause = if started.elapsed() < FAST_SEARCH {
+                        std::time::Duration::from_millis(500)
+                    } else {
+                        late_tries += 1;
+                        log(&format!(
+                            "the title's module was not found (try {late_tries}) — trying again in a minute"
+                        ));
+                        RETRY_EVERY
+                    };
+                    if !pause_unless_quitting(pause) {
+                        return;
+                    }
                 }
-                log("the title's module was not found");
-                BOOT.store(BOOT_FAILED, std::sync::atomic::Ordering::Relaxed);
             });
         match spawned {
             Ok(thread) => {
@@ -466,6 +557,97 @@ pub fn start() {
     }
     #[cfg(not(windows))]
     let _ = ();
+}
+
+static ACTIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long the same player ped must stand before the cheats wake on
+/// their own. A stability proof on the clock, not a frame count: any
+/// change of ped, or its absence, starts it over.
+#[cfg(windows)]
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// The player's "now" (the menu row; F8 does the same), ahead of the
+/// automatic wake.
+pub(crate) fn request_activation() {
+    ACTIVATE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the game side is asleep, waiting for the player.
+pub(crate) fn waiting_activation() -> bool {
+    WAITING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// F8 down, with the game in front.
+#[cfg(windows)]
+fn activation_key() -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F8};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut front = 0u32;
+    // SAFETY: plain window and key queries.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut front);
+        front == GetCurrentProcessId()
+            && (GetAsyncKeyState(i32::from(VK_F8)) < 0 || crate::knobs::ll_key(VK_F8 as u8))
+    }
+}
+
+/// Sleeps until the player ped has stood unchanged for [`SETTLE`], or the
+/// player asks for the cheats with a ped there (memory reads only).
+/// `false` when the trainer is quitting.
+///
+/// # Safety
+/// `base` is the mapped image `info` describes.
+#[cfg(windows)]
+unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    // SAFETY: a read-only scan of the image's code.
+    let mut place = unsafe { sites::find(base, info) }.get(sites::Site::PlayerPed);
+    let mut scanned = std::time::Instant::now();
+    if place.is_none() {
+        log("boot: the player ped's place was not found — looking again every minute (F8 wakes the cheats)");
+    }
+    log("boot: asleep — nothing of the game is touched until the player ped holds still");
+    WAITING.store(true, Relaxed);
+    let mut was_down = true;
+    let mut seen: Option<(u64, std::time::Instant)> = None;
+    loop {
+        if actions::quit_requested() {
+            return false;
+        }
+        let down = activation_key();
+        let pressed = down && !was_down;
+        was_down = down;
+        if place.is_none() && scanned.elapsed() >= RETRY_EVERY {
+            // SAFETY: as above, a read-only scan.
+            place = unsafe { sites::find(base, info) }.get(sites::Site::PlayerPed);
+            scanned = std::time::Instant::now();
+        }
+        let ped = place
+            .and_then(|at| mem::read_u64(base + at))
+            .filter(|&p| mem::plausible_ptr(p as usize));
+        seen = match (ped, seen) {
+            (Some(now), Some((before, since))) if now == before => Some((before, since)),
+            (Some(now), _) => Some((now, std::time::Instant::now())),
+            (None, _) => None,
+        };
+        let settled = seen.is_some_and(|(_, since)| since.elapsed() >= SETTLE);
+        let asked = ACTIVATE.swap(false, Relaxed) || pressed;
+        // Without a player-ped place there is nothing to watch: only the
+        // player's own request can wake the cheats.
+        if settled || (asked && (ped.is_some() || place.is_none())) {
+            WAITING.store(false, Relaxed);
+            log(if settled {
+                "boot: the player ped has settled — hooking now"
+            } else {
+                "boot: activation asked — hooking now"
+            });
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
 }
 
 /// The injected build's way out for the game actions: the queue stops, the
@@ -488,12 +670,17 @@ pub fn shutdown() -> bool {
     }
     #[cfg(windows)]
     unsafe {
+        actions::shutdown_vipose();
         // The script-thread hook first: restored after the drain (the
         // drain's own natives need it), before the cheat-update hook —
         // an unrestored one jumps into this module's empty space every
         // frame once unloaded.
         let scripts_clear = scriptthread::uninstall();
         let clean = sites::uninstall();
+        // The exception guard's handler lives in this module — leaving
+        // it installed past an unload is a dangling pointer in the
+        // chain, the next access violation a jump into nowhere.
+        vehguard::uninstall();
         // Entries the title's deferred queue still holds must find a
         // `ret`, not this module's code, once it is gone.
         actions::quiet_closures();
@@ -515,6 +702,8 @@ pub fn shutdown() -> bool {
         // The presence thread is this module's code too: it leaves
         // before the unload, or the unload does not happen.
         let presence_gone = crate::discord::stop();
+        // The crash trap's handler is this module's code as well.
+        crashtrap::uninstall();
         // A job still inside the module when it unmapped was the
         // uninject crash: staying loaded inert beats taking the game
         // down — the hooks are restored either way, so nothing of the

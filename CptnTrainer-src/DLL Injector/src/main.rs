@@ -72,6 +72,8 @@ use windows_sys::Win32::System::Console::{
 mod lang;
 mod logs;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod gui;
 
 /// The crash file's path, wide and NUL-ended, built once at startup.
@@ -250,6 +252,9 @@ const E_TARGET: &str = "INJ-02";
 const E_PICK: &str = "INJ-03";
 const E_LOADED: &str = "INJ-04";
 const E_OPEN: &str = "INJ-05";
+/// Added to INJ-05 only when the refusal is "access denied" and this
+/// process is not elevated: the one case a restart as admin can cure.
+const ADMIN_HINT: &str = "(the game may be running as Administrator — run CptnTrainer as Administrator)";
 const E_ALLOC: &str = "INJ-06";
 const E_WRITE: &str = "INJ-07";
 const E_LLL: &str = "INJ-08";
@@ -314,10 +319,11 @@ fn run() -> i32 {
         ));
         return 1;
     }
+    log_injection();
     match inject(pid, &dll) {
         Ok(()) => {
             println!("CptnTrainer.dll is in process {pid}.");
-            println!("In the game: F5 or RB + A on the pad opens the trainer.");
+            println!("In the game: F4 or Insert, or RB + A on the pad, opens the trainer.");
             println!("Its log: {}", log_path().display());
             log_line(&format!("injector: CptnTrainer.dll injected into process {pid}"));
             // Done: a successful injection closes the injector by
@@ -330,6 +336,23 @@ fn run() -> i32 {
             log_line(&format!("injector: injection into {pid} failed: {why}"));
             1
         }
+    }
+}
+
+/// Marks an injection in the log: the trainer, starting a session, takes the
+/// lines from here into it.
+fn log_injection() {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let path = log_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("===== CptnTrainer injection t={t} =====\n").as_bytes());
     }
 }
 
@@ -346,14 +369,15 @@ fn log_line(line: &str) {
     let s = t.as_secs();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(
-            f,
-            "{:02}:{:02}:{:02}.{:03} {line}",
+        // One write per line: pieces from two threads would interleave.
+        let text = format!(
+            "{:02}:{:02}:{:02}.{:03} {line}\n",
             s / 3600 % 24,
             s / 60 % 60,
             s % 60,
             t.subsec_millis()
         );
+        let _ = f.write_all(text.as_bytes());
     }
 }
 
@@ -371,15 +395,52 @@ static EMBEDDED_DLL: &[u8] =
 /// staged file: when the bytes are already there the path is reused
 /// without writing, and when they differ the DLL goes under a free
 /// `CptnTrainer-N.dll` name — LoadLibraryW takes any path.
+/// FNV-1a of bytes — the report's cheap fingerprint, so a stale copy
+/// beside the exe can never hide behind the embedded build silently.
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
 fn stage_dll() -> std::io::Result<PathBuf> {
+    // Elevated, the DLL ends up in an Administrator process: a file any
+    // program of the user could have swapped must never be that DLL.
+    #[cfg(windows)]
+    if is_elevated() {
+        println!("trainer dll: embedded ({:016x}); elevated, a dll beside the exe is ignored", fnv(EMBEDDED_DLL));
+        let dir = program_files()?.join("CptnTrainer");
+        return stage_into(&dir);
+    }
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "the exe has no folder")
     })?;
     let local = dir.join("CptnTrainer.dll");
     if local.is_file() {
+        // The beside copy wins by design — but say which one it is:
+        // a forgotten stale DLL was the classic "the update does
+        // nothing" trap, and the fingerprint settles it in one line.
+        let embedded = fnv(EMBEDDED_DLL);
+        match std::fs::read(&local) {
+            Ok(bytes) => {
+                let here = fnv(&bytes);
+                if here == embedded {
+                    println!("trainer dll: beside the exe, same as embedded ({here:016x})");
+                } else {
+                    println!(
+                        "trainer dll: BESIDE the exe wins ({here:016x}) — embedded is {embedded:016x}; delete the beside copy if this is not on purpose"
+                    );
+                }
+            }
+            Err(_) => println!("trainer dll: beside the exe (unreadable for the fingerprint)"),
+        }
         return Ok(local);
     }
+    println!("trainer dll: embedded ({:016x})", fnv(EMBEDDED_DLL));
     // The embedded bytes stage next to the log — injection and install
     // both need a real file for LoadLibraryW / the mods copy.
     let Some(logs) = log_path().parent().map(|p| p.to_path_buf()) else {
@@ -388,7 +449,32 @@ fn stage_dll() -> std::io::Result<PathBuf> {
             "the log has no folder",
         ));
     };
-    std::fs::create_dir_all(&logs)?;
+    stage_into(&logs)
+}
+
+/// The machine's Program Files, asked to the shell and not read from the
+/// environment, which the launching program controls.
+#[cfg(windows)]
+fn program_files() -> std::io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    // SAFETY: on success `raw` is a null-terminated string we free below.
+    unsafe {
+        let hr = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, std::ptr::null_mut(), &mut raw);
+        let path = (hr >= 0 && !raw.is_null()).then(|| {
+            let len = (0..).take_while(|&i| *raw.add(i) != 0).count();
+            PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(raw, len)))
+        });
+        CoTaskMemFree(raw as *const c_void);
+        path.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no Program Files folder"))
+    }
+}
+
+/// Writes the embedded DLL into `logs` (or reuses an identical copy).
+fn stage_into(logs: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(logs)?;
     let staged = logs.join("CptnTrainer.dll");
     // A copy already staged with the same bytes is reused without a
     // write — the file may be locked by a running game right now.
@@ -480,6 +566,7 @@ const FAVORITES: &[&str] = &[
     "vesper.exe",
     "larp.exe",
     "vodka.exe",
+    "tequila.exe",
     "game_scarlett_master.exe",
 ];
 
@@ -488,6 +575,7 @@ const FAVORITES: &[&str] = &[
 const EXCLUDED: &[&str] = &[
     "explorer.exe",
     "vodka-launcher.exe",
+    "tequila-launcher.exe",
     "Youtube Music.exe",
     "textinputhost.exe",
     "discord.exe",
@@ -803,7 +891,7 @@ fn read_key(input: HANDLE) -> Result<u16, String> {
 /// image module is not (yet) mapped or is named differently.
 fn is_game_exe(exe: &str) -> bool {
     let exe = exe.to_lowercase();
-    exe == "victory.exe"
+    FAVORITES.iter().any(|port| port.eq_ignore_ascii_case(&exe))
         || exe.contains("scarlett")
         || exe.contains("darner")
 }
@@ -909,7 +997,7 @@ fn trainer_elsewhere(pid: u32) -> Option<Proc> {
 fn has_trainer_module(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::OpenMutexW;
     const SYNCHRONIZE: u32 = 0x0010_0000;
-    let name: Vec<u16> = format!("Local\\CptnTrainer-running-{pid} ")
+    let name: Vec<u16> = format!("Local\\CptnTrainer-running-{pid}\0")
         .encode_utf16()
         .collect();
     // SAFETY: the name is a valid wide string; a null answer is the
@@ -922,6 +1010,56 @@ fn has_trainer_module(pid: u32) -> bool {
         CloseHandle(held);
     }
     true
+}
+
+
+/// Returns `true` when the injector process is running elevated (Administrator).
+#[cfg(windows)]
+pub(crate) fn is_elevated() -> bool {
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation: TOKEN_ELEVATION = std::mem::zeroed();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut c_void,
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Relaunches the current injector executable via UAC (`runas`).
+#[cfg(windows)]
+pub(crate) fn relaunch_as_admin() -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let exe_w = wide(&exe.to_string_lossy());
+    let verb_w = wide("runas");
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb_w.as_ptr(),
+            exe_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW(runas) failed ({})", ret as isize))
+    }
 }
 
 /// `LoadLibraryW` of `dll` into `pid`, the classic remote thread. Every
@@ -941,7 +1079,13 @@ fn inject(pid: u32, dll: &std::path::Path) -> Result<(), String> {
             pid,
         );
         if process.is_null() {
-            return Err(format!("[{E_OPEN}] OpenProcess: {}", std::io::Error::last_os_error()));
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(5) && !is_elevated() {
+                return Err(format!(
+                    "[{E_OPEN}] OpenProcess: {err} {ADMIN_HINT}"
+                ));
+            }
+            return Err(format!("[{E_OPEN}] OpenProcess: {err}"));
         }
         let size = path.len() * 2;
         let remote = VirtualAllocEx(
@@ -1168,7 +1312,8 @@ fn exe_carries_mods(path: &Path) -> bool {
     }
 }
 
-/// The runner exes in `dir` whose bytes carry the mods loader — the
+/// The runner files in `dir` whose bytes carry the mods loader: the exes,
+/// and the `*runtime*.dll` some ports keep their code in. The
 /// marker is a plain string in the binary, so scanning is enough. One
 /// shot at install time, streamed chunk by chunk.
 fn mods_carrying_exes(dir: &Path) -> Vec<String> {
@@ -1179,7 +1324,13 @@ fn mods_carrying_exes(dir: &Path) -> Vec<String> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("exe")) != Some(true) {
+        let extension = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+        let runtime_dll = extension.as_deref() == Some("dll")
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_lowercase().contains("runtime") && !n.to_lowercase().starts_with("vcruntime"));
+        if extension.as_deref() != Some("exe") && !runtime_dll {
             continue;
         }
         // A launcher is never the game: whatever it advertises, the
@@ -1441,6 +1592,35 @@ fn pe_export_names(bytes: &[u8]) -> Vec<String> {
     out
 }
 
+/// Takes our dll out of its place. A dll the game still holds cannot be
+/// deleted, but it can be renamed: the next start no longer loads it, and
+/// the renamed copy is deleted by a later install or uninstall.
+fn take_out(path: &Path) -> std::io::Result<()> {
+    if std::fs::remove_file(path).is_ok() {
+        return Ok(());
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".{stamp}{ASIDE}"));
+    std::fs::rename(path, aside)
+}
+
+const ASIDE: &str = ".cptn-old";
+
+/// Deletes the copies [`take_out`] left, once nothing holds them.
+fn sweep_aside(dir: &Path) {
+    for folder in [dir.to_path_buf(), dir.join(MODS_DIR)] {
+        let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().ends_with(ASIDE) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// Drops the trainer beside the exe as a proxy dll of `name`
 /// (`winmm.dll`, `version.dll`): a fresh copy where nothing is, an
 /// update over a copy of ours, nothing at all over a foreign mod's —
@@ -1454,6 +1634,10 @@ fn drop_proxy(dir: &Path, trainer_src: &Path, name: &str) -> String {
         );
     }
     let existed = proxy.is_file();
+    if existed {
+        // A dll the game still holds cannot be overwritten: move it aside.
+        let _ = take_out(&proxy);
+    }
     match std::fs::copy(trainer_src, &proxy) {
         Ok(_) if existed => format!("install: {name} proxy updated"),
         Ok(_) => format!("install: {name} proxy placed beside the exe"),
@@ -1461,13 +1645,35 @@ fn drop_proxy(dir: &Path, trainer_src: &Path, name: &str) -> String {
     }
 }
 
+/// Whether what is installed in `dir` differs from the trainer this
+/// injector carries (a dll beside the exe wins, as for an install).
+fn install_outdated(dir: &Path) -> bool {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::read(exe.parent()?.join(TRAINER_NAME)).ok());
+    let carried = fnv(beside.as_deref().unwrap_or(EMBEDDED_DLL));
+    let mods = dir.join(MODS_DIR).join(TRAINER_NAME);
+    let bin = dir.join("bin");
+    let outdated = [mods, dir.join("winmm.dll"), dir.join("version.dll")]
+        .iter()
+        .filter(|p| p.is_file() && is_our_dll(p))
+        .any(|p| std::fs::read(p).is_ok_and(|bytes| fnv(&bytes) != carried));
+    // Proxies in `bin` are left from an install that carried VISE: they clash
+    // with a VISE installed on its own, and an install takes them out.
+    outdated || ["winmm.dll", "version.dll"].iter().any(|n| bin.join(n).is_file() && is_our_dll(&bin.join(n)))
+}
+
+/// Whether `dir` holds an exe.
+fn has_exe(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+    })
+}
+
 fn install_in(dir: &Path) -> Result<String, String> {
-    let has_exe = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().any(|e| {
-            e.path().extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("exe")) == Some(true)
-        }))
-        .unwrap_or(false);
-    if !has_exe {
+    if !has_exe(dir) {
         return Err(crate::lang::tr().no_runner_exe.to_string());
     }
     let trainer_src = stage_dll().map_err(|e| e.to_string())?;
@@ -1482,6 +1688,10 @@ fn install_in(dir: &Path) -> Result<String, String> {
         return Err(format!(
             "a {TRAINER_NAME} that is not the trainer's is already in the mods folder — nothing was overwritten; move it aside first"
         ));
+    }
+    sweep_aside(dir);
+    if target.is_file() {
+        let _ = take_out(&target);
     }
     if let Err(e) = std::fs::copy(&trainer_src, &target) {
         return Err(format!("cannot copy {TRAINER_NAME}: {e}"));
@@ -1501,6 +1711,9 @@ fn install_in(dir: &Path) -> Result<String, String> {
     for name in ["winmm.dll", "version.dll"] {
         log_line(&drop_proxy(dir, &trainer_src, name));
     }
+    leave_vise_alone(dir);
+    restore_switched_off(dir);
+    set_vise_menu_aside(dir);
     remember_install_dir(dir);
     let carriers = mods_carrying_exes(dir);
     log_line(&format!(
@@ -1517,6 +1730,127 @@ fn install_in(dir: &Path) -> Result<String, String> {
     })
 }
 
+/// Takes out what an earlier trainer that carried VISE left in the game's
+/// folders: its proxies in `bin` and the VISE files it listed in
+/// `cptntrainer-vise.txt`. A VISE installed on its own (it brings
+/// `xinput1_4.dll`) is left exactly as it is; only our list goes then.
+/// Returns whether anything went and whether something is left.
+fn leave_vise_alone(dir: &Path) -> (bool, bool) {
+    let (mut gone, mut left) = (false, false);
+    let bin = dir.join("bin");
+    sweep_aside(&bin);
+    for name in ["winmm.dll", "version.dll"] {
+        let proxy = bin.join(name);
+        if proxy.is_file() && is_our_dll(&proxy) {
+            match take_out(&proxy) {
+                Ok(()) => gone = true,
+                Err(e) => {
+                    log_line(&format!("{}: {name} proxy could not be removed: {e}", bin.display()));
+                    left = true;
+                }
+            }
+        }
+    }
+    for game in [dir.to_path_buf(), bin] {
+        let (removed, stuck) = remove_vise(&game);
+        gone |= removed;
+        left |= stuck;
+    }
+    (gone, left)
+}
+
+/// Removes the VISE files listed in `cptntrainer-vise.txt`, then the list.
+fn remove_vise(game: &Path) -> (bool, bool) {
+    let list = game.join("cptntrainer-vise.txt");
+    let Ok(names) = std::fs::read_to_string(&list) else {
+        return (false, false);
+    };
+    let (mut gone, mut left) = (false, false);
+    let own_vise = game.join("xinput1_4.dll").is_file();
+    for name in names.lines().filter(|_| !own_vise) {
+        // The list sits in a folder anyone can write: nothing outside it.
+        let inside = Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        let path = game.join(name);
+        if !inside || !path.is_file() {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => gone = true,
+            Err(e) => {
+                log_line(&format!("{}: cannot remove {name}: {e}", game.display()));
+                left = true;
+            }
+        }
+    }
+    if !left {
+        let _ = std::fs::remove_file(&list);
+    }
+    (gone, left)
+}
+
+/// Puts back the mods an earlier trainer switched off, which it kept in
+/// `CptnTrainer-disabled`. A file that has a newer one in its place stays.
+fn restore_switched_off(dir: &Path) {
+    fn put_back(from: &Path, to: &Path) {
+        if !to.exists() {
+            if let Err(e) = std::fs::rename(from, to) {
+                log_line(&format!("mods: cannot put back {}: {e}", to.display()));
+            }
+        } else if from.is_dir() && to.is_dir() {
+            for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+                put_back(&entry.path(), &to.join(entry.file_name()));
+            }
+            // Goes only when everything in it went back.
+            let _ = std::fs::remove_dir(from);
+        }
+    }
+    for game in [dir.to_path_buf(), dir.join("bin")] {
+        let off = game.join("CptnTrainer-disabled");
+        if off.is_dir() {
+            put_back(&off, &game);
+        }
+    }
+}
+
+/// VISE's own menu is a second trainer and clashes with this one: it goes to
+/// `plugins/.disabled`, noted as moved by us. The DLL does the same at each
+/// start, for a VISE installed later.
+fn set_vise_menu_aside(dir: &Path) {
+    for game in [dir.to_path_buf(), dir.join("bin")] {
+        let from = game.join("plugins").join("vise-menu.asi");
+        if !from.is_file() {
+            continue;
+        }
+        let off = game.join("plugins").join(".disabled");
+        let moved = std::fs::create_dir_all(&off)
+            .and_then(|()| std::fs::write(off.join("vise-menu.asi.by-cptntrainer"), ""))
+            .and_then(|()| std::fs::rename(&from, off.join("vise-menu.asi")));
+        if let Err(e) = moved {
+            log_line(&format!("install: {}: vise-menu.asi could not be set aside: {e}", game.display()));
+        }
+    }
+}
+
+/// Brings back the VISE menu the trainer set aside, unless a newer one is
+/// already in its place.
+fn restore_vise_menu(dir: &Path) {
+    for game in [dir.to_path_buf(), dir.join("bin")] {
+        let plugins = game.join("plugins");
+        let note = plugins.join(".disabled").join("vise-menu.asi.by-cptntrainer");
+        if !note.is_file() {
+            continue;
+        }
+        let to = plugins.join("vise-menu.asi");
+        if !to.exists()
+            && let Err(e) = std::fs::rename(plugins.join(".disabled").join("vise-menu.asi"), &to)
+        {
+            log_line(&format!("uninstall: {}: vise-menu.asi could not be put back: {e}", game.display()));
+            continue;
+        }
+        let _ = std::fs::remove_file(note);
+    }
+}
+
 /// The uninstall: only the trainer's own files leave — other mods and
 /// the folders themselves stay — worked over every remembered folder,
 /// then the note goes. A foreign dll of any of the names is never
@@ -1527,19 +1861,21 @@ fn uninstall() -> Result<String, String> {
         return Err(crate::lang::tr().nothing_installed.to_string());
     }
     let mut gone = false;
+    let mut stuck = false;
     for dir in &dirs {
         let trainer_path = dir.join(MODS_DIR).join(TRAINER_NAME);
         // The mods copy only leaves when it is provably the trainer's —
         // a foreign file under the same name is nobody's to delete.
         if trainer_path.is_file() {
             if is_our_dll(&trainer_path) {
-                match std::fs::remove_file(&trainer_path) {
+                match take_out(&trainer_path) {
                     Ok(()) => gone = true,
                     Err(e) => log_line(&format!(
                         "uninstall: {}: cannot remove {TRAINER_NAME}: {e}",
                         dir.display()
                     )),
                 }
+                stuck |= trainer_path.is_file();
             } else {
                 log_line(&format!(
                     "uninstall: {}: {TRAINER_NAME} is not the trainer's — left in place",
@@ -1547,8 +1883,15 @@ fn uninstall() -> Result<String, String> {
                 ));
             }
         }
-        for name in ["winmm.dll", "version.dll"] {
-            let proxy = dir.join(name);
+        let (removed, left) = leave_vise_alone(dir);
+        gone |= removed;
+        stuck |= left;
+        restore_switched_off(dir);
+        restore_vise_menu(dir);
+        let beside = ["winmm.dll", "version.dll"]
+            .into_iter()
+            .map(|name| (name, dir.join(name)));
+        for (name, proxy) in beside {
             if !proxy.is_file() {
                 continue;
             }
@@ -1559,17 +1902,26 @@ fn uninstall() -> Result<String, String> {
                 ));
                 continue;
             }
-            match std::fs::remove_file(&proxy) {
+            match take_out(&proxy) {
                 Ok(()) => {
                     log_line(&format!("uninstall: {}: {name} proxy removed", dir.display()));
                     gone = true;
                 }
-                Err(e) => log_line(&format!(
-                    "uninstall: {}: {name} proxy could not be removed: {e}",
-                    dir.display()
-                )),
+                Err(e) => {
+                    stuck = true;
+                    log_line(&format!(
+                        "uninstall: {}: {name} proxy could not be removed: {e}",
+                        dir.display()
+                    ));
+                }
             }
         }
+        sweep_aside(dir);
+    }
+    // Something stayed: the folder is remembered so a second press can
+    // finish the job once the game is closed.
+    if stuck {
+        return Err(crate::lang::tr().close_game.to_string());
     }
     let _ = std::fs::remove_file(install_state_path());
     log_line(&format!(
@@ -1584,3 +1936,73 @@ fn uninstall() -> Result<String, String> {
     })
 }
 
+
+#[cfg(test)]
+mod vise_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_trainer_wrote_leaves_and_switched_off_mods_come_back() {
+        let base = std::env::temp_dir().join(format!("cptn-unvise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let game = base.join("bin");
+        let write = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        write(game.join("vise_core.dll"));
+        write(game.join("scripts").join("mine.luau"));
+        write(game.join("CptnTrainer-disabled").join("scripts").join("off.luau"));
+        write(base.join("outside"));
+        std::fs::write(game.join("cptntrainer-vise.txt"), "vise_core.dll\n../outside").unwrap();
+        assert_eq!(leave_vise_alone(&base), (true, false));
+        assert!(!game.join("vise_core.dll").exists());
+        assert!(!game.join("cptntrainer-vise.txt").exists());
+        assert!(game.join("scripts").join("mine.luau").exists());
+        assert!(base.join("outside").exists());
+
+        // A VISE installed on its own stays whole.
+        write(game.join("vise_core.dll"));
+        write(game.join("xinput1_4.dll"));
+        std::fs::write(game.join("cptntrainer-vise.txt"), "vise_core.dll").unwrap();
+        leave_vise_alone(&base);
+        assert!(game.join("vise_core.dll").exists());
+
+        restore_switched_off(&base);
+        assert!(game.join("scripts").join("off.luau").exists());
+        assert!(!game.join("CptnTrainer-disabled").exists());
+
+        let menu = game.join("plugins").join("vise-menu.asi");
+        write(menu.clone());
+        set_vise_menu_aside(&base);
+        assert!(!menu.exists());
+        restore_vise_menu(&base);
+        assert!(menu.is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn recognizes_tequila_game_and_excludes_tequila_launcher() {
+        assert!(favorite("tequila.exe"));
+        assert!(favorite("TEQUILA.EXE"));
+        assert!(is_game_exe("tequila.exe"));
+        assert!(is_game_exe("Tequila.exe"));
+        assert!(!excluded("tequila.exe"));
+
+        assert!(!favorite("tequila-launcher.exe"));
+        assert!(!is_game_exe("tequila-launcher.exe"));
+        assert!(excluded("tequila-launcher.exe"));
+        assert!(excluded("Tequila-Launcher.exe"));
+    }
+
+    #[test]
+    fn mods_carrying_exes_includes_tequila_and_skips_launcher() {
+        let base = std::env::temp_dir().join(format!("cptn-mods-tequila-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("tequila.exe"), b"stub\0LARP_MODS_DIR\0").unwrap();
+        std::fs::write(base.join("tequila-launcher.exe"), b"stub\0LARP_MODS_DIR\0").unwrap();
+        assert_eq!(mods_carrying_exes(&base), vec!["tequila.exe".to_string()]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

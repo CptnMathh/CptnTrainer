@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The settings file (TOML): where it and the log live, its schema version, and the atomic
+//! write-through every setting goes by.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -38,7 +41,7 @@ use std::sync::Mutex;
 
 use toml::Table;
 
-/// `%LOCALAPPDATA%\CptnTrainer\` — the trainer's whole folder. Under
+/// `%LOCALAPPDATA%\victory\CptnTrainer\` — the trainer's whole folder. Under
 /// `cargo test` a scratch folder instead: a test never reads — and never
 /// migrates — the player's real settings.
 #[cfg(not(test))]
@@ -122,9 +125,10 @@ impl Settings {
         if let Ok(text) = std::fs::read_to_string(&path) {
             match text.parse::<Table>() {
                 Ok(doc) => return Settings { doc },
-                Err(_) => {
+                Err(why) => {
                     let aside = path.with_file_name("CptnTrainer-Setting.corrupt.bak");
                     let _ = std::fs::rename(&path, &aside);
+                    crate::logfile::note("settings: ", &format!("the file does not read, set aside: {why}"));
                     return Settings::empty();
                 }
             }
@@ -303,7 +307,8 @@ impl Settings {
             return;
         }
         let tmp = path.with_file_name("CptnTrainer-Setting.toml.tmp");
-        if std::fs::write(&tmp, text).is_err() {
+        if let Err(why) = std::fs::write(&tmp, text) {
+            crate::logfile::note("settings: ", &format!("not saved: {why}"));
             return;
         }
         replace_file(&tmp, &path);
@@ -617,8 +622,10 @@ pub fn save_current() {
         );
         s.set("speedo.units", integer(crate::game::speedo_units() as i64));
         s.set("speedo.refresh", integer(crate::game::speedo_refresh() as i64));
-        let (esp_mode, esp_range) = crate::game::esp_state();
-        s.set("esp.mode", integer(esp_mode as i64));
+        let (_esp_mode, esp_range) = crate::game::esp_state();
+        // Session-only, by the owner's rule (2026-12-15): esp.mode is
+        // never written, never restored — the file is cleaned of it.
+        s.remove("esp.mode");
         s.set("esp.range", integer(esp_range as i64));
     }
     let look = crate::knobs::ui_look();
@@ -638,6 +645,7 @@ pub fn save_current() {
         integer((crate::knobs::preview_size() * 100.0) as i64),
     );
     s.set("menu.scale", float(crate::knobs::MENU_SCALE.get() as f64));
+    crate::knobs::keep_visual(&mut s);
     #[cfg(windows)]
     {
         // Only the black bars off-switch persists: the other cheats

@@ -6,6 +6,9 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! Reading input without the title's help: the real `GetAsyncKeyState`, XInput and Windows
+//! Gaming Input readers, and the focus and cursor queries.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -353,7 +356,8 @@ pub(crate) mod wgi {
                 return;
             }
             if SCAN_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
-                let packed = match scan_non_xinput() {
+                // A pass that panics reads as no pad; the next one scans again.
+                let packed = match std::panic::catch_unwind(scan_non_xinput).unwrap_or(None) {
                     Some((bits, touched)) => {
                         usize::from(bits)
                             | SCAN_PRESENT
@@ -534,10 +538,8 @@ impl Pads {
     /// `None` while no pad is connected.
     pub fn sticks(&mut self) -> Option<(f32, f32, f32, f32, f32, f32)> {
         let xi = self.xinput_sticks();
-        if crate::knobs::pad_backend() == 1 {
-            // The merger of the forced WinRT mode: both backends read,
-            // the stronger component wins — a resting pad never eats
-            // the input of the one in play.
+        let mode = crate::knobs::pad_backend();
+        if mode == 1 || (mode == 0 && (xi.is_none() || wgi::scan_snapshot().1)) {
             return match (xi, wgi::sticks()) {
                 (Some(a), Some(b)) => Some(wgi::merge_sticks(a, b)),
                 (a, None) => a,

@@ -1,3 +1,8 @@
+// Part of CptnTrainer - distributed under the GNU Affero General Public
+// License v3 with additional terms (LICENSE at the repository root). What
+// this file takes from another project keeps that project's license:
+// see THIRD_PARTY_NOTICES.md.
+
 // Generated from Kerosene's data/vehicle_parts.txt — the game's own mod slot
 // and part names, facts extracted from the game files (their tools/re/gen_vehicle_data.py,
 // build 1.0.2.1). Slots in the mod shop's group order; part names by hash.

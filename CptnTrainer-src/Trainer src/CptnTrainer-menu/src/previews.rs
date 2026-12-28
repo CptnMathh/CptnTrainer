@@ -6,6 +6,8 @@
 // See the LICENSE file at the repository root. This notice must not be
 // removed.
 
+//! The preview pictures packed in `previews.bin`, found by id.
+//!
 //! ============================================================================
 //! CptnTrainer
 //! Created by CptnMath
@@ -21,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::model::Id;
 
-static PACK: &[u8] = include_bytes!("previews.bin");
+static PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/previews.bin"));
 
 struct Entry {
     key: &'static str,
@@ -34,7 +36,7 @@ struct Entry {
 pub struct Picture {
     pub w: usize,
     pub h: usize,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<Vec<u8>>,
 }
 
 fn index() -> &'static [Entry] {
@@ -97,15 +99,19 @@ pub fn has(id: &str) -> bool {
     find(id).is_some()
 }
 
-/// Row `id`'s picture, inflated on first ask (the last one is kept).
+/// Pictures kept inflated: a page of the grid and some more.
+const KEPT: usize = 48;
+
+/// Row `id`'s picture, inflated on first ask (the last few are kept).
 pub fn get(id: Id) -> Option<Arc<Picture>> {
-    static LAST: Mutex<Option<(&'static str, Arc<Picture>)>> = Mutex::new(None);
+    static LAST: Mutex<Vec<(&'static str, Arc<Picture>)>> = Mutex::new(Vec::new());
     let e = find(id)?;
     let mut last = LAST.lock().unwrap_or_else(|x| x.into_inner());
-    if let Some((k, p)) = last.as_ref()
-        && *k == e.key
-    {
-        return Some(p.clone());
+    if let Some(i) = last.iter().position(|(k, _)| *k == e.key) {
+        let kept = last.remove(i);
+        let p = kept.1.clone();
+        last.push(kept);
+        return Some(p);
     }
     let (w, h) = (e.w as usize, e.h as usize);
     let mut rgba = vec![0u8; w * h * 4];
@@ -113,14 +119,18 @@ pub fn get(id: Id) -> Option<Arc<Picture>> {
     if rc != zlib_rs::ReturnCode::Ok || out.len() != w * h * 4 {
         return None;
     }
-    let p = Arc::new(Picture { w, h, rgba });
-    *last = Some((e.key, p.clone()));
+    let p = Arc::new(Picture { w, h, rgba: Arc::new(rgba) });
+    if last.len() >= KEPT {
+        last.remove(0);
+    }
+    last.push((e.key, p.clone()));
     Some(p)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg_attr(missing_private_data, ignore = "needs the private game data")]
     fn the_pack_reads_and_a_picture_inflates() {
         let idx = super::index();
         assert!(idx.len() > 200, "{}", idx.len());
