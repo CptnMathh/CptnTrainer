@@ -124,7 +124,7 @@ pub fn on() -> bool {
 }
 
 pub fn available() -> Result<(), String> {
-    if CLIENT_ID.is_empty() {
+    if cfg!(feature = "winmac-native") {
         Err("Discord Rich Presence is unavailable in the native Metal build.".into())
     } else {
         Ok(())
@@ -135,7 +135,7 @@ pub fn available() -> Result<(), String> {
 /// thread spawns; disabling clears the status at once (the pipe's close
 /// is Discord's signal to drop it).
 pub fn set_on(on: bool) {
-    if on && CLIENT_ID.is_empty() {
+    if on && cfg!(feature = "winmac-native") {
         crate::game::log("discord: Rich Presence is unavailable in the native Metal build");
         crate::knobs::show_notice("Discord Rich Presence is unavailable in the native Metal build.");
         return;
