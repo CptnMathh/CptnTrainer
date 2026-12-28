@@ -12,3 +12,5 @@
 *.ico binary
 *.rgb binary
 *.bin binary
+*.sh text eol=lf
+.githooks/* text eol=lf

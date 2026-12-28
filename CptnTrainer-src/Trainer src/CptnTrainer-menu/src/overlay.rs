@@ -151,6 +151,7 @@ impl Painter {
 
     /// The width of `text` at `size` units, in units, for a picture whose
     /// scale is `scale`: for the layouts that wrap their own lines.
+    #[cfg_attr(not(visuals), allow(dead_code))]
     pub(crate) fn width(&mut self, text: &str, size: f32, scale: f32) -> f32 {
         let scale = if scale.is_finite() { scale.clamp(0.25, 8.0) } else { 1.0 };
         let px = (size.clamp(MIN_SIZE, MAX_SIZE) * scale).round().max(6.0) as u32;

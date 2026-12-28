@@ -24,6 +24,8 @@ Menünün tamamını burada önizleyebilirsiniz; gerçek hayatta para vermediği
 
 </div>
 
+> **Yalnızca resmi sürümlerde:** Editör Modu ile Nexus ve Horizon görünümleri resmi ikili dosyaların parçasıdır. Bu depodan derlenen sürümde Old ve New görünümleri bulunur, Editör Modu yoktur.
+
 ## Tanıtım
 
 Aşağıdaki tüm ekranlar trainer'ın kendi menü koduyla, temsili bir arka plan üzerine çizilmiştir.
@@ -316,6 +318,8 @@ Ek seçenekler:
 - **Bu Aracın Parçaları** — modelin diğer sürümlerinin taşıdığı her parça (ışık barları, itme barları, servis kaplamaları…) slotun listesine otomatik katılır, herhangi bir parça gibi takılır.
 
 ### Editör Modu
+
+*Yalnızca resmi sürümlerde: bu depodan derlenen sürümde bulunmaz.*
 
 **Editör Modu** (`World → Editor Mode`): oyun motoru düzeninde tam bir sahne editörü; fare ve klavye (AZERTY veya QWERTY) ya da oyun kolu ile.
 

@@ -24,6 +24,8 @@ You can preview all the menu here, sorry it's doesnt give money in real life... 
 
 </div>
 
+> **Official builds only:** the Editor Mode and the Nexus and Horizon layouts are part of the official binaries. A build made from this repository has the Old and New layouts and no Editor Mode.
+
 ## Presentation
 
 Every screen below is drawn by the trainer's own menu code, on a stand-in backdrop.
@@ -156,7 +158,7 @@ Built-in tools:
 
 - **Search** — `Ctrl+F` searches every cheat, vehicle, weapon and place from anywhere.
 - **Favourites** — star any row with `H`, the pad's right-stick click or a middle mouse click: it leads its page and lands in the Favourites page, kept across sessions.
-- **Four layouts** — **Nexus** (the default: a large panel with a sidebar, preview pictures, catalogue grids, sliders and a detail card, fully usable with mouse, keyboard or pad), **Old** (the classic list), **Horizon** (no window: tabs across the screen, rows hung below the chosen one and a detail card, made for the pad — `LB`/`RB` or `PgUp`/`PgDn` change tab) and **New** (the PC panel). Pick one in `Settings → Menu look → Visual`.
+- **Four layouts** — **Nexus** (the default: a large panel with a sidebar, preview pictures, catalogue grids, sliders and a detail card, fully usable with mouse, keyboard or pad), **Old** (the classic list), **Horizon** (no window: tabs across the screen, rows hung below the chosen one and a detail card, made for the pad — `LB`/`RB` or `PgUp`/`PgDn` change tab) and **New** (the PC panel). Pick one in `Settings → Menu look → Visual`. *(Nexus and Horizon: official builds only.)*
 - **Deep customization** — colour themes, menu size, row density, opacity, banner, toggle style, and a picture-size slider (50–300%) with a live preview.
 - **High-definition pictures** — vehicles, weapons, NPC portraits and animals rendered from full-resolution sources, sharp even at large sizes.
 - **Ten languages** — the entire menu (pages, buttons, toggles, help texts, choice values) in English, French, Spanish, Turkish, Simplified Chinese, Traditional Chinese, German, Portuguese, Russian and Arabic. Icons never change with the language.
@@ -316,6 +318,8 @@ Found in `Vehicle → Mod Shop` — the port of Kerosene's research, driven thro
 - **Parts for This Vehicle** — every part the model's other versions carry (light bars, push bars, service liveries…) joins the slot's list automatically, fitted like any other part.
 
 ### Editor Mode
+
+*Official builds only: not in a build made from this repository.*
 
 **Editor Mode** (`World → Editor Mode`): a full scene editor laid out like a game engine's, driven by mouse and keyboard (AZERTY or QWERTY) or by a pad.
 

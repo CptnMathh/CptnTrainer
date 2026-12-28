@@ -24,6 +24,8 @@ Vous pouvez prévisualiser tout le menu ici — désolé, ça ne donne pas d'arg
 
 </div>
 
+> **Versions officielles uniquement :** le Mode Éditeur et les visuels Nexus et Horizon font partie des binaires officiels. Une compilation faite à partir de ce dépôt propose les visuels Old et New, sans Mode Éditeur.
+
 ## Présentation
 
 Tous les écrans ci-dessous sont dessinés par le code du menu du trainer, sur un fond de remplacement.
@@ -313,6 +315,8 @@ Dans `Véhicule → Atelier tuning` — le port de la recherche Kerosene, pilot�
 - **Pièces de ce véhicule** — chaque pièce des autres versions du modèle (rampe lumineuse, pare-buffle, livrées de service…) rejoint automatiquement la liste du slot, montée comme toute autre pièce.
 
 ### Mode Éditeur
+
+*Versions officielles uniquement : absent d'une compilation faite à partir de ce dépôt.*
 
 **Mode Éditeur** (`World → Editor Mode`) : un éditeur de scène complet, présenté comme celui d'un moteur de jeu, à la souris et au clavier (AZERTY ou QWERTY) ou à la manette.
 

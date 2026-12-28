@@ -250,6 +250,7 @@ enum Request {
         to: [f32; 3],
     },
     /// The way the player (the vehicle they sit in) faces, in degrees.
+    #[cfg_attr(not(editor), allow(dead_code))]
     Face {
         degrees: f32,
     },
@@ -1124,6 +1125,7 @@ struct ObjSpawnJob {
 /// One object to make: model, place, pitch/roll/yaw in radians, how it
 /// lands, and whether making it is a step to undo.
 #[derive(Clone, Copy)]
+#[cfg_attr(not(editor), allow(dead_code))]
 struct ObjSpec {
     key: u64,
     pos: [f32; 3],

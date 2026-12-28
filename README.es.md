@@ -24,6 +24,8 @@ Puedes previsualizar todo el menú aquí; perdón, no da dinero en la vida real.
 
 </div>
 
+> **Solo en las versiones oficiales:** el Modo Editor y los diseños Nexus y Horizon forman parte de los binarios oficiales. Una compilación hecha desde este repositorio tiene los diseños Old y New y no incluye el Modo Editor.
+
 ## Presentación
 
 Todas las pantallas están dibujadas por el propio código del menú, sobre un fondo de muestra.
@@ -313,6 +315,8 @@ En `Vehículo → Taller de tuning` — el port de la investigación de Kerosene
 - **Piezas de este vehículo** — cada pieza de las demás versiones del modelo (barras de luces, defensas, pinturas de servicio…) se une automáticamente a la lista del hueco, montada como cualquier otra pieza.
 
 ### Modo Editor
+
+*Solo en las versiones oficiales: no está en una compilación hecha desde este repositorio.*
 
 **Modo Editor** (`World → Editor Mode`): un editor de escenas completo, organizado como el de un motor de juego, con ratón y teclado (AZERTY o QWERTY) o con mando.
 

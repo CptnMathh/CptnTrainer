@@ -1390,7 +1390,7 @@ impl Menu {
     }
 
     /// A page opened straight, for the tests of the layouts.
-    #[cfg(test)]
+    #[cfg(all(test, visuals))]
     pub(crate) fn open_page(&mut self, page: usize) {
         self.enter(page);
     }
