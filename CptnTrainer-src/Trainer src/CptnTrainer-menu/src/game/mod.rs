@@ -53,7 +53,7 @@ pub(crate) use actions::{
     broken, frames, SPEEDO_GEAR_DRIVE, WEATHER_LABELS, esp_marks, esp_state, extra_saves,
     flush_npc_shape, flush_npc_shape_final, kept_toggles, menu_visibility, noclip_on, renamable,
     rename_slot, WEATHER_EXTRA, WEATHER_GROUPS,
-    drop_quarantined, restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo_colour,
+    drop_quarantined, kept_live, trainer_switched, restore_extras, restore_pos_slots, set_esp, set_kept_toggles, set_speedo_colour,
     set_speedo_mode, set_speedo_refresh, set_speedo_style, set_speedo_text_colour, set_speedo_units,
     heading, position, race_poll, race_toggle, slot_suffix, speedo, speedo_colour, speedo_mode, speedo_refresh, speedo_style,
     speedo_text_colour, speedo_units, trainer_cost, trainer_cost_regions, Speedo, weapon_catalog,

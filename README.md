@@ -262,7 +262,7 @@ Everything for your ride in one submenu:
 - **Car indestructible** — the all-in-one protection: while active, the vehicle is continuously repaired (bodywork, parts), cleaned (dirt, decals, wetness), kept at full engine/body/petrol health and re-flagged invincible every second — it genuinely stays factory-new, and it applies even to a vehicle you enter *after* turning it on.
 - **Remove tracker** — strips the anti-theft tracker from the car you are in or next to: it is yours to keep or sell.
 - **Unlock Top speed** — a simple ON/OFF: on multiplies the vehicle's top-speed cap by ten — effectively uncapped — applied continuously, so it follows you into every new vehicle; off restores the game's own cap in one pass.
-- **Speed boost** — acceleration multiplier with real choice: Off / x1.5 / x2 / x3 / x5, independent of the top-speed cap. Combine them your way: punchy but capped, or rocket ship.
+- **Speed boost** — acceleration multiplier with real choice: Off / x1.5 / x2 / x3 / x5 / x10 / x25 / x50, independent of the top-speed cap. Combine them your way: punchy but capped, or rocket ship.
 - **Nitro, Seatbelt, Infinite fuel, Tyres never burst**.
 - **Drift tyres & Drift Level** — arcade drift handling with a tunable intensity, for the vehicles that accept it.
 - **Bring nearest vehicle** — the closest vehicle within 60 m is moved in front of you, on its wheels.
@@ -304,7 +304,7 @@ Additional options:
 - **Traffic and pedestrian densities, as sliders** — from empty streets to double the usual crowds, in seven steps (None / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), instead of only on and off.
 - **Freeze traffic / freeze peds** — every vehicle (or pedestrian) around you is pinned where it is; your own vehicle, its passengers and your bodyguards are never frozen, and off lets everything go again.
 - **Adjustable gravity** — Normal, Low, Very low or None, for everything in the world (moon gravity stays as its own preset).
-- **Sea level** — the ocean itself raised or lowered in nine steps, from -50 m under the land to +120 m over the city, restored exactly when turned off.
+- **Sea level** — the ocean itself raised or lowered in nine steps, from -10 m to +40 m, restored exactly when turned off.
 - Moon gravity.
 - Reveal map.
 - Additional world options.

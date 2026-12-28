@@ -425,11 +425,13 @@ impl Surface {
     }
 }
 
-/// The surfaces: the menu, the mods' panels, the New PC pointer.
+/// The surfaces: the menu, the mods' panels, the New PC pointer, the
+/// message corner (over the menu, which may reach it).
 struct Overlay {
     menu: Surface,
     mods: Surface,
     pointer: Surface,
+    notes: Surface,
 }
 
 /// How long the game's window must have been there before the menu's
@@ -469,8 +471,9 @@ pub fn run() {
         let mut menu = Surface::new("CptnTrainer menu", true, false);
         let mut mods = Surface::new("CptnTrainer overlay", false, true);
         let mut pointer = Surface::new("CptnTrainer pointer", true, false);
-        if menu.is_none() || mods.is_none() || pointer.is_none() {
-            for surface in [&mut menu, &mut mods, &mut pointer]
+        let mut notes = Surface::new("CptnTrainer messages", true, true);
+        if menu.is_none() || mods.is_none() || pointer.is_none() || notes.is_none() {
+            for surface in [&mut menu, &mut mods, &mut pointer, &mut notes]
                 .into_iter()
                 .filter_map(Option::take)
             {
@@ -483,11 +486,12 @@ pub fn run() {
             log("the overlay's surfaces would not all build — the trainer stays asleep");
             return;
         }
-        // A failure returned above: the three are built.
-        let (menu, mods, pointer) = (
+        // A failure returned above: all four are built.
+        let (menu, mods, pointer, notes) = (
             menu.unwrap_or_else(|| unreachable!()),
             mods.unwrap_or_else(|| unreachable!()),
             pointer.unwrap_or_else(|| unreachable!()),
+            notes.unwrap_or_else(|| unreachable!()),
         );
         // Menu and pointer are topmost, so they are already above the
         // passive mods surface by z-order band; no cross-band ordering is
@@ -502,6 +506,7 @@ pub fn run() {
             menu,
             mods,
             pointer,
+            notes,
         };
         // The pointer's picture, made again when the menu's scale changes.
         let mut arrow: Option<(f32, Layers, i32)> = None;
@@ -547,6 +552,11 @@ pub fn run() {
                 }
                 std::thread::sleep(if pc_up { PC_TICK } else { TICK });
                 hooks::ll_watchdog();
+                // The game's window is gone while the process still runs: it
+                // is closing, it did not crash.
+                if game.hwnd.is_some_and(|hwnd| IsWindow(hwnd) == 0) {
+                    cptn_trainer_menu::crashguard::leaving();
+                }
                 if last_find.elapsed() >= FIND_EVERY {
                     last_find = Instant::now();
                     game.find();
@@ -609,7 +619,7 @@ pub fn run() {
                         } else {
                             WDA_NONE
                         };
-                        for surface in [&overlay.menu, &overlay.mods, &overlay.pointer] {
+                        for surface in [&overlay.menu, &overlay.mods, &overlay.pointer, &overlay.notes] {
                             SetWindowDisplayAffinity(surface.hwnd, affinity);
                         }
                         log(if scaling {
@@ -623,6 +633,7 @@ pub fn run() {
                     overlay.menu.hide();
                     overlay.mods.hide();
                     overlay.pointer.hide();
+                    overlay.notes.hide();
                     knobs::set_game_rect(None);
                     continue;
                 };
@@ -655,6 +666,7 @@ pub fn run() {
                     overlay.menu.hide();
                     overlay.mods.hide();
                     overlay.pointer.hide();
+                    overlay.notes.hide();
                     shot(game.hwnd, rect);
                 }
                 // The game's window alone is rendered: nothing to hide, so the
@@ -728,6 +740,7 @@ pub fn run() {
                         // Gone: the menu and the pointer are topmost again,
                         // the panels placed again below.
                         SetWindowPos(overlay.menu.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
+                        SetWindowPos(overlay.notes.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
                         SetWindowPos(overlay.pointer.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
                         last_z = Instant::now() - FIND_EVERY;
                     }
@@ -771,6 +784,17 @@ pub fn run() {
                 } else {
                     overlay.mods.hide();
                 }
+                // The message corner, a picture of its own.
+                let mut notes_now = false;
+                if work & knobs::NOTE_DRAW != 0
+                    && let Some(frame) = cptn_trainer_menu::overlay::notes_frame()
+                {
+                    let (x, y) = frame.origin.unwrap_or((0, 0));
+                    overlay.notes.present(&frame.layers, frame.version, (view.0 + x, view.1 + y));
+                    notes_now = true;
+                } else {
+                    overlay.notes.hide();
+                }
                 // Z-order, kept like fixed indexes: the menu on top of the
                 // panels' surface — the mods' window right under the menu's.
                 // Checked, not forced: `GW_HWNDPREV` answers the window above
@@ -790,6 +814,7 @@ pub fn run() {
                     if !cover.is_null() {
                         let shown = [
                             (overlay.pointer.hwnd, pointer_now),
+                            (overlay.notes.hwnd, notes_now),
                             (overlay.menu.hwnd, shown_now),
                             (overlay.mods.hwnd, mods_now),
                         ];
@@ -809,6 +834,16 @@ pub fn run() {
                         last_z = Instant::now() - FIND_EVERY;
                     }
                     last_order = Instant::now() - ORDER_EVERY;
+                }
+                // The messages stay over the menu and the panels.
+                // Moved only when one of those passed them.
+                if notes_now
+                    && !under_cover
+                    && order_due
+                    && ((shown_now && !is_above(overlay.notes.hwnd, overlay.menu.hwnd))
+                        || (mods_now && !is_above(overlay.notes.hwnd, overlay.mods.hwnd)))
+                {
+                    SetWindowPos(overlay.notes.hwnd, HWND_TOPMOST, 0, 0, 0, 0, KEEP);
                 }
                 // The editor's pointer stays over its panels.
                 if want && pointer_now && order_due {
@@ -901,6 +936,7 @@ pub fn run() {
             overlay.menu.hide();
             overlay.mods.hide();
             overlay.pointer.hide();
+            overlay.notes.hide();
             cptn_trainer_menu::spooner::close_menu_soon();
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -926,11 +962,13 @@ pub fn run() {
         DestroyWindow(overlay.menu.hwnd);
         DestroyWindow(overlay.mods.hwnd);
         DestroyWindow(overlay.pointer.hwnd);
+        DestroyWindow(overlay.notes.hwnd);
         // The GDI side too: the DCs and DIBs are the process's, not the
         // module's — unreleased they leak for the game's whole life.
         overlay.menu.destroy();
         overlay.mods.destroy();
         overlay.pointer.destroy();
+        overlay.notes.destroy();
         UnregisterClassW(CLASS.as_ptr(), GetModuleHandleW(std::ptr::null()));
         timeEndPeriod(1);
         if !clean || !slots_clean || !detours_clear {
@@ -958,6 +996,21 @@ unsafe fn next_visible_after(hwnd: HWND) -> HWND {
         at = GetWindow(at, GW_HWNDNEXT);
     }
     at
+}
+
+/// Whether `top` is somewhere above `hwnd` in the z-order.
+/// # Safety
+/// Plain window queries.
+unsafe fn is_above(top: HWND, hwnd: HWND) -> bool {
+    let mut at = GetWindow(hwnd, GW_HWNDPREV);
+    // Bounded: the order can change under a walk.
+    for _ in 0..2000 {
+        if at.is_null() || at == top {
+            break;
+        }
+        at = GetWindow(at, GW_HWNDPREV);
+    }
+    !at.is_null() && at == top
 }
 
 /// The nearest visible window above `hwnd` in the z-order, or null when

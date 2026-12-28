@@ -724,8 +724,12 @@ pub fn save_current() {
         // Only the black bars off-switch persists: the other cheats
         // (fast run, super strength, the skips, hiding the hud) are
         // session-only — no surprises at the next start.
-        s.set("kept.no_bars", boolean(crate::game::kept_toggles()[5]));
-        crate::game::extra_saves(&mut s);
+        // With the trainer's switch off the live values are all off: the
+        // file keeps what comes back with it.
+        if crate::game::kept_live() {
+            s.set("kept.no_bars", boolean(crate::game::kept_toggles()[5]));
+            crate::game::extra_saves(&mut s);
+        }
     }
     s.set("input.rec_fps", integer(crate::knobs::rec_fps() as i64));
     s.save();

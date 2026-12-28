@@ -15,7 +15,8 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::cell::Cell;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ struct State {
     /// The row written down, and when.
     armed: Option<(String, Instant)>,
     quarantine: BTreeSet<String>,
-    /// What the message at the next menu opening says.
+    /// The row the message at the next menu opening names.
     notice: Option<String>,
 }
 
@@ -77,20 +78,52 @@ pub fn boot() -> Option<String> {
     if s.quarantine.insert(culprit.clone()) {
         save(&s.quarantine);
     }
-    s.notice = Some(format!(
-        "Anti-crash: the game closed right after \"{culprit}\" — it will not be switched on by itself."
-    ));
+    s.notice = Some(culprit.clone());
     Some(culprit)
+}
+
+/// Who asks for a row on this thread right now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    Player,
+    /// The boot's restore of the pins: guarded, but its failures are
+    /// retried, not shown.
+    Restore,
+    /// The locked pins' keeper: the same values again and again, nothing a
+    /// crash could be blamed on.
+    Keeper,
+}
+
+thread_local! {
+    static ASKER: Cell<Asker> = const { Cell::new(Asker::Player) };
+}
+
+/// Runs `job` with its rows asked for by `who`.
+pub fn on_behalf<T>(who: Asker, job: impl FnOnce() -> T) -> T {
+    struct Back(Asker);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ASKER.with(|a| a.set(self.0));
+        }
+    }
+    let _back = Back(ASKER.with(|a| a.replace(who)));
+    job()
+}
+
+/// Whether the player asks, not one of the trainer's own rounds.
+pub fn by_player() -> bool {
+    ASKER.with(Cell::get) == Asker::Player
 }
 
 /// The player (or a pin) switches `id` on: written down until [`tick`]
 /// crosses it out.
 pub fn arm(id: &str) {
-    if harmless(id) {
+    if harmless(id) || ASKER.with(Cell::get) == Asker::Keeper {
         return;
     }
+    remember_path();
     let mut s = state();
-    let same = s.armed.as_ref().is_some_and(|(a, _)| a == id);
+    let same = ARMED.load(Ordering::Relaxed) && s.armed.as_ref().is_some_and(|(a, _)| a == id);
     s.armed = Some((id.to_owned(), Instant::now()));
     ARMED.store(true, Ordering::Relaxed);
     // A held arrow asks many times a second: one write is enough.
@@ -120,6 +153,51 @@ pub fn disarm() {
     let _ = std::fs::remove_file(last_file());
 }
 
+/// The note's path ready for [`leaving`], which may not allocate.
+static LAST_PATH: OnceLock<Vec<u16>> = OnceLock::new();
+
+fn remember_path() {
+    #[cfg(windows)]
+    LAST_PATH.get_or_init(|| {
+        use std::os::windows::ffi::OsStrExt;
+        last_file().as_os_str().encode_wide().chain(Some(0)).collect()
+    });
+}
+
+/// When the title last faulted, in the system's milliseconds; 0 never.
+static FAULT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn clock_ms() -> u64 {
+    #[cfg(windows)]
+    // SAFETY: takes nothing, answers a number.
+    return unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+    #[cfg(not(windows))]
+    0
+}
+
+/// A fault was seen on its way through: an end right after it is no clean one.
+pub fn faulted() {
+    FAULT_AT.store(clock_ms().max(1), Ordering::Relaxed);
+}
+
+/// The process ends on its own terms (the title's way out, not a crash):
+/// nothing to blame. Called while the process goes down, so it takes no
+/// lock and allocates nothing.
+pub fn leaving() {
+    let fault = FAULT_AT.load(Ordering::Relaxed);
+    if fault != 0 && clock_ms().saturating_sub(fault) < 15_000 {
+        return;
+    }
+    if !ARMED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(path) = LAST_PATH.get() {
+        // SAFETY: a null-terminated path that lives as long as the module.
+        unsafe { windows_sys::Win32::Storage::FileSystem::DeleteFileW(path.as_ptr()) };
+    }
+}
+
 /// Whether `id` must not be switched on by itself.
 pub fn quarantined(id: &str) -> bool {
     state().quarantine.contains(id)
@@ -142,7 +220,7 @@ pub fn clear() -> usize {
     n
 }
 
-/// The message owed to the player, once.
+/// The row the player is owed a message about, once.
 pub fn take_notice() -> Option<String> {
     state().notice.take()
 }
@@ -159,6 +237,13 @@ mod tests {
         forgive("sbx.gun");
         assert!(!quarantined("sbx.gun"));
         arm("menu.scale");
+        assert_eq!(boot(), None);
+        // The keeper's rounds are never blamed, a clean exit neither.
+        on_behalf(Asker::Keeper, || arm("gm.relationship"));
+        assert_eq!(boot(), None);
+        assert!(by_player());
+        arm("sbx.gun");
+        disarm();
         assert_eq!(boot(), None);
     }
 }

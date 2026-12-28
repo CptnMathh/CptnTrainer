@@ -43,7 +43,9 @@ world has streamed its prop in (`game/actions.rs`, "props of the map").
   pads (`poll.rs`, `input.rs`), moves the menu (`model.rs`), polls the Emote
   Wheel and the Editor Mode, and builds draw lists (`overlay::Cmd`) that
   `paint.rs` / `overlay.rs` turn into pictures. `src/overlay.rs` (DLL side)
-  shows them over the game's window.
+  shows them over the game's window. Everything the trainer says goes through
+  `toast.rs`: one stack of cards in the bottom right corner, in a small window
+  of its own over the menu.
 * **The title's script thread** (`game/scriptthread.rs`). A hook on a native
   every script calls lets our code run there: this is where natives are called.
   `game/actions.rs` keeps jobs for it (editor, race, scene loading, vehicles,
@@ -114,8 +116,8 @@ or by `Z`; `holdkey.rs` tells a short press (the game's) from a long one.
   Editor Mode and races, emotes, weapons, requests to the title thread), one
   area per change, built after each, with the shared statics moved with the
   functions that use them.
-* `CptnTrainer-menu/src/emotewheel.rs` is about 4,000 lines and holds six things: asset
-  packs, audio, the favourites store, the Locker, the wheel (input and drawing)
-  and the download bar. It should become `emotewheel/` with one file for each.
+* `CptnTrainer-menu/src/emotewheel.rs` is about 4,000 lines and holds five things: asset
+  packs, audio, the favourites store, the Locker and the wheel (input and
+  drawing). It should become `emotewheel/` with one file for each.
 * Two local branches (`pr33-review`, `pr41-review`) are review leftovers.
 * `docs/images/emotes/` shows the previous look of the Emote Wheel.

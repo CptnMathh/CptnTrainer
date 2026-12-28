@@ -88,6 +88,7 @@ pub mod spots;
 #[cfg_attr(not(editor), path = "public/thumbs.rs")]
 pub mod thumbs;
 pub mod sysinfo;
+pub mod toast;
 pub mod tree;
 mod vector;
 pub mod vehicles;

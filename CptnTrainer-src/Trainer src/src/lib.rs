@@ -63,6 +63,7 @@ use windows_sys::core::BOOL;
 /// What `DllMain` is told.
 #[cfg(not(feature = "winmac-native"))]
 const DLL_PROCESS_ATTACH: u32 = 1;
+const DLL_PROCESS_DETACH: u32 = 0;
 
 /// The per-process guard mutex's handle, kept so the unload can close
 /// it *before* `FreeLibraryAndExitThread` — a call that never returns,
@@ -109,8 +110,13 @@ fn host_is_launcher() -> bool {
 pub unsafe extern "system" fn DllMain(
     _instance: HINSTANCE,
     reason: u32,
-    _reserved: *mut std::ffi::c_void,
+    reserved: *mut std::ffi::c_void,
 ) -> BOOL {
+    // The process ends (a non-null `reserved`), by ExitProcess: the title
+    // closed, it did not crash. One file is deleted, nothing else is safe.
+    if reason == DLL_PROCESS_DETACH && !reserved.is_null() {
+        cptn_trainer_menu::crashguard::leaving();
+    }
     if reason == DLL_PROCESS_ATTACH {
         // Nothing that touches the loader may run here: the winmm face
         // resolves its forwards lazily on their first call, outside the

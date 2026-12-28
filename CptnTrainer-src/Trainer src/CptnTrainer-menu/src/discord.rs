@@ -143,7 +143,7 @@ pub fn available() -> Result<(), String> {
 pub fn set_on(on: bool) {
     if on && cfg!(feature = "winmac-native") {
         crate::game::log("discord: Rich Presence is unavailable in the native Metal build");
-        crate::knobs::show_notice("Discord Rich Presence is unavailable in the native Metal build.");
+        crate::knobs::show_error("Discord Rich Presence is unavailable in the native Metal build.");
         return;
     }
     // The session clock starts here: the boot's settings load calls

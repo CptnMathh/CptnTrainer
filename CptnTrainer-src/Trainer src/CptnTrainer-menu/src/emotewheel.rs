@@ -666,8 +666,6 @@ pub fn clear_active_from_game() {
 
 pub fn any_overlay_active() -> bool {
     LOCKER_OPEN.load(Ordering::Relaxed)
-        || pack_overlay_active()
-        || MISSING_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < MISSING_SHOWN)
         || (WHEEL_ENABLED.load(Ordering::Relaxed)
             && (WHEEL_OPEN.load(Ordering::Relaxed)
                 || ACTIVE_EMOTE.load(Ordering::Relaxed) >= 0
@@ -984,10 +982,6 @@ static FULL_PACK_STATE: AtomicU32 = AtomicU32::new(PACK_IDLE);
 /// Set once the full pack has been unpacked in this session (the file
 /// `emote_icons_fn.bin` says it for the next ones).
 static FULL_PACK_DONE: AtomicBool = AtomicBool::new(false);
-/// When a pick had no files behind it: the hint shows a few seconds.
-static MISSING_AT: Mutex<Option<Instant>> = Mutex::new(None);
-/// How long that hint stays on screen.
-const MISSING_SHOWN: Duration = Duration::from_secs(5);
 static PACK_BYTES: AtomicU64 = AtomicU64::new(0);
 static PACK_TOTAL: AtomicU64 = AtomicU64::new(0);
 /// When the last download ended (done or failed): its bar stays up a few
@@ -1000,7 +994,7 @@ const PACK_RESULT_SHOWN: Duration = Duration::from_secs(5);
 
 /// Whether the download's bar is on screen: while it runs, and a moment
 /// after it ends. The trainer's menu need not be open.
-pub fn pack_overlay_active() -> bool {
+fn pack_overlay_active() -> bool {
     match FULL_PACK_STATE.load(Ordering::Relaxed) {
         PACK_DOWNLOADING | PACK_EXTRACTING => true,
         PACK_INSTALLED | PACK_FAILED => PACK_ENDED_AT
@@ -1276,149 +1270,30 @@ pub(crate) fn content_length(head: &str) -> Option<u64> {
         .next_back()
 }
 
-/// The hint of an emote that is not installed, bottom centre: where the
-/// pack is. Shown a few seconds after the pick.
-fn draw_missing_hint(cmds: &mut Vec<Cmd>, vw: f32, vh: f32) {
-    let s = wheelgfx::scale(vh);
-    let msg = crate::lang::tr("Emote not installed - trainer menu: Fun > Emote Wheel > Get Full Pack");
-    let sz = (13.0 * s).max(11.0);
-    let tw = msg.chars().count() as f32 * sz * 0.56;
-    let w = tw + 36.0 * s;
-    let h = 32.0 * s;
-    let x = vw * 0.5 - w * 0.5;
-    let y = vh - 90.0 * s - h;
-    cmds.push(Cmd::RoundRect {
-        x,
-        y,
-        w,
-        h,
-        radius: 4.0 * s,
-        colour: [16, 18, 24, 220],
-    });
-    cmds.push(Cmd::Rect {
-        x,
-        y: y + 6.0 * s,
-        w: 3.0 * s,
-        h: h - 12.0 * s,
-        colour: [246, 200, 82, 255],
-    });
-    cmds.push(Cmd::Text {
-        x: x + 18.0 * s,
-        y: y + (h - sz) * 0.5 - 1.0,
-        text: msg.to_owned(),
-        size: sz,
-        colour: [255, 255, 255, 255],
-    });
-}
-
-/// The download's bar, bottom right: the pack's name and the share done
-/// above a track (a sliding stretch while it unpacks), then the result.
-fn draw_pack_progress(cmds: &mut Vec<Cmd>, vw: f32, vh: f32) {
-    let state = FULL_PACK_STATE.load(Ordering::Relaxed);
-    let s = wheelgfx::scale(vh);
-    let w = 340.0 * s;
-    let h = 62.0 * s;
-    let x = vw - 28.0 * s - w;
-    let y = vh - 28.0 * s - h;
+/// The download's card for the message corner: how far it is, then how it
+/// ended, for a moment. The trainer's menu need not be open.
+pub fn pack_card() -> Option<crate::toast::Card> {
+    use crate::toast::{ORANGE, PINK, RED, TEAL, Track};
+    if !pack_overlay_active() {
+        return None;
+    }
     let lang = crate::lang::tr;
-    let got = PACK_BYTES.load(Ordering::Relaxed);
-    let total = PACK_TOTAL.load(Ordering::Relaxed).max(1);
-    let (title, share, note, accent): (&str, f32, String, Colour) = match state {
+    let (title, track, note, accent) = match FULL_PACK_STATE.load(Ordering::Relaxed) {
         PACK_DOWNLOADING => {
-            let share = (got as f32 / total as f32).clamp(0.0, 0.99);
+            let got = PACK_BYTES.load(Ordering::Relaxed);
+            let total = PACK_TOTAL.load(Ordering::Relaxed).max(1);
             (
                 lang("Downloading emotes pack"),
-                share,
+                Track::Percent((got as f32 / total as f32).clamp(0.0, 0.99)),
                 format!("{} / {} MB", got >> 20, total >> 20),
-                [255, 62, 150, 255],
+                PINK,
             )
         }
-        PACK_EXTRACTING => (lang("Extracting emotes pack"), -1.0, String::new(), [255, 150, 52, 255]),
-        PACK_INSTALLED => (lang("Emotes pack installed"), 1.0, String::new(), [64, 224, 208, 255]),
-        _ => (lang("Emotes pack download failed"), 0.0, String::new(), [255, 96, 96, 255]),
+        PACK_EXTRACTING => (lang("Extracting emotes pack"), Track::Slide, String::new(), ORANGE),
+        PACK_INSTALLED => (lang("Emotes pack installed"), Track::Percent(1.0), String::new(), TEAL),
+        _ => (lang("Emotes pack download failed"), Track::Percent(0.0), String::new(), RED),
     };
-    cmds.push(Cmd::RoundRect {
-        x,
-        y,
-        w,
-        h,
-        radius: 4.0 * s,
-        colour: [16, 18, 24, 218],
-    });
-    cmds.push(Cmd::Rect {
-        x,
-        y: y + 8.0 * s,
-        w: 3.0 * s,
-        h: h - 16.0 * s,
-        colour: accent,
-    });
-    let tsz = (12.5 * s).max(11.0);
-    cmds.push(Cmd::Text {
-        x: x + 16.0 * s,
-        y: y + 10.0 * s,
-        text: title.to_uppercase(),
-        size: tsz,
-        colour: [255, 255, 255, 255],
-    });
-    let pct = if share >= 0.0 {
-        format!("{}%", (share * 100.0).round() as u32)
-    } else {
-        String::new()
-    };
-    let pw = pct.chars().count() as f32 * tsz * 0.56;
-    cmds.push(Cmd::Text {
-        x: x + w - 14.0 * s - pw,
-        y: y + 10.0 * s,
-        text: pct,
-        size: tsz,
-        colour: [255, 244, 236, 255],
-    });
-    let tx = x + 16.0 * s;
-    let tw = w - 30.0 * s;
-    let ty = y + 34.0 * s;
-    let th = 6.0 * s;
-    cmds.push(Cmd::Rect {
-        x: tx,
-        y: ty,
-        w: tw,
-        h: th,
-        colour: [255, 255, 255, 40],
-    });
-    if share >= 0.0 {
-        if share > 0.0 {
-            cmds.push(Cmd::Rect {
-                x: tx,
-                y: ty,
-                w: tw * share,
-                h: th,
-                colour: accent,
-            });
-        }
-    } else {
-        // Unpacking has no count: a stretch slides along the track.
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let phase = (ms % 1400) as f32 / 1400.0;
-        let seg = tw * 0.3;
-        let at = (tw - seg) * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos());
-        cmds.push(Cmd::Rect {
-            x: tx + at,
-            y: ty,
-            w: seg,
-            h: th,
-            colour: accent,
-        });
-    }
-    if !note.is_empty() {
-        cmds.push(Cmd::Text {
-            x: tx,
-            y: y + 44.0 * s,
-            text: note,
-            size: (11.0 * s).max(10.0),
-            colour: [200, 190, 220, 230],
-        });
-    }
+    Some(crate::toast::Card { title: title.to_owned(), body: String::new(), accent, track, note })
 }
 
 pub fn scenario_for_slug(slug: &str) -> Option<u32> {
@@ -1514,7 +1389,9 @@ pub fn trigger_emote(index: usize) {
     // An emote whose files are not here (the pack is not in yet) plays
     // nothing; a hint says where the pack is.
     if !emote_ready(index) {
-        *MISSING_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        crate::knobs::show_error(crate::lang::tr(
+            "Emote not installed - trainer menu: Fun > Emote Wheel > Get Full Pack",
+        ));
         return;
     }
     ACTIVE_EMOTE.store(index as i32, Ordering::Relaxed);
@@ -2998,22 +2875,9 @@ pub fn tick_input(
     audio_tick();
 }
 
-/// Pushes the pack download's progress bar, the Emote Wheel or the Emotes
-/// Locker draw commands into `cmds`.
+/// Pushes the Emote Wheel or the Emotes Locker draw commands into `cmds`.
 pub fn draw_hud(cmds: &mut Vec<Cmd>) {
     let show_mouse = !INPUT_IS_PAD.load(Ordering::Relaxed);
-    if pack_overlay_active() {
-        let (vw, vh) = virtual_size();
-        draw_pack_progress(cmds, vw, vh);
-    }
-    if MISSING_AT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some_and(|t| t.elapsed() < MISSING_SHOWN)
-    {
-        let (vw, vh) = virtual_size();
-        draw_missing_hint(cmds, vw, vh);
-    }
     if LOCKER_OPEN.load(Ordering::Relaxed) {
         let (vw, vh) = virtual_size();
         let (_, fav_set) = favorites_snapshot();

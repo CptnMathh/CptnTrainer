@@ -29,10 +29,23 @@ pub fn take_close_menu() -> bool {
     false
 }
 pub fn status(_text: &'static str) {}
+pub fn refuse(text: &'static str) {
+    refused(crate::lang::tr(text).to_owned());
+}
+pub fn refused(text: String) {
+    crate::logfile::note("objects: ", &text);
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Error, text);
+}
 pub fn note(text: String) {
     crate::logfile::note("objects: ", &text);
 }
 pub fn hud(_cmds: &mut Vec<Cmd>, _wide: f32) {}
+pub fn cards() -> Vec<crate::toast::Card> {
+    Vec::new()
+}
+pub fn corner(wide: f32) -> (f32, f32) {
+    (wide, 1080.0)
+}
 pub fn current_scene() -> String {
     String::new()
 }

@@ -253,7 +253,7 @@ Todo para tu montura en un submenú:
 - **Coche indestructible** — la protección todo en uno: mientras está activo, el vehículo se repara continuamente (carrocería, piezas), se limpia (suciedad, calcomanías, humedad), se mantiene con la salud de motor/carrocería/gasolina al completo y se remarca como invencible cada segundo — de verdad se queda como recién salido de fábrica, y se aplica incluso a un vehículo al que entras *después* de activarlo.
 - **Quitar rastreador** — quita el rastreador antirrobo del coche en el que estás o junto a ti: es tuyo para quedarlo o venderlo.
 - **Desbloquear velocidad punta** — un simple ON/OFF: ON multiplica por diez el límite de velocidad punta — sin límite en la práctica — aplicado continuamente, así que te sigue a cada vehículo nuevo; OFF restaura el límite propio del juego en una pasada.
-- **Impulso de velocidad** — multiplicador de aceleración con elección real: Off / x1.5 / x2 / x3 / x5, independiente del límite de velocidad. Combínalos a tu manera: contundente pero limitado, o cohete.
+- **Impulso de velocidad** — multiplicador de aceleración con elección real: Off / x1.5 / x2 / x3 / x5 / x10 / x25 / x50, independiente del límite de velocidad. Combínalos a tu manera: contundente pero limitado, o cohete.
 - **Nitro, Cinturón, Combustible infinito, Neumáticos que nunca revientan**.
 - **Neumáticos de drift y nivel de drift** — comportamiento de drift arcade con intensidad ajustable, para los vehículos que lo aceptan.
 - **Traer el vehículo más cercano** — el vehículo más cercano en 60 m se mueve frente a ti, sobre sus ruedas.
@@ -297,7 +297,7 @@ Opciones adicionales:
 - **Densidades de tráfico y peatones, en deslizadores** — de calles vacías al doble de la gente habitual, en siete pasos (Nada / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), en vez de solo encendido y apagado.
 - **Congelar tráfico / congelar peatones** — cada vehículo (o peatón) a tu alrededor queda clavado donde está; tu vehículo, sus pasajeros y tus guardaespaldas nunca se congelan, y apagar lo suelta todo.
 - **Gravedad ajustable** — Normal, Baja, Muy baja o Nula, para todo el mundo (la gravedad lunar sigue como preset aparte).
-- **Nivel del mar** — el propio océano subido o bajado en nueve pasos, de -50 m bajo la tierra a +120 m sobre la ciudad, restaurado exactamente al apagar.
+- **Nivel del mar** — el propio océano subido o bajado en nueve pasos, de -10 m a +40 m, restaurado exactamente al apagar.
 - Gravedad lunar.
 - Revelar mapa.
 - Opciones de mundo adicionales.

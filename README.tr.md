@@ -258,7 +258,7 @@ Aracınız için her şey tek bir alt menüde:
 - **Yıkılmaz araç** — hepsi bir arada koruma: etkinken araç sürekli onarılır (kaporta, parçalar), temizlenir (kir, çıkartmalar, ıslaklık), motor/gövde/benzin sağlığı tam tutulur ve her saniye yeniden yenilmez olarak işaretlenir — gerçekten fabrika çıkışı gibi kalır ve açtıktan *sonra* bindiğiniz araca bile uygulanır.
 - **Takip cihazını kaldır** — içinde veya yanında bulunduğunuz arabadan hırsızlık önleme takip cihazını söker: arabayı tutmak veya satmak size kalmış.
 - **Azami hızı aç** — basit bir AÇIK/KAPALI: açıkken aracın azami hız sınırını on katına çıkarır — fiilen sınırsız — sürekli uygulanır, yani her yeni araca sizi takip eder; kapalıyken oyunun kendi sınırını tek seferde geri yükler.
-- **Hız artışı** — gerçek seçenekli ivme çarpanı: Kapalı / x1.5 / x2 / x3 / x5, azami hız sınırından bağımsız. Dilediğiniz gibi birleştirin: etkili ama sınırlı veya roket gibi.
+- **Hız artışı** — gerçek seçenekli ivme çarpanı: Kapalı / x1.5 / x2 / x3 / x5 / x10 / x25 / x50, azami hız sınırından bağımsız. Dilediğiniz gibi birleştirin: etkili ama sınırlı veya roket gibi.
 - **Nitro, Emniyet kemeri, Sınırsız yakıt, Lastikler asla patlamaz**.
 - **Drift lastikleri ve Drift seviyesi** — ayarlanabilir şiddette, destekleyen araçlar için arcade drift sürüşü.
 - **En yakın aracı getir** — 60 m içindeki en yakın araç, tekerlekleri üzerinde, önünüze taşınır.
@@ -300,7 +300,7 @@ Ek seçenekler:
 - **Trafik ve yaya yoğunlukları, kaydırıcılarla** — boş sokaklardan kalabalığın iki katına, yedi adımda (Yok / x0.25 / x0.5 / x0.75 / Normal / x1.5 / x2), sadece açık kapalı yerine.
 - **Trafiği dondur / yayaları dondur** — çevrenizdeki her araç (ya da yaya) olduğu yere sabitlenir; kendi aracınız, yolcuları ve korumalarınız asla donmaz, kapalı her şeyi serbest bırakır.
 - **Ayarlanabilir yerçekimi** — Normal, Düşük, Çok düşük ya da Yok, her şey için (ay yerçekimi kendi hazır ayarı olarak kalır).
-- **Deniz seviyesi** — okyanusun kendisi dokuz adımda yükseltilip alçaltılır, karadan -50 m altına ya da şehrin +120 m üstüne, kapatınca aynen geri yüklenir.
+- **Deniz seviyesi** — okyanusun kendisi dokuz adımda yükseltilip alçaltılır, -10 m ile +40 m arasında, kapatınca aynen geri yüklenir.
 - Ay yerçekimi.
 - Haritayı aç.
 - Ek dünya seçenekleri.

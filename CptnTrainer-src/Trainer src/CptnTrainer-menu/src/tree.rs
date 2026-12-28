@@ -357,7 +357,7 @@ const DENSITIES: [&str; 2] = ["Compact", "Comfortable"];
 /// together — an Xbox pad answers through the first, a DualSense, a
 /// DualShock 4 or a Switch Pro through the second, no switching needed.
 /// The other two choices force one backend each.
-const PAD_INPUTS: [&str; 3] = ["Automatic", "DualSens Controller", "Xbox Controller"];
+const PAD_INPUTS: [&str; 3] = ["Automatic", "DualSense Controller", "Xbox Controller"];
 /// The criminal status choice's names (the CE table's modes).
 const CRIM_MODES: [&str; 5] = [
     "Natural",
@@ -402,6 +402,27 @@ fn variant_item(v: &crate::vehicles::Vehicle, _prefix: &str, _n: usize) -> Item 
 /// title's own guesses; tell me which file a model under and it moves).
 fn car_class(name: &str) -> &'static str {
     let n = name.to_lowercase();
+    // The models the name parts below file wrongly, or not at all.
+    const EXACT: &[(&str, &[&str])] = &[
+        (
+            "City cars",
+            &["futo", "schafters", "schafter3", "asterope2", "intruder", "feroci", "meritlx", "raiden"],
+        ),
+        ("SUVs", &["gresleyxt", "jubilee", "aleutian", "reblagts"]),
+        ("Off-road", &["bandito", "swamp", "guardiantx2", "marshall"]),
+        ("Muscle", &["buffalo", "buffalo6", "stallion", "hustler"]),
+        ("Supercars", &["cheetah2", "zorrusso", "furia"]),
+        (
+            "Race cars",
+            &[
+                "sentinelclassic2", "penumbra", "penumbraff", "vstr", "paragon", "sugoi", "fr36",
+                "carbonizzare", "drafter", "growler", "cypher",
+            ],
+        ),
+    ];
+    if let Some((class, _)) = EXACT.iter().find(|(_, models)| models.contains(&n.as_str())) {
+        return class;
+    }
     const HAS: &[(&str, &str)] = &[
         // Off-road first: these names also say "truck" or "suv".
         ("bfin", "Off-road"),
@@ -437,7 +458,6 @@ fn car_class(name: &str) -> &'static str {
         ("rocoto", "SUVs"),
         ("rumpo", "SUVs"),
         ("sadler", "SUVs"),
-        ("schafter", "SUVs"),
         ("solar", "SUVs"),
         ("warrener", "SUVs"),
         ("baller", "SUVs"),
@@ -451,7 +471,6 @@ fn car_class(name: &str) -> &'static str {
         ("draugur", "SUVs"),
         ("jefferies", "SUVs"),
         ("tahoma", "SUVs"),
-        ("futo", "SUVs"),
         ("mesa", "SUVs"),
         // Supercars first: the fastest names win over "sports".
         ("osiris", "Supercars"),
@@ -632,7 +651,7 @@ fn bike_class(v: &crate::vehicles::Vehicle) -> &'static str {
 fn moto_class(v: &crate::vehicles::Vehicle) -> &'static str {
     let m = v.model.to_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
-    if has(&["enduro", "cliffhanger", "sanchez", "manchez", "avarus"]) {
+    if has(&["enduro", "cliffhanger", "sanchez", "manchez"]) {
         "Off-road"
     } else if has(&[
         "alvinov1",
@@ -658,6 +677,7 @@ fn moto_class(v: &crate::vehicles::Vehicle) -> &'static str {
         "chiron",
         "peyote",
         "sandstorm",
+        "avarus",
     ]) {
         "Cruisers"
     } else {
@@ -763,10 +783,15 @@ fn spot_items(which: &str, spots: &[crate::spots::Spot], prefix: &str) -> Vec<It
         .enumerate()
         .map(|(i, spot)| {
             let n = i + 1;
+            // Many spots share a name (the cards' own, one for every WAiNK
+            // spot): their number tells them apart.
+            let name = if which == "wand" { "WAiNK" } else { spot.name.as_str() };
+            let shared = spots.iter().filter(|other| other.name == spot.name).count() > 1;
+            let label = if shared { format!("{name} #{n}") } else { name.to_owned() };
             Item::new(
                 leak(format!("{prefix}.{n}")),
-                leak(spot.name.clone()),
-                leak(format!("Teleport to {which} spot {n}.")),
+                leak(label),
+                leak(format!("Teleport to spot {n}.")),
                 Kind::Action,
             )
         })
@@ -2023,7 +2048,7 @@ pub fn pages() -> Vec<Page> {
             toggle(
                 "world.clear_area_loop",
                 "Clear area continuously",
-                "Keeps the area around you empty: the sweep runs twice a second at the radius below.",
+                "Keeps the area around you empty: the sweep runs twice a second at the radius set in Clear area.",
             ),
             toggle("world.no_peds", "No pedestrians", "Empty pavements."),
             toggle("world.no_traffic", "No traffic", "No ambient, random or parked vehicles."),
@@ -3189,7 +3214,7 @@ pub fn pages() -> Vec<Page> {
             action(
                 "fun.emote_download_pack",
                 "Download Full Emotes Pack (1,391)",
-                "Download & install 1,276+ extended Fortnite emotes, MP3 music & HD Locker icons (~631 MiB) from VEmotesPack.",
+                "Adds 1,276 Fortnite emotes to the built-in ones, 1,391 in all, with their music and HD icons (~631 MiB, from VEmotesPack).",
             ),
             toggle(
                 "fun.emote_music",
@@ -3291,6 +3316,17 @@ fn translate_built(id: &str, help: &'static str) -> &'static str {
             "Spawns {what} with its special configuration.",
             &[("what", what.to_owned())],
         ));
+    }
+    if let Some(model) =
+        help.strip_prefix("Asks the title's spawn for \"").and_then(|h| h.strip_suffix("\"."))
+    {
+        return leak(crate::lang::trf(
+            "Asks the title's spawn for \"{model}\".",
+            &[("model", model.to_owned())],
+        ));
+    }
+    if let Some(n) = help.strip_prefix("Teleport to spot ").and_then(|h| h.strip_suffix('.')) {
+        return leak(crate::lang::trf("Teleport to spot {n}.", &[("n", n.to_owned())]));
     }
     crate::lang::tr(help)
 }
@@ -3554,22 +3590,22 @@ impl Backend for CptnTrainer {
             ("settings.trainer", Value::Bool(on)) => {
                 crate::set_trainer(on);
                 return Ok(Some(
-                    if on {
+                    crate::lang::tr(if on {
                         "Trainer actions on."
                     } else {
                         "Trainer actions off; every cheat item is disabled until it is on again."
-                    }
+                    })
                     .into(),
                 ));
             }
             ("misc.record", Value::Bool(on)) => {
                 knobs::RECORD.set(on)?;
                 return Ok(Some(
-                    if on {
+                    crate::lang::tr(if on {
                         "Recording — switch off to save."
                     } else {
                         "Recording saved beside the screenshots."
-                    }
+                    })
                     .into(),
                 ));
             }
@@ -3627,9 +3663,9 @@ impl Backend for CptnTrainer {
                 return Ok(Some(crate::lang::trf("Saving {}", &[("", path.display().to_string())])));
             }
             ("settings.about", _) => {
-                return Ok(Some(format!(
+                return Ok(Some(crate::lang::trf(
                     "CptnTrainer Release-V{} - Still in development - https://github.com/CptnMathh/CptnTrainer",
-                    env!("CARGO_PKG_VERSION")
+                    &[("", env!("CARGO_PKG_VERSION").into())],
                 )));
             }
             ("settings.open_cache", _) => {
@@ -3660,6 +3696,16 @@ impl Backend for CptnTrainer {
 
     fn wake(&self, id: Id) {
         self.game.wake(id);
+    }
+
+    fn answers_in_english(&self, id: Id) -> bool {
+        // Everything `set` hands to the game's side; the rest answers for
+        // itself, and so do the keypad codes.
+        id == "menu.slowmo" || !["menu.", "settings.", "display.sharpen", "display.details", "display.trainer_perf",
+          "misc.record", "misc.fps_cap", "misc.screenshot", "vshop.", "mod.", "code.", "go.",
+          "spooner."]
+            .iter()
+            .any(|p| id.starts_with(p))
     }
 
     fn confirm(&self, id: Id) -> bool {
@@ -3786,6 +3832,26 @@ fn open_for_user(path: &std::path::Path) -> Result<Option<String>, String> {
 
 /// The local time as `YYYYMMDD-HHMMSS-mmm`, from the system clock (UTC: the
 /// standard library has no time zones; good enough to order files).
+fn stamp() -> String {
+    let t = local_time();
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+    )
+}
+
+/// The PC's own clock, as the player reads it.
+#[cfg(windows)]
+fn local_time() -> windows_sys::Win32::Foundation::SYSTEMTIME {
+    // SAFETY: plain numbers, all zeroes are fine; the call fills them.
+    unsafe {
+        let mut t = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        t
+    }
+}
+
+#[cfg(not(windows))]
 fn stamp() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3954,7 +4020,7 @@ mod tests {
         let v = m.view(&b);
         assert_eq!(v.caption, "PLAYER");
         assert!(!v.rows[0].enabled);
-        assert!(v.footer_warns && v.footer.contains("natives"));
+        assert!(v.footer_warns && v.footer.starts_with("Not available yet"), "{}", v.footer);
         m.handle(Input::Select, &mut b);
         assert!(m.view(&b).footer.starts_with("Not available yet"));
     }
@@ -4168,6 +4234,22 @@ mod tests {
         m.handle(Input::Select, &mut b); // Save screenshot
         assert!(m.view(&b).footer_warns);
         assert_eq!(knobs::work() & knobs::SHOT, 0, "nothing was asked for");
+    }
+
+    #[test]
+    fn the_models_the_audit_found_misfiled_are_in_their_class() {
+        assert_eq!(car_class("futo"), "City cars");
+        assert_eq!(car_class("schafter3"), "City cars");
+        assert_eq!(car_class("cheetah2"), "Supercars");
+        assert_eq!(car_class("cavalcade3"), "SUVs");
+    }
+
+    #[test]
+    fn spots_that_share_a_name_are_numbered() {
+        let spot = |name: &str| crate::spots::Spot { name: name.into(), at: [0.0; 3] };
+        let rows = spot_items("card", &[spot("Gold"), spot("Portal"), spot("Gold")], "t");
+        let labels: Vec<_> = rows.iter().map(|r| r.label).collect();
+        assert_eq!(labels, ["Gold #1", "Portal", "Gold #3"]);
     }
 
     #[test]

@@ -488,32 +488,51 @@ struct Current {
     from: Option<(Vec<Cmd>, u32)>,
 }
 
-static CURRENT: Mutex<Current> = Mutex::new(Current {
-    version: 0,
-    painted: None,
-    from: None,
-});
+static CURRENT: Mutex<Current> = Mutex::new(Current::NONE);
+/// The message corner's own picture: it goes over the menu, the rest under.
+static NOTES: Mutex<Current> = Mutex::new(Current::NONE);
+
+impl Current {
+    const NONE: Current = Current { version: 0, painted: None, from: None };
+
+    fn frame(&self) -> Option<Frame> {
+        let (layers, origin) = self.painted.clone()?;
+        Some(Frame { version: self.version, layers, origin: Some(origin) })
+    }
+}
+
 static PAINTER: Mutex<Option<Painter>> = Mutex::new(None);
 
 /// Sets what the overlay shows from the next present on: `cmds` (an empty
 /// list: nothing). Called by the mods' thread once a frame, and only paints
 /// when the list or the picture's height changed.
 pub fn publish(cmds: &[Cmd]) {
-    publish_with(cmds, height(), || system_fonts());
+    publish_with(&CURRENT, knobs::LUA_DRAW, cmds, height(), || system_fonts());
 }
 
-fn publish_with(cmds: &[Cmd], height: u32, source: impl FnOnce() -> Box<dyn FontSource + Send>) {
+/// [`publish`] for the message corner, a picture of its own.
+pub fn publish_notes(cmds: &[Cmd]) {
+    publish_with(&NOTES, knobs::NOTE_DRAW, cmds, height(), || system_fonts());
+}
+
+fn publish_with(
+    to: &Mutex<Current>,
+    bit: u32,
+    cmds: &[Cmd],
+    height: u32,
+    source: impl FnOnce() -> Box<dyn FontSource + Send>,
+) {
     // The painter's lock is held throughout: one list at a time. The
     // picture's own lock is not held while painting, or the window's thread
     // would wait for it in `frame`.
     let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
-    let current = || CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    let current = || to.lock().unwrap_or_else(|e| e.into_inner());
     if cmds.is_empty() {
         let mut now = current();
         if now.painted.take().is_some() || now.from.take().is_some() {
             now.version += 1;
         }
-        knobs::set_work(knobs::LUA_DRAW, false);
+        knobs::set_work(bit, false);
         return;
     }
     let cmds = &cmds[..cmds.len().min(MAX_COMMANDS)];
@@ -538,19 +557,19 @@ fn publish_with(cmds: &[Cmd], height: u32, source: impl FnOnce() -> Box<dyn Font
     now.version += 1;
     let seen = painted.is_some();
     now.painted = painted;
-    knobs::set_work(knobs::LUA_DRAW, seen);
+    knobs::set_work(bit, seen);
 }
 
 /// What a present draws for the mods, while `knobs::work()` says
 /// [`knobs::LUA_DRAW`].
 pub fn frame() -> Option<Frame> {
-    let now = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    let (layers, origin) = now.painted.clone()?;
-    Some(Frame {
-        version: now.version,
-        layers,
-        origin: Some(origin),
-    })
+    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).frame()
+}
+
+/// The message corner's picture, while `knobs::work()` says
+/// [`knobs::NOTE_DRAW`].
+pub fn notes_frame() -> Option<Frame> {
+    NOTES.lock().unwrap_or_else(|e| e.into_inner()).frame()
 }
 
 #[cfg(test)]
@@ -708,21 +727,21 @@ mod tests {
     #[test]
     fn publishing_sets_the_work_bit_and_an_unchanged_list_is_not_painted_again() {
         let _one = knobs::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        publish_with(&[], 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &[], 1080, || Box::new(Dots));
         assert_eq!(knobs::work() & knobs::LUA_DRAW, 0);
         assert!(frame().is_none());
         let cmds = [rect(4.0, 4.0, 40.0, 10.0)];
-        publish_with(&cmds, 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &cmds, 1080, || Box::new(Dots));
         assert_eq!(knobs::work() & knobs::LUA_DRAW, knobs::LUA_DRAW);
         let first = frame().unwrap();
         assert_eq!(first.origin, Some((4, 4)));
-        publish_with(&cmds, 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &cmds, 1080, || Box::new(Dots));
         assert_eq!(frame().unwrap().version, first.version);
-        publish_with(&cmds, 540, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &cmds, 540, || Box::new(Dots));
         let second = frame().unwrap();
         assert!(second.version > first.version);
         assert_eq!(second.layers.width, 20);
-        publish_with(&[], 1080, || Box::new(Dots));
+        publish_with(&CURRENT, knobs::LUA_DRAW, &[], 1080, || Box::new(Dots));
         assert_eq!(knobs::work() & knobs::LUA_DRAW, 0);
         assert!(frame().is_none());
     }

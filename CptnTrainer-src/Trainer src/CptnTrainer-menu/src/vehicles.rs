@@ -1304,12 +1304,12 @@ pub const VEHICLES: &[Vehicle] = &[
     Vehicle {
         kind: "Trucks, vans & utility",
         model: "bus2_dmg",
-        name: "bus2_dmg",
+        name: "Bus (damaged)",
     },
     Vehicle {
         kind: "Trucks, vans & utility",
         model: "bus2_frag",
-        name: "bus2_frag",
+        name: "Bus (wreck)",
     },
     Vehicle {
         kind: "Trucks, vans & utility",
@@ -1574,12 +1574,12 @@ pub const VEHICLES: &[Vehicle] = &[
     Vehicle {
         kind: "Other",
         model: "trailerbaggage1",
-        name: "Baggage Trailer (trailerbaggage1)",
+        name: "Baggage Trailer 1",
     },
     Vehicle {
         kind: "Other",
         model: "trailerbaggage2",
-        name: "Baggage Trailer (trailerbaggage2)",
+        name: "Baggage Trailer 2",
     },
     Vehicle {
         kind: "Other",
@@ -1589,27 +1589,27 @@ pub const VEHICLES: &[Vehicle] = &[
     Vehicle {
         kind: "Other",
         model: "trailerboats1",
-        name: "Boat Trailer (trailerboats1)",
+        name: "Boat Trailer 1",
     },
     Vehicle {
         kind: "Other",
         model: "trailerboats2",
-        name: "Boat Trailer (trailerboats2)",
+        name: "Boat Trailer 2",
     },
     Vehicle {
         kind: "Other",
         model: "trailerboats3",
-        name: "Boat Trailer (trailerboats3)",
+        name: "Boat Trailer 3",
     },
     Vehicle {
         kind: "Other",
         model: "trailerboats4",
-        name: "Boat Trailer (trailerboats4)",
+        name: "Boat Trailer 4",
     },
     Vehicle {
         kind: "Other",
         model: "trailerboats5",
-        name: "Boat Trailer (trailerboats5)",
+        name: "Boat Trailer 5",
     },
     Vehicle {
         kind: "Other",
@@ -1659,67 +1659,67 @@ pub const VEHICLES: &[Vehicle] = &[
     Vehicle {
         kind: "Other",
         model: "trailerbox",
-        name: "Trailer (trailerbox)",
+        name: "Box Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailercar",
-        name: "Trailer (trailercar)",
+        name: "Car Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailerfood",
-        name: "Trailer (trailerfood)",
+        name: "Food Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailerfuel",
-        name: "Trailer (trailerfuel)",
+        name: "Fuel Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailergenerator",
-        name: "Trailer (trailergenerator)",
+        name: "Generator Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailerjetfuel",
-        name: "Trailer (trailerjetfuel)",
+        name: "Jet Fuel Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailerlivestock",
-        name: "Trailer (trailerlivestock)",
+        name: "Livestock Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailermotorbike",
-        name: "Trailer (trailermotorbike)",
+        name: "Motorbike Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailersmall",
-        name: "Trailer (trailersmall)",
+        name: "Small Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailersmoker",
-        name: "Trailer (trailersmoker)",
+        name: "Smoker Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "trailertip",
-        name: "Trailer (trailertip)",
+        name: "Tipper Trailer",
     },
     Vehicle {
         kind: "Other",
         model: "traileruld1",
-        name: "Trailer (traileruld1)",
+        name: "Air Cargo Trailer 1",
     },
     Vehicle {
         kind: "Other",
         model: "traileruld2",
-        name: "Trailer (traileruld2)",
+        name: "Air Cargo Trailer 2",
     },
     Vehicle {
         kind: "Other",

@@ -34,7 +34,10 @@ fn private_data() {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 println!("cargo:warning=private data file missing: {source} (built with an empty one)");
-                println!("cargo::rustc-cfg=missing_private_data");
+                // The Discord id only names the presence: no test needs it.
+                if !source.ends_with("discord-app.id") {
+                    println!("cargo::rustc-cfg=missing_private_data");
+                }
                 empty.as_bytes().to_vec()
             }
             Err(e) => panic!("cannot read {source}: {e}"),

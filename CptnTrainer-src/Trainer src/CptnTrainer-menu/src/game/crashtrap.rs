@@ -105,6 +105,7 @@ unsafe extern "system" fn trap(info: *mut EXCEPTION_POINTERS) -> i32 {
         if super::vehguard::armed() {
             return EXCEPTION_CONTINUE_SEARCH as i32;
         }
+        crate::crashguard::faulted();
         // The pose engine's own `__except` blocks recover some faults too,
         // after this handler has seen them: a single report could be one of
         // those and hide the real one. A few are kept, one per place.

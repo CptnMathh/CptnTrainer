@@ -100,7 +100,6 @@ const OLD_CAPTION: Colour = [255, 205, 120, 255];
 const OLD_ROW: Colour = [14, 17, 24, 205];
 const OLD_GRAD: [[u8; 3]; 3] = [[104, 36, 168], [198, 70, 160], [255, 166, 64]];
 const OLD_DIM_DARK: Colour = [128, 132, 140, 255];
-const OLD_NOTICE: Colour = [240, 160, 60, 255];
 const OLD_HELP: Colour = [0, 0, 0, 205];
 const OLD_WARN: Colour = [255, 192, 84, 255];
 const OLD_BG: Colour = [10, 11, 15, 235];
@@ -1098,21 +1097,17 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
         );
 
         // The section's caption and the page counter on its band.
-        let (cap, cnt, note) = if discord {
-            (accent, p_dim, accent)
+        let (cap, cnt) = if discord {
+            (accent, p_dim)
         } else if dark {
-            (OLD_CAPTION, WHITE, OLD_NOTICE)
+            (OLD_CAPTION, WHITE)
         } else {
-            (ACCENT, INK_DIM, ACCENT)
+            (ACCENT, INK_DIM)
         };
         let by = baseline(&fonts.bold, header, subtitle);
         c.text(&fonts.bold, pad, by, &view.caption, cap);
         let cw = fonts.bold.measure(&view.counter);
         c.text(&fonts.bold, width - pad - cw, by, &view.counter, cnt);
-        if let Some(notice) = &view.notice {
-            let nw = fonts.bold.measure(notice);
-            c.text(&fonts.bold, (width - nw) / 2, by, notice, note);
-        }
         for (i, r) in view.rows.iter().enumerate() {
             let top = rows_top + i as i32 * row;
             let y = baseline(&fonts.body, top, row);
@@ -1137,7 +1132,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                     );
                     c.rr_outline(bx0, by0, bx1, by1, rad, px(2.0).max(1) as f32, oline);
                 }
-                if r.label.eq_ignore_ascii_case("clear area") {
+                if r.id == "world.clear_area" {
                     warn_icon(
                         c,
                         px(10.0) as f32,
@@ -1202,7 +1197,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
                     c.fill(0, top, width, top + row, OLD_ROW);
                 }
                 c.fill(0, top + row - 1, width, top + row, [255, 255, 255, 12]);
-                if r.label.eq_ignore_ascii_case("clear area") {
+                if r.id == "world.clear_area" {
                     warn_icon(
                         c,
                         px(10.0) as f32,
@@ -1284,7 +1279,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             );
             // A hairline keeps the rows apart — faint on both grounds.
             c.fill(0, top + row - 1, width, top + row, [0, 0, 0, 14]);
-            if r.label.eq_ignore_ascii_case("clear area") {
+            if r.id == "world.clear_area" {
                 warn_icon(
                     c,
                     px(10.0) as f32,
@@ -2175,13 +2170,12 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
             &view.caption,
             theme.text,
         );
-        let counter = view.notice.as_deref().unwrap_or(&view.counter);
-        let cw = fonts.body.measure(counter);
+        let cw = fonts.body.measure(&view.counter);
         c.text(
             &fonts.body,
             width - pad - cw,
             baseline(&fonts.body, 0, head),
-            counter,
+            &view.counter,
             theme.dim,
         );
         c.fill(side + line, head, width, head + line, theme.line);
@@ -2405,7 +2399,7 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
             }
             let fg = if r.enabled { theme.text } else { theme.off };
             let mut tx = rx0 + px(12.0);
-            if r.label.eq_ignore_ascii_case("clear area") {
+            if r.id == "world.clear_area" {
                 warn_icon(c, (tx + px(6.0)) as f32, cy, px(11.0) as f32, WARN_MARK);
                 tx += px(20.0);
             }
@@ -2573,7 +2567,6 @@ mod tests {
         View {
             caption: "MAIN MENU".into(),
             counter: "2 / 3".into(),
-            notice: None,
             rows: vec![
                 Row {
                     id: "go.player",

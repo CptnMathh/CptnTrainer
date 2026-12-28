@@ -97,8 +97,20 @@ pub fn trainer_enabled() -> bool {
 }
 
 /// Flips the Settings switch (`settings.trainer`).
+/// Off, everything kept up is taken back from the game; on again, the kept
+/// switches and the pins come back as at a start.
 pub fn set_trainer(on: bool) {
+    if TRAINER_ON.load(Ordering::Relaxed) == on {
+        return;
+    }
+    if !on {
+        // What is on now is what comes back: written before it is cleared.
+        crate::settings::save_current();
+    }
     TRAINER_ON.store(on, Ordering::Relaxed);
+    if trainer_env() {
+        crate::game::trainer_switched(on);
+    }
 }
 
 /// Whether the menu starts open on its first page: `CPTNTRAINER_MENU_OPEN=1`
@@ -587,19 +599,28 @@ fn log_panics() {
 fn hud_thread() {
     while std::panic::catch_unwind(hud).is_err() {
         crate::overlay::publish(&[]);
+        crate::overlay::publish_notes(&[]);
         std::thread::sleep(Duration::from_secs(1));
     }
 }
 
-/// The HUD thread: it publishes the boot note, notices, noclip hints,
-/// speedometer, ESP and the optional details readout through [`crate::overlay`].
+/// The HUD thread: it publishes the message corner, the speedometer, ESP and the optional details readout through [`crate::overlay`].
 #[cfg(windows)]
 fn hud() {
     use crate::overlay::{Cmd, publish};
     use crate::probe;
-    // The boot note: once per launch, a dozen seconds — how to open the
-    // trainer, in plain white at the top left.
-    let mut boot_until = Some(Instant::now() + Duration::from_secs(17));
+    // The boot note: once per launch — how to open the trainer.
+    static BOOT: std::sync::Once = std::sync::Once::new();
+    BOOT.call_once(|| {
+        crate::toast::say_for(
+            crate::toast::From::Game,
+            crate::toast::Kind::Info,
+            crate::lang::tr("Press F4 or Insert; controller RB + A"),
+            Duration::from_secs(17),
+        );
+    });
+    let mut heard = 0;
+    let mut cards_up = false;
     let mut last = Instant::now();
     let mut was_on = false;
     let mut was_details = false;
@@ -640,7 +661,7 @@ fn hud() {
             speedo_frame
         } else if editing || crate::race::active() || emote_hud || crate::emotewheel::wheel_enabled() {
             Duration::from_millis(33)
-        } else if !esp.is_empty() {
+        } else if !esp.is_empty() || cards_up {
             Duration::from_millis(50)
         } else {
             Duration::from_millis(500)
@@ -648,12 +669,12 @@ fn hud() {
         // Painting and upload time count toward the selected period: subtracting
         // the previous iteration's work keeps 30 Hz near 30 Hz instead of
         // silently turning 33 ms of sleep plus rasterisation into a lower rate.
-        // With nothing on screen the long wait is cut short by a new note, so
-        // it does not appear half a second late.
+        // The long wait is cut short by a new message, so it does not appear
+        // half a second late.
         let wake = Instant::now() + frame.saturating_sub(process_cost);
         loop {
             let left = wake.saturating_duration_since(Instant::now());
-            if left.is_zero() || (!was_on && (knobs::notice().is_some() || quit_requested())) {
+            if left.is_zero() || crate::toast::said() != heard || (!was_on && quit_requested()) {
                 break;
             }
             std::thread::sleep(left.min(Duration::from_millis(50)));
@@ -722,20 +743,12 @@ fn hud() {
         // its slow fields for `wanted`, nothing otherwise.
         probe::want(details_on);
         last = now;
-        let boot = boot_until.is_some_and(|t| now < t);
-        if boot_until.is_some_and(|t| now >= t) {
-            boot_until = None;
-        }
-        // The noclip hints stay up while it flies, menu closed or not.
-        let noclip = crate::game::noclip_on();
-        let note = knobs::notice();
+        heard = crate::toast::said();
+        cards_up = message_corner(editing && !is_open());
         if !details_on
             && !perf_on
-            && !boot
-            && !noclip
             && !editing
             && !emote_hud
-            && note.is_none()
             && speedo_draw.is_none()
             && esp.is_empty()
         {
@@ -748,81 +761,6 @@ fn hud() {
         }
         was_on = true;
         let mut cmds = Vec::new();
-        if boot {
-            // Plain white, top left — no banner, nothing in the way.
-            cmds.push(Cmd::Text {
-                x: 16.0,
-                y: 14.0,
-                text: crate::lang::tr("Press F4 or Insert; controller RB + A").into(),
-                size: 18.0,
-                colour: [255, 255, 255, 255],
-            });
-        }
-        if noclip {
-            // Plain white box near the top left: the fly controls,
-            // PC and pad, for as long as noclip is on.
-            cmds.extend([
-                Cmd::Rect {
-                    x: 24.0,
-                    y: 130.0,
-                    w: 590.0,
-                    h: 80.0,
-                    colour: [12, 10, 18, 165],
-                },
-                Cmd::Text {
-                    x: 32.0,
-                    y: 139.0,
-                    text: crate::lang::tr("NOCLIP - move: WASD / left stick | up/down: Space/Ctrl or LT/RT").into(),
-                    size: 15.0,
-                    colour: [255, 255, 255, 255],
-                },
-                Cmd::Text {
-                    x: 32.0,
-                    y: 161.0,
-                    text: crate::lang::tr("camera: right stick | speed: Shift x3 | A x10 | B x20 | X x5").into(),
-                    size: 15.0,
-                    colour: [255, 255, 255, 255],
-                },
-            ]);
-        }
-        if let Some(note) = note {
-            // A game-side note (a weapon grant that ended): top centre,
-            // title-sized — the outcome must read at a glance — and
-            // gone after a few seconds.
-            let (w, h) = output_size().unwrap_or((1920, 1080));
-            let wide = 1080.0 * (w as f32 / h.max(1) as f32);
-            let nw = text_w(&note, 44.0);
-            let nx = ((wide - nw) / 2.0).max(24.0);
-            let ny = 120.0;
-            // A black outline under the letters so the note reads on
-            // any background: the same text a couple of pixels out on
-            // each side, the fill drawn last on top.
-            for (ox, oy) in [
-                (-2.5, -2.5),
-                (0.0, -2.5),
-                (2.5, -2.5),
-                (-2.5, 0.0),
-                (2.5, 0.0),
-                (-2.5, 2.5),
-                (0.0, 2.5),
-                (2.5, 2.5),
-            ] {
-                cmds.push(Cmd::Text {
-                    x: nx + ox,
-                    y: ny + oy,
-                    text: note.clone(),
-                    size: 44.0,
-                    colour: [6, 6, 10, 255],
-                });
-            }
-            cmds.push(Cmd::Text {
-                x: nx,
-                y: ny,
-                text: note,
-                size: 44.0,
-                colour: [255, 200, 120, 255],
-            });
-        }
         if details_on {
             // Details is deliberately slower than the dashboard: the expensive
             // PDH/file/process reads are rebuilt at most twice a second, while
@@ -1940,6 +1878,39 @@ fn gauge_cmds(
     cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 5.2, width: 0.0, colour: [10, 15, 20, 255] });
     cmds.push(Cmd::Circle { x: cx, y: pivot_y, radius: 2.4, width: 0.0, colour: accent });
 }
+/// Draws the message corner: what lasts at the bottom, then the messages,
+/// the newest lowest. `editing`: the editor's panels are on screen, and the
+/// corner is the one they leave free. Whether anything is up.
+#[cfg(windows)]
+fn message_corner(editing: bool) -> bool {
+    use crate::toast::{Card, ORANGE, Track};
+    let mut cards: Vec<Card> = crate::emotewheel::pack_card().into_iter().collect();
+    if editing {
+        cards.extend(crate::spooner::cards());
+    }
+    // The fly controls, PC and pad, for as long as noclip is on.
+    if crate::game::noclip_on() {
+        let keys = crate::lang::tr("NOCLIP - move: WASD / left stick | up/down: Space/Ctrl or LT/RT");
+        let camera = crate::lang::tr("camera: right stick | speed: Shift x3 | A x10 | B x20 | X x5");
+        cards.push(Card {
+            title: crate::lang::tr("Noclip").to_owned(),
+            body: format!("{}\n{camera}", keys.split_once(" - ").map_or(keys, |k| k.1).replace(" | ", "\n")),
+            accent: ORANGE,
+            track: Track::None,
+            note: String::new(),
+        });
+    }
+    cards.extend(crate::toast::cards());
+    let (w, h) = output_size().unwrap_or((1920, 1080));
+    let wide = 1080.0 * (w as f32 / h.max(1) as f32);
+    let margin = 28.0 * crate::wheelgfx::scale(1080.0);
+    let (right, bottom) = if editing { crate::spooner::corner(wide) } else { (wide - margin, 1080.0 - margin) };
+    let mut cmds = Vec::new();
+    crate::toast::draw(&mut cmds, &cards, (right, bottom), 40.0, &mut |t, size| text_w(t, size));
+    crate::overlay::publish_notes(&cmds);
+    !cmds.is_empty()
+}
+
 /// `text`'s width in 1080-line units at `size`, measured on the body
 /// glyph atlas (built once per pixel size, then cached).
 #[cfg(windows)]
@@ -2210,7 +2181,7 @@ fn panel_frame(
 
 /// The first time the menu opens it says how to open it next time; a
 /// marker in the actions folder keeps the note to once, ever.
-fn welcome_once(menu: &mut crate::model::Menu) {
+fn welcome_once() {
     let marker = crate::settings::dir().join("welcomed");
     if marker.exists() {
         return;
@@ -2219,7 +2190,16 @@ fn welcome_once(menu: &mut crate::model::Menu) {
         let _ = std::fs::create_dir_all(dir);
     }
     if std::fs::write(&marker, b"seen").is_ok() {
-        menu.set_notice(Some(crate::lang::tr("F4 / Insert - or RB + A - trainer").into()));
+        knobs::show_notice(crate::lang::tr("F4 / Insert - or RB + A - trainer"));
+    }
+}
+
+/// What the menu answered goes to the message corner.
+#[cfg(windows)]
+fn tell(menu: &mut Menu) {
+    use crate::toast::{From, Kind, say};
+    if let Some((line, refused)) = menu.take_message() {
+        say(From::Menu, if refused { Kind::Error } else { Kind::Info }, line);
     }
 }
 
@@ -2946,12 +2926,14 @@ fn run(app: &mut App) {
         if preset_chord != last_preset_chord {
             if !app.menu.is_open() && !knobs::keyboard_elsewhere() && !crate::spooner::editor_on() {
                 if let Some(id) = preset_chord {
-                    let notice = match app.backend.set(id, Value::None) {
-                        Ok(Some(notice)) => notice,
-                        Ok(None) => crate::lang::trf("{} preset applied.", &[("", id[7..].to_string())]),
-                        Err(error) => error,
-                    };
-                    knobs::show_notice(notice);
+                    match app.backend.set(id, Value::None) {
+                        Ok(Some(notice)) => knobs::show_notice(notice),
+                        Ok(None) => knobs::show_notice(crate::lang::trf(
+                            "{} preset applied.",
+                            &[("", id[7..].to_string())],
+                        )),
+                        Err(error) => knobs::show_error(error),
+                    }
                 }
             }
             last_preset_chord = preset_chord;
@@ -3041,6 +3023,7 @@ fn run(app: &mut App) {
                 }),
             std::sync::atomic::Ordering::Relaxed,
         );
+        tell(&mut app.menu);
         // Entering the editor closes the menu: the keys are the editor's.
         if crate::spooner::take_close_menu() && app.menu.close() {
             changed = true;
@@ -3072,11 +3055,12 @@ fn run(app: &mut App) {
                 knobs::take_wheel();
             }
         }
+        tell(&mut app.menu);
         // The menu unlocks once the player is there in the world.
         #[cfg(windows)]
         if app.menu.is_open() && crate::game::menu_locked() {
             changed |= app.menu.close();
-            knobs::show_notice(crate::lang::tr(
+            knobs::show_wait(crate::lang::tr(
                 "Menu locked: waiting for your character in the game.",
             ));
         }
@@ -3087,7 +3071,7 @@ fn run(app: &mut App) {
             crate::game::menu_visibility(open);
         }
         if open && !was_open {
-            welcome_once(&mut app.menu);
+            welcome_once();
             diag("menu open");
         } else if !open && was_open {
             diag("menu closed");

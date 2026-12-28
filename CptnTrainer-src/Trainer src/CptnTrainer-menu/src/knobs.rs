@@ -67,6 +67,8 @@ pub const SHOT: u32 = 2;
 pub const LUA_DRAW: u32 = 4;
 /// [`work`]: a picture of an object or a menu entry is asked for.
 pub const THUMB: u32 = 8;
+/// [`work`]: the message corner (`crate::toast`) has something to draw.
+pub const NOTE_DRAW: u32 = 16;
 
 /// What a present has to do for the menu: 0 while it is closed and no
 /// screenshot is asked for, so that such a present pays this one load.
@@ -506,32 +508,20 @@ fn take_visual(doc: &crate::settings::Settings, visual: usize) {
     MENU_SIDE.store(side.to_bits(), Ordering::Relaxed);
 }
 
-/// A transient note the game side posts for the HUD (an async action's
-/// outcome, like a weapon grant that ended): shown for a few seconds.
-static NOTICE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
-
-/// Shows `text` as a HUD note for a few seconds.
+/// Tells the player `text` in the message corner (an async action's outcome,
+/// like a weapon grant that ended). See [`crate::toast`].
 pub fn show_notice(text: impl Into<String>) {
-    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((std::time::Instant::now(), text.into()));
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Info, text);
 }
 
-/// Drops the HUD note now — a grant that looked refused but ended up
-/// succeeding must not leave its warning on screen.
-pub fn clear_notice() {
-    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+/// [`show_notice`] for what was refused or failed: a red card.
+pub fn show_error(text: impl Into<String>) {
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Error, text);
 }
 
-/// The note to show now, if it is still fresh.
-pub fn notice() -> Option<String> {
-    let mut slot = NOTICE.lock().unwrap_or_else(|e| e.into_inner());
-    match slot.as_ref() {
-        Some((at, text)) if at.elapsed() < std::time::Duration::from_secs(6) => Some(text.clone()),
-        _ => {
-            *slot = None;
-            None
-        }
-    }
+/// [`show_notice`] for something still on its way.
+pub fn show_wait(text: impl Into<String>) {
+    crate::toast::say(crate::toast::From::Game, crate::toast::Kind::Wait, text);
 }
 
 /// A screenshot of the next frame, to be saved at this path.

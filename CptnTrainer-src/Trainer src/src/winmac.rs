@@ -57,7 +57,7 @@ struct Cached {
 }
 #[derive(Default)]
 struct Painter {
-    cache: [Cached; 3],
+    cache: [Cached; 4],
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
     commands: Vec<Command>,
@@ -135,6 +135,10 @@ impl Painter {
             self.layer(0, frame.version, &frame.layers, at, input)?;
         } else {
             menu::knobs::set_menu_at(None);
+        }
+        if let Some(frame) = menu::overlay::notes_frame() {
+            let at = frame.origin.unwrap_or((0, 0));
+            self.layer(3, frame.version, &frame.layers, (at.0 as f32, at.1 as f32), input)?;
         }
         if menu::knobs::mouse_ours() && input.mouse_x >= 0. && input.mouse_y >= 0. {
             let scale = (input.height / 1080.).max(1.);
