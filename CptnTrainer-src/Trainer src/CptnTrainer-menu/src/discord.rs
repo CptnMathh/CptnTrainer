@@ -123,9 +123,19 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
+/// The native Metal build's notice; Turkish is picked here, the other
+/// languages keep the English line.
+fn unavailable_text() -> &'static str {
+    if matches!(crate::lang::current(), crate::lang::Lang::Tr) {
+        "Discord Rich Presence yerel Metal sürümünde kullanılamıyor."
+    } else {
+        "Discord Rich Presence is unavailable in the native Metal build."
+    }
+}
+
 pub fn available() -> Result<(), String> {
     if cfg!(feature = "winmac-native") {
-        Err("Discord Rich Presence is unavailable in the native Metal build.".into())
+        Err(unavailable_text().into())
     } else {
         Ok(())
     }
@@ -137,7 +147,7 @@ pub fn available() -> Result<(), String> {
 pub fn set_on(on: bool) {
     if on && cfg!(feature = "winmac-native") {
         crate::game::log("discord: Rich Presence is unavailable in the native Metal build");
-        crate::knobs::show_notice("Discord Rich Presence is unavailable in the native Metal build.");
+        crate::knobs::show_notice(unavailable_text());
         return;
     }
     // The session clock starts here: the boot's settings load calls

@@ -3408,8 +3408,16 @@ fn build_locker_cmds(
     let start = st.page * LOCKER_PER_PAGE;
     let end = (start + LOCKER_PER_PAGE).min(total);
     if start == end {
+        // Turkish is picked here; the other languages keep the English line.
+        let turkish = matches!(crate::lang::current(), crate::lang::Lang::Tr);
         let msg = if st.category == LockerCategory::Favorites && fav_n == 0 {
-            "No Favorite emotes yet — switch to All Emotes and press F / X or click ★ on any emote."
+            if turkish {
+                "Henüz favori emote yok — Tüm emote'lar'a geç, ardından herhangi bir emote'ta F / X'e bas ya da ★'a tıkla."
+            } else {
+                "No Favorite emotes yet — switch to All Emotes and press F / X or click ★ on any emote."
+            }
+        } else if turkish {
+            "Geçerli arama ve filtrelerle eşleşen emote yok."
         } else {
             "No emotes match the current search and filters."
         };
