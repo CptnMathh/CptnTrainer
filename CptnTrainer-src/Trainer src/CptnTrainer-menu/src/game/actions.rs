@@ -11619,7 +11619,6 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// kit, parts and livery at once, the game's own routine — the
     /// way the game itself builds a police Lowline from the plain
     /// one. A bodyless preset is watched so the body goes back on.
-    #[allow(unused_unsafe)]
     unsafe fn vshop_apply_preset(&self, preset: u32, frame: u64) {
         let Some(veh) = (unsafe { self.vshop_vehicle() }) else {
             return;

@@ -436,20 +436,11 @@ impl LockerSort {
     }
 }
 
+#[derive(Default)]
 struct FavoritesStore {
     loaded: bool,
     order: Vec<usize>,
     set: HashSet<usize>,
-}
-
-impl Default for FavoritesStore {
-    fn default() -> Self {
-        Self {
-            loaded: false,
-            order: Vec::new(),
-            set: HashSet::new(),
-        }
-    }
 }
 
 struct LockerState {
@@ -1272,8 +1263,7 @@ pub(crate) fn content_length(head: &str) -> Option<u64> {
                 .then(|| v.trim().parse::<u64>().ok())
                 .flatten()
         })
-        .filter(|&n| n > 1_000_000)
-        .next_back()
+        .rfind(|&n| n > 1_000_000)
 }
 
 /// The download's card for the message corner: how far it is, then how it
@@ -2936,7 +2926,6 @@ pub fn draw_hud(cmds: &mut Vec<Cmd>) {
 }
 
 #[allow(dead_code)]
-
 fn wrap2(text: &str, max_chars: usize) -> Vec<String> {
     if text.chars().count() <= max_chars {
         return vec![text.to_owned()];
