@@ -889,11 +889,17 @@ pub fn emotes_root() -> Option<PathBuf> {
             cur = d.parent();
         }
     }
-    let mut man = Some(Path::new(env!("CARGO_MANIFEST_DIR")));
-    for _ in 0..4 {
-        let Some(d) = man else { break };
-        push_dir(&mut candidates, d);
-        man = d.parent();
+    // Repli de DEV uniquement : retrouve le dossier emotes a cote de l'arbre
+    // source. Gate en build debug pour que la release n'embarque PAS
+    // CARGO_MANIFEST_DIR (qui figerait le chemin source absolu dans le binaire).
+    #[cfg(debug_assertions)]
+    {
+        let mut man = Some(Path::new(env!("CARGO_MANIFEST_DIR")));
+        for _ in 0..4 {
+            let Some(d) = man else { break };
+            push_dir(&mut candidates, d);
+            man = d.parent();
+        }
     }
     candidates.into_iter().find(|p| p.is_dir())
 }

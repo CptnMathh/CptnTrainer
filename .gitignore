@@ -242,3 +242,19 @@ AUDIT.md
 **/CptnTrainer-menu/src/game/objects_data.inc
 **/CptnTrainer-menu/src/game/actions/editor_game.rs
 **/CptnTrainer-menu/src/game/actions/editor_tools.rs
+**/CptnTrainer-menu/src/game/actions/editor_*.rs
+
+# Tools of the private repository
+/.prive
+/.dernier-public
+/.githooks/
+/publier.sh
+/recuperer.sh
+/README-PRIVE.md
+/TAGS-HISTORIQUE.txt
+
+# Systeme d'obfuscation du build (BUILD-OBF.cmd et une eventuelle config
+# .cargo/config.toml) : contient des chemins locaux (ton nom d'utilisateur,
+# le nom et le chemin du depot prive). Jamais publier dans le public.
+BUILD-OBF.cmd
+**/.cargo/config.toml
