@@ -160,7 +160,7 @@ Yerleşik araçlar:
 
 - **Arama** — `Ctrl+F` her yerden tüm hileleri, araçları, silahları ve yerleri arar.
 - **Favoriler** — herhangi bir satırı `H`, kumandanın sağ çubuk tıklaması veya fare orta tuşuyla yıldızlayın: sayfasında en başa çıkar, Favoriler sayfasına da düşer ve oturumlar arasında korunur.
-- **Dört düzen** — **Nexus** (varsayılan: kenar çubuğu, önizleme resimleri, katalog ızgaraları, kaydırıcılar ve ayrıntı kartı olan büyük bir panel; fare, klavye veya kumandayla tam kullanılabilir), **Eski** (klasik liste), **Horizon** (pencere yok: ekran boyunca sekmeler, seçili satırın altında sıralanan satırlar ve bir ayrıntı kartı; kumanda için tasarlandı — `LB`/`RB` veya `PgUp`/`PgDn` sekme değiştirir) ve **Yeni** (PC paneli). `Ayarlar → Menü görünümü → Görünüm` bölümünden seçilir. *(Nexus ve Horizon: yalnızca resmî sürümlerde.)*
+- **Dört düzen** — **Nexus** (kenar çubuğu, önizleme resimleri, katalog ızgaraları, kaydırıcılar ve ayrıntı kartı olan büyük bir panel; fare, klavye veya kumandayla tam kullanılabilir), **Eski** (klasik liste), **Horizon** (pencere yok: ekran boyunca sekmeler, seçili satırın altında sıralanan satırlar ve bir ayrıntı kartı; kumanda için tasarlandı — `LB`/`RB` veya `PgUp`/`PgDn` sekme değiştirir) ve **Yeni** (varsayılan: PC paneli). `Ayarlar → Menü görünümü → Görünüm` bölümünden seçilir. *(Nexus ve Horizon: yalnızca resmî sürümlerde.)*
 - **Derin özelleştirme** — renk temaları, menü boyutu, satır yoğunluğu, opaklık, banner, anahtar stili ve canlı önizlemeli bir resim boyutu kaydırıcısı (%50–300).
 - **Yüksek çözünürlüklü resimler** — araçlar, silahlar, NPC portreleri ve hayvanlar tam çözünürlüklü kaynaklardan çizilir, büyük boyutlarda bile keskin kalır.
 - **On dil** — menünün tamamı (sayfalar, düğmeler, anahtarlar, yardım metinleri, seçenek değerleri) İngilizce, Fransızca, İspanyolca, Türkçe, Basitleştirilmiş Çince, Geleneksel Çince, Almanca, Portekizce, Rusça ve Arapça. Simgeler dile göre değişmez.
@@ -268,7 +268,7 @@ Aracınız için her şey tek bir alt menüde:
 - **Kapıları sök** — tüm kapılar tek basışla sökülür.
 - **Fren gücü** — frenler daha sert ısırır: Stok / x2 / x3 / Anında, yavaşlama kare kare uygulanır.
 - **Ağırlıksız, Çarpışma yok, Opaklık, Direksiyon sapması** — fizik toggle'ları: süzülen, hayalet, şeffaf ya da bir yana çeken bir araba.
-- **Spawn sonrası içine bin** — araç belirdikten sonra doğrudan sürücü koltuğuna oturursunuz.
+- **Spawn sonrası içine bin** — araç belirdikten sonra doğrudan sürücü koltuğuna oturursunuz. Varsayılan olarak kapalıdır.
 - **Son aracı çağır** — son sürdüğünüz araç tekerleklerinin üzerine oturarak önünüze ışınlanır. **En yakın araca bin** — 100 m içindeki en yakın aracın sürücü koltuğuna doğrudan. **Kir seviyesi & Kapıları kilitle** — bakım kontrolleri: arabanın ne kadar kirli göründüğü ve kapılarının kilitli kalıp kalmadığı.
 
 ### Işınlanma
