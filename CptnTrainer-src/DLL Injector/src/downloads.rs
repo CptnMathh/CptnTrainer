@@ -15,7 +15,7 @@
 //! looks for it. Windows deletes the ZIP as soon as it is closed, even when
 //! the launcher ends in the middle.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -46,6 +46,9 @@ const UNPACKED_MAX: u64 = 8 << 30;
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
 /// The previews' other shape: one file the Editor itself imports.
 const CTPACK: &str = "CptnTrainer-Thumbnails.ctpack";
+/// Which previews' archive was unpacked last, and the pictures it brought:
+/// the Editor reads it to offer an update, so both keep the same format.
+const RECORD: &str = "CptnTrainer-ThumbnailPack.txt";
 /// How far back the speed looks.
 const SPEED_WINDOW: Duration = Duration::from_secs(2);
 
@@ -211,9 +214,61 @@ pub fn start(pack: Pack) {
     });
 }
 
+/// Another previews' pack than the one unpacked here is online.
+static NEWER: AtomicBool = AtomicBool::new(false);
+
+pub fn newer(pack: Pack) -> bool {
+    pack == Pack::Previews && NEWER.load(Ordering::Relaxed)
+}
+
+/// Looks whether the previews' pack online changed, on its own thread and
+/// once in a while: the window calls it again and again.
+pub fn look() {
+    const EVERY: Duration = Duration::from_secs(600);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    if view(Pack::Previews).running() {
+        return;
+    }
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    std::thread::spawn(|| {
+        let had = stamp(&folder());
+        // Never downloaded here: there is nothing to compare.
+        if had == (0, String::new()) {
+            return;
+        }
+        if let Ok(online) = update::head(Pack::Previews.url())
+            // A download made meanwhile has the last word.
+            && !view(Pack::Previews).running()
+            && stamp(&folder()) == had
+        {
+            NEWER.store(differs(&had, &online), Ordering::Relaxed);
+        }
+    });
+}
+
+/// Whether these are two archives, by their sizes and dates. What one of the
+/// two does not say tells nothing.
+fn differs(had: &(u64, String), online: &(u64, String)) -> bool {
+    (had.0 != 0 && online.0 != 0 && had.0 != online.0)
+        || (!had.1.is_empty() && !online.1.is_empty() && had.1 != online.1)
+}
+
+/// The size and the date of the pack unpacked last; 0 and empty for none.
+fn stamp(at: &Path) -> (u64, String) {
+    let text = std::fs::read_to_string(at.join(RECORD)).unwrap_or_default();
+    let of = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default();
+    (of("size").parse().unwrap_or(0), of("date").to_owned())
+}
+
 fn run(pack: Pack) -> Phase {
     let part = pack.part();
-    let out = fetch(pack, &part).and_then(|zip| {
+    let out = fetch(pack, &part).and_then(|(zip, date)| {
         with(pack, |s| {
             s.phase = Phase::Extracting;
             s.done = 0;
@@ -224,7 +279,7 @@ fn run(pack: Pack) -> Phase {
             !cancelled(pack)
         };
         match pack {
-            Pack::Previews => unpack_previews(zip, &folder(), &mut progress),
+            Pack::Previews => unpack_previews(zip, &folder(), &date, &mut progress),
             Pack::Emotes => unpack_emotes(zip, &emotes_dir(), &mut progress),
         }
         .map_err(Failed::Other)
@@ -250,12 +305,13 @@ fn passing_file(part: &Path) -> io::Result<File> {
         .open(part)
 }
 
-fn fetch(pack: Pack, part: &Path) -> Result<File, Failed> {
+/// The archive, and when it was put online.
+fn fetch(pack: Pack, part: &Path) -> Result<(File, String), Failed> {
     std::fs::create_dir_all(folder()).map_err(text)?;
     let mut file = passing_file(part).map_err(text)?;
     let mut received = 0u64;
     let mut hash = update::Sha256::new();
-    update::stream(pack.url(), |total, chunk| {
+    let date = update::stream(pack.url(), |total, chunk| {
         if cancelled(pack) {
             return Err("cancelled".into());
         }
@@ -282,7 +338,7 @@ fn fetch(pack: Pack, part: &Path) -> Result<File, Failed> {
     {
         return Err("the download does not match the published SHA-256".to_owned().into());
     }
-    Ok(file)
+    Ok((file, date))
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -292,15 +348,34 @@ fn text(e: impl std::fmt::Display) -> String {
 /// Reports `(done, total)` bytes; `false` asks to stop.
 type Progress<'a> = &'a mut dyn FnMut(u64, u64) -> bool;
 
+/// FNV-1a, as the Editor sums its pictures.
+fn sum(data: &[u8]) -> u64 {
+    data.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The pictures a pack brought before, with the sum of each.
+fn recorded(to: &Path) -> BTreeMap<String, u64> {
+    std::fs::read_to_string(to.join(RECORD))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(name, _)| !matches!(*name, "size" | "date"))
+        .filter_map(|(name, v)| Some((name.to_owned(), u64::from_str_radix(v, 16).ok()?)))
+        .collect()
+}
+
 /// The previews: every `.thumb` of the archive, whatever folder it is in.
-/// A picture already there stays, it may be the player's own.
-fn unpack_previews(from: File, to: &Path, progress: Progress) -> Result<Phase, String> {
+/// A picture already there stays, it may be the player's own, unless it is
+/// as a pack brought it.
+fn unpack_previews(from: File, to: &Path, date: &str, progress: Progress) -> Result<Phase, String> {
+    let bytes = from.metadata().map_err(text)?.len();
     let mut zip = zip::ZipArchive::new(from).map_err(text)?;
     unpacked_size(&mut zip)?;
     let dir = to.join("thumbnails");
     std::fs::create_dir_all(&dir).map_err(text)?;
     let count = zip.len();
     let (mut pictures, mut packs) = (0, 0);
+    let mut known = recorded(to);
     for i in 0..count {
         if !progress(i as u64, count as u64) {
             return Err("cancelled".into());
@@ -314,11 +389,28 @@ fn unpack_previews(from: File, to: &Path, progress: Progress) -> Result<Phase, S
         } else if name.strip_suffix(".thumb").is_some_and(preview_name) && entry.size() <= PREVIEW_MAX {
             pictures += 1;
             let file = dir.join(&name);
-            if !file.exists() {
-                let size = entry.size();
-                write_aside(&mut entry, size, &file)?;
+            let size = entry.size();
+            let mut data = Vec::new();
+            (&mut entry).take(PREVIEW_MAX + 1).read_to_end(&mut data).map_err(text)?;
+            let name = name.trim_end_matches(".thumb");
+            let new = sum(&data);
+            let there = std::fs::read(&file).ok().map(|b| sum(&b));
+            if there != Some(new) {
+                if file.exists() && (there.is_none() || there != known.get(name).copied()) {
+                    continue;
+                }
+                write_aside(&mut data.as_slice(), size, &file)?;
             }
+            known.insert(name.to_owned(), new);
         }
+    }
+    if pictures + packs > 0 {
+        let mut record = format!("size={bytes}\ndate={date}\n");
+        for (name, sum) in &known {
+            record.push_str(&format!("{name}={sum:016x}\n"));
+        }
+        write_aside(&mut record.as_bytes(), record.len() as u64, &to.join(RECORD))?;
+        NEWER.store(false, Ordering::Relaxed);
     }
     match (pictures, packs) {
         (0, 0) => Err("no Editor preview in the archive".into()),
@@ -503,18 +595,49 @@ mod tests {
         );
         std::fs::create_dir_all(dir.join("thumbnails")).unwrap();
         std::fs::write(dir.join("thumbnails/m-spawn.thumb"), b"mine").unwrap();
-        assert_eq!(unpack_previews(open(&zip), &dir, &mut |_, _| true), Ok(Phase::Done));
+        assert_eq!(unpack_previews(open(&zip), &dir, "today", &mut |_, _| true), Ok(Phase::Done));
         assert_eq!(std::fs::read(dir.join("thumbnails/o00000000000000aa.thumb")).unwrap(), b"new");
         assert_eq!(std::fs::read(dir.join("thumbnails/m-spawn.thumb")).unwrap(), b"mine");
         assert_eq!(std::fs::read_dir(dir.join("thumbnails")).unwrap().count(), 2);
+        // What the Editor compares with the archive online.
+        let size = std::fs::metadata(&zip).unwrap().len();
+        let record = std::fs::read_to_string(dir.join(RECORD)).unwrap();
+        assert!(record.starts_with(&format!("size={size}\ndate=today\no00000000000000aa=")), "{record}");
+        assert!(!record.contains("m-spawn"), "the player's is not the pack's");
+        assert_eq!(stamp(&dir), (size, "today".to_owned()));
+        // The next pack replaces its own picture, not the player's.
+        let zip = archive(&dir, &[("o00000000000000aa.thumb", b"newer"), ("m-spawn.thumb", b"kept?")]);
+        assert_eq!(unpack_previews(open(&zip), &dir, "later", &mut |_, _| true), Ok(Phase::Done));
+        assert_eq!(std::fs::read(dir.join("thumbnails/o00000000000000aa.thumb")).unwrap(), b"newer");
+        assert_eq!(std::fs::read(dir.join("thumbnails/m-spawn.thumb")).unwrap(), b"mine");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn another_archive_is_told_by_its_size_or_its_date() {
+        let of = |size, date: &str| (size, date.to_owned());
+        let had = of(10, "Mon");
+        assert!(!differs(&had, &of(10, "Mon")));
+        assert!(differs(&had, &of(11, "Mon")));
+        assert!(differs(&had, &of(10, "Tue")));
+        // A server that says nothing announces no update.
+        assert!(!differs(&had, &of(0, "")));
+        assert!(!differs(&of(10, ""), &of(10, "Tue")));
+        assert_eq!(stamp(Path::new("no such folder")), of(0, ""));
+    }
+
+    #[test]
+    #[ignore = "asks GitHub"]
+    fn github_says_the_size_and_the_date() {
+        let (size, date) = update::head(Pack::Emotes.url()).ok().unwrap();
+        assert!(size > 1 << 20 && date.ends_with("GMT"), "{size} {date}");
     }
 
     #[test]
     fn an_archive_without_the_expected_files_is_refused() {
         let dir = scratch("wrong");
         let zip = archive(&dir, &[("readme.txt", b"hello")]);
-        assert!(unpack_previews(open(&zip), &dir, &mut |_, _| true).is_err());
+        assert!(unpack_previews(open(&zip), &dir, "", &mut |_, _| true).is_err());
         assert!(unpack_emotes(open(&zip), &dir.join("emotes"), &mut |_, _| true).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }

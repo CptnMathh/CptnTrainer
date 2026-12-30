@@ -214,6 +214,8 @@ struct App {
     have: [usize; 2],
     /// Whether a download ran at the last look.
     downloading: bool,
+    /// Another previews' pack is online.
+    newer: bool,
     /// The part of the window that never changes, painted once.
     backdrop: gdi::HBITMAP,
     logo: Option<Image>,
@@ -309,6 +311,7 @@ pub fn run() {
             bars: [0.0; 2],
             have: downloads::PACKS.map(downloads::installed),
             downloading: false,
+            newer: false,
             backdrop: null_mut(),
             logo: gfx::start().then(|| Image::read(include_bytes!("Icon.png"))).flatten(),
             icons: HashMap::new(),
@@ -630,7 +633,9 @@ fn watch_downloads(app: &mut App) -> bool {
             }
         }
     }
-    running || was
+    downloads::look();
+    let newer = downloads::newer(Pack::Previews);
+    running | was | (std::mem::replace(&mut app.newer, newer) != newer)
 }
 
 /// A point's membership in a logical rectangle.
@@ -1377,6 +1382,10 @@ unsafe fn draw_sidebar(dc: HDC, s: f32, app: &App) {
         let color = if on { WHITE } else { SOFT };
         nav_icon(dc, s, tab, NAV_X + 34, y + NAV_H / 2, if app.tab == tab { ORANGE } else { color });
         put(dc, s, NAV_X + 62, y + 16, NAV_W - 72, label, 17, SEMI, 0, Align::Left, color);
+        // A newer pack shows from the other pages too.
+        if tab == Tab::Download && app.newer {
+            Canvas::new(dc).disc((NAV_X + 48) as f32 * s, (y + 15) as f32 * s, 5.0 * s, Fill::Flat(ORANGE));
+        }
     }
     // A download still shows here from the other pages.
     if app.tab == Tab::Download {
@@ -1592,6 +1601,7 @@ unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
     let view = downloads::view(pack);
     let running = view.running();
     let have = app.have[pack as usize];
+    let newer = have > 0 && pack == Pack::Previews && app.newer;
     card(dc, s, X0, y, PAGE_W, CARD_H);
     pack_picture(dc, s, pack, X0 + 22, y + 22);
 
@@ -1605,6 +1615,8 @@ unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
     paragraph(dc, s, RECT { left, top: y + 52, right: left + room, bottom: y + 116 }, about, 15, 400, SOFT);
     let (label, look) = if running {
         (tr().cancel_btn, Look::Quiet)
+    } else if newer {
+        (tr().pack_update_btn, Look::Main)
     } else if have > 0 {
         (tr().again_btn, Look::Quiet)
     } else {
@@ -1646,6 +1658,7 @@ unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
         Pack::Emotes => tr().emotes_have.to_owned(),
     };
     let (text, color) = match view.phase {
+        Phase::Idle | Phase::Done if newer => (format!("{}\n{has}", tr().pack_newer), ORANGE),
         Phase::Done if pack == Pack::Previews => (format!("{}\n{has}", tr().pack_done), GREEN),
         Phase::Done => (tr().pack_done.to_owned(), GREEN),
         Phase::DoneToImport => (tr().pack_import.to_owned(), GREEN),

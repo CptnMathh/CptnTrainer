@@ -137,8 +137,23 @@ impl From<String> for Failed {
 
 /// An HTTPS GET handed over piece by piece, with the size the server
 /// announced (0 when it does not say); `each` stops it by failing.
-/// Redirects are followed by WinHTTP, certificates checked.
-pub fn stream(url: &str, mut each: impl FnMut(u64, &[u8]) -> Result<(), String>) -> Result<(), Failed> {
+/// Redirects are followed by WinHTTP, certificates checked. Gives back when
+/// the file was put online, as the server says it (empty when it does not).
+pub fn stream(url: &str, each: impl FnMut(u64, &[u8]) -> Result<(), String>) -> Result<String, Failed> {
+    request(url, "GET", each).map(|(_, date)| date)
+}
+
+/// The size of the file at `url` and when it was put online, without the
+/// file itself; 0 and empty for what the server does not say.
+pub fn head(url: &str) -> Result<(u64, String), Failed> {
+    request(url, "HEAD", |_, _| Ok(()))
+}
+
+fn request(
+    url: &str,
+    verb: &str,
+    mut each: impl FnMut(u64, &[u8]) -> Result<(), String>,
+) -> Result<(u64, String), Failed> {
     let rest = url.strip_prefix("https://").ok_or_else(|| "only https is accepted".to_owned())?;
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let fail = |what: &str| Failed::Other(format!("{what}: {}", std::io::Error::last_os_error()));
@@ -160,7 +175,7 @@ pub fn stream(url: &str, mut each: impl FnMut(u64, &[u8]) -> Result<(), String>)
         let request = handle(
             WinHttpOpenRequest(
                 connection.0,
-                wide("GET").as_ptr(),
+                wide(verb).as_ptr(),
                 wide(&format!("/{path}")).as_ptr(),
                 null(),
                 null(),
@@ -207,6 +222,24 @@ pub fn stream(url: &str, mut each: impl FnMut(u64, &[u8]) -> Result<(), String>)
         } else {
             0
         };
+        let mut text = [0u16; 64];
+        let mut size = size_of_val(&text) as u32;
+        let dated = WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_LAST_MODIFIED,
+            null(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+            null_mut(),
+        ) != 0;
+        let date = if dated {
+            String::from_utf16_lossy(&text[..size as usize / 2]).trim().to_owned()
+        } else {
+            String::new()
+        };
+        if verb == "HEAD" {
+            return Ok((total, date));
+        }
         let mut chunk = vec![0u8; 64 * 1024];
         let mut received = 0u64;
         loop {
@@ -220,7 +253,7 @@ pub fn stream(url: &str, mut each: impl FnMut(u64, &[u8]) -> Result<(), String>)
                 return if total != 0 && received != total {
                     Err("the connection was cut".to_owned().into())
                 } else {
-                    Ok(())
+                    Ok((total, date))
                 };
             }
             received += u64::from(got);
