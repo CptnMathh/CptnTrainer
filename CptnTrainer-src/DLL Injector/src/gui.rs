@@ -97,12 +97,17 @@ const INJBTN_Y: i32 = 566;
 const INJBTN_H: i32 = 66;
 
 // The Downloads page: one card per pack.
-const CARD_H: i32 = 222;
-const CARD_STEP: i32 = CARD_H + 18;
+const CARD_H: i32 = 202;
+const CARD_STEP: i32 = CARD_H + 12;
 const DLBTN_W: i32 = 206;
 const DLBTN_H: i32 = 50;
 const DLBTN_X: i32 = X1 - 22 - DLBTN_W;
 const DLBTN_DY: i32 = 32;
+// Under them, CptnMath's other program: a link to its page.
+const SAVES_Y: i32 = TOP + CARD_STEP * 2 + 20;
+const SAVES_H: i32 = 64;
+const SAVES_BTN: (i32, i32, i32, i32) = (DLBTN_X, SAVES_Y + 11, DLBTN_W, 42);
+const SAVES_PAGE: &str = "https://github.com/CptnMathh/SaveManager-VI/releases/tag/Release-v0.1.0";
 
 // The Installation page.
 const HALF_W: i32 = (PAGE_W - 16) / 2;
@@ -172,6 +177,7 @@ enum Hover {
     Drop(usize),
     Tab(Tab),
     Pack(Pack),
+    SavesBtn,
 }
 
 /// The fading zones' indexes in `App::fades`.
@@ -182,6 +188,7 @@ const FADE_UNINSTALL: usize = 3;
 const FADE_UPDATE: usize = 4;
 /// The first pack's; the second's follows.
 const FADE_PACKS: usize = 5;
+const FADE_SAVES: usize = 7;
 
 /// What the update's worker answers.
 enum Updated {
@@ -199,7 +206,7 @@ struct App {
     hover: Hover,
     /// The buttons' highlight fades, 0.0 off to 1.0 fully lit — the
     /// animation timer eases them toward the hover's targets.
-    fades: [f32; 7],
+    fades: [f32; 8],
     /// The update in flight, drained like the injection's.
     update_rx: Option<std::sync::mpsc::Receiver<Updated>>,
     /// The sidebar light's slide, from 0.0 on the first page to 2.0 on
@@ -304,7 +311,7 @@ pub fn run() {
             tab: Tab::Inject,
             lang_open: false,
             hover: Hover::None,
-            fades: [0.0; 7],
+            fades: [0.0; 8],
             update_rx: None,
             tab_pos: 0.0,
             drop_anim: 0.0,
@@ -492,9 +499,7 @@ unsafe fn drain_update(hwnd: HWND) {
             english.to_owned()
         }
     };
-    let open_page = || {
-        let _ = std::process::Command::new("explorer.exe").arg(update::PAGE).spawn();
-    };
+    let open_page = || browse(update::PAGE);
     let mut next = None;
     match message {
         Updated::Checked(Ok(update::Found::UpToDate)) => {
@@ -638,6 +643,17 @@ fn watch_downloads(app: &mut App) -> bool {
     running | was | (std::mem::replace(&mut app.newer, newer) != newer)
 }
 
+/// Opens a page in the player's browser.
+fn browse(url: &str) {
+    let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+}
+
+/// Whether a logical point is on the SaveManager's button.
+fn on_saves(x: i32, y: i32) -> bool {
+    let (bx, by, bw, bh) = SAVES_BTN;
+    inside(x, y, bx, by, bw, bh)
+}
+
 /// A point's membership in a logical rectangle.
 fn inside(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     (rx..rx + rw).contains(&x) && (ry..ry + rh).contains(&y)
@@ -702,6 +718,7 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
                 row_at(app, x, y).map_or(Hover::None, Hover::Row)
             }
         }
+        Tab::Download if on_saves(x, y) => Hover::SavesBtn,
         Tab::Download => pack_at(x, y).map_or(Hover::None, Hover::Pack),
         Tab::Install => {
             if inside(x, y, INSTALL_X, IBTN_Y, INSTALL_W, IBTN_H) {
@@ -736,6 +753,7 @@ fn animate(app: &mut App) -> bool {
     ease(&mut app.fades[FADE_INSTALL], lit(Hover::InstallBtn));
     ease(&mut app.fades[FADE_UNINSTALL], lit(Hover::UninstallBtn));
     ease(&mut app.fades[FADE_UPDATE], lit(Hover::UpdateBtn));
+    ease(&mut app.fades[FADE_SAVES], lit(Hover::SavesBtn));
     for pack in downloads::PACKS {
         ease(&mut app.fades[FADE_PACKS + pack as usize], lit(Hover::Pack(pack)));
         let view = downloads::view(pack);
@@ -944,6 +962,8 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
                         downloads::start(pack);
                     }
                 }
+            } else if on_saves(x, y) {
+                browse(SAVES_PAGE);
             }
         }
         Tab::Install => click_install(hwnd, app, x, y),
@@ -1594,7 +1614,14 @@ unsafe fn draw_download_page(dc: HDC, s: f32, app: &App) {
     }
     let at = downloads::folder();
     let line = tr().files_go_fmt.replace("{c}", &at.to_string_lossy());
-    put(dc, s, (X0 + X1) / 2, TOP + CARD_STEP * 2 + 2, PAGE_W, &line, 14, 400, 0, Align::Center, MUTED);
+    put(dc, s, (X0 + X1) / 2, TOP + CARD_STEP * 2 - 6, PAGE_W, &line, 14, 400, 0, Align::Center, MUTED);
+
+    card(dc, s, X0, SAVES_Y, PAGE_W, SAVES_H);
+    let left = X0 + 22;
+    let room = DLBTN_X - 18 - left;
+    put(dc, s, left, SAVES_Y + 10, room, "SaveManager VI", 18, BOLD, 0, Align::Left, WHITE);
+    put(dc, s, left, SAVES_Y + 35, room, tr().saves_desc, 15, 400, 0, Align::Left, SOFT);
+    button(dc, s, SAVES_BTN, tr().open_page_btn, 15, Look::Quiet, app.fades[FADE_SAVES]);
 }
 
 unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
@@ -1627,8 +1654,8 @@ unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
 
     let (l, r) = (X0 + 22, X1 - 22);
     if running {
-        bar(dc, s, l, y + 132, r - l, 18, app.bars[pack as usize], PANEL);
-        let under = y + 162;
+        bar(dc, s, l, y + 126, r - l, 18, app.bars[pack as usize], PANEL);
+        let under = y + 154;
         let share = view.share().map(percent);
         match view.phase {
             Phase::Downloading => {
@@ -1651,7 +1678,7 @@ unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
         }
         return;
     }
-    fill(dc, &area(s, l, y + 132, r - l, 1), PANEL_EDGE);
+    fill(dc, &area(s, l, y + 126, r - l, 1), PANEL_EDGE);
     let has = match pack {
         _ if have == 0 => tr().pack_none.to_owned(),
         Pack::Previews => tr().previews_have_fmt.replace("{c}", &have.to_string()),
@@ -1667,8 +1694,8 @@ unsafe fn draw_pack(dc: HDC, s: f32, app: &App, pack: Pack, y: i32) {
         Phase::Failed(e) => (tr().pack_failed_fmt.replace("{e}", &e), RED),
         _ => (has, if have > 0 { GREEN } else { MUTED }),
     };
-    Canvas::new(dc).disc((l + 7) as f32 * s, (y + 161) as f32 * s, 5.0 * s, Fill::Flat(color));
-    let place = RECT { left: l + 26, top: y + 150, right: r, bottom: y + CARD_H - 10 };
+    Canvas::new(dc).disc((l + 7) as f32 * s, (y + 151) as f32 * s, 5.0 * s, Fill::Flat(color));
+    let place = RECT { left: l + 26, top: y + 140, right: r, bottom: y + CARD_H - 8 };
     paragraph(dc, s, place, &text, 16, 400, if color == MUTED { SOFT } else { color });
 }
 
@@ -2424,5 +2451,10 @@ mod tests {
             assert_eq!(pack_at(DLBTN_X + 5, y + 5), Some(pack));
             assert_eq!(pack_at(DLBTN_X - 5, y + 5), None);
         }
+        let (x, y, w, h) = SAVES_BTN;
+        assert!(on_saves(x + 5, y + 5) && !on_saves(x - 5, y + 5));
+        assert_eq!(pack_at(x + w / 2, y + h / 2), None);
+        // Whole in the window.
+        const { assert!(SAVES_Y + SAVES_H < H) };
     }
 }
