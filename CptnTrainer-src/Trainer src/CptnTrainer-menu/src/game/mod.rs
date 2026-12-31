@@ -533,7 +533,7 @@ pub fn start() {
                         let mut checks = 1u32;
                         loop {
                             let needed = [sites::Site::HookCall, sites::Site::CheatsUpdate, sites::Site::Defer];
-                            if needed.iter().all(|&site| sites.get(site).is_some()) {
+                            if needed.iter().all(|&site| sites.get(site).is_some()) || forced() {
                                 break;
                             }
                             log(&format!(
@@ -605,11 +605,6 @@ pub fn start() {
 #[cfg(windows)]
 const HOOK_SILENT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The entry is not waited for longer than this after the hook: a check that
-/// never answers must not keep the menu shut.
-#[cfg(windows)]
-const ENTRY_LATEST: std::time::Duration = std::time::Duration::from_secs(120);
-
 /// Once hooked, until the player is in the game (the hook looks for it) or
 /// asks for the cheats.
 #[cfg(windows)]
@@ -621,10 +616,8 @@ fn wait_for_entry() {
         let down = activation_key();
         let pressed = down && !was_down;
         was_down = down;
-        if ACTIVATE.swap(false, std::sync::atomic::Ordering::Relaxed) || pressed {
+        if forced() || ACTIVATE.swap(false, std::sync::atomic::Ordering::Relaxed) || pressed {
             actions::enter("activation asked");
-        } else if hooked.elapsed() >= ENTRY_LATEST {
-            actions::enter("the game never looked calm");
         }
         if !told && hooked.elapsed() >= HOOK_SILENT && actions::frames() == 0 {
             told = true;
@@ -636,6 +629,19 @@ fn wait_for_entry() {
 
 static ACTIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The player's F8: once pressed, every boot gate gives way and the trainer
+/// forces itself on with the detection bypassed -- "works blind", the player
+/// taking the risk on a build the patterns do not fit. Never cleared, so one
+/// press carries through all the waits that follow, and nothing wakes on its
+/// own any more: only this does.
+#[cfg(windows)]
+static FORCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the player has forced the trainer on with F8.
+#[cfg(windows)]
+pub(super) fn forced() -> bool {
+    FORCE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// How long the same player ped must stand before the cheats wake on
 /// their own. A stability proof on the clock, not a frame count: any
@@ -660,6 +666,8 @@ fn placed(ped: u64) -> bool {
 /// The player's "now" (the menu row; F8 does the same), ahead of the
 /// automatic wake.
 pub(crate) fn request_activation() {
+    #[cfg(windows)]
+    FORCE.store(true, std::sync::atomic::Ordering::Relaxed);
     ACTIVATE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -742,9 +750,14 @@ unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> Option<sites::Si
         let settled = stands.is_some_and(|since| since.elapsed() >= SETTLE)
             || seen.is_some_and(|(_, since)| since.elapsed() >= UNPLACED);
         let asked = ACTIVATE.swap(false, Relaxed) || pressed;
-        // Without a player-ped place there is nothing to watch: only the
-        // player's own request can wake the cheats.
-        if settled || (asked && (ped.is_some() || place.is_none())) {
+        if asked {
+            FORCE.store(true, Relaxed);
+        }
+        // F8 is the player's own override and the one escape that must always
+        // answer: it wakes even when no ped reads, so a build where the ped
+        // pointer stays null cannot lock the menu for good. Nothing wakes on
+        // its own after a delay any more -- only the player's F8 does.
+        if settled || asked {
             WAITING.store(false, Relaxed);
             log(if settled {
                 "boot: the player ped has settled — hooking now"

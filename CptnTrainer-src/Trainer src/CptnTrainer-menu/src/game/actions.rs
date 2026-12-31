@@ -23034,8 +23034,11 @@ pub(super) unsafe fn start(base: usize, info: &Image, sites: Sites, hooked: Resu
     if let Err(why) = &hooked {
         log(&format!("config: hook off: {why}"));
     }
-    if hooked.is_err() {
+    if hooked.is_err() && !super::forced() {
         return;
+    }
+    if hooked.is_err() {
+        log("config: hook off but the player forced with F8 — going on blind (actions may not run until the hook is in)");
     }
     let (Some(update), Some(defer)) = (sites.get(Site::CheatsUpdate), sites.get(Site::Defer))
     else {
