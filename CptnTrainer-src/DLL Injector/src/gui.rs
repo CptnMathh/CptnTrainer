@@ -57,7 +57,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const W: i32 = 980;
 const H: i32 = 700;
 
-// The sidebar: branding, the three pages, the downloads at work.
+// The sidebar: branding, the four pages, the downloads at work.
 const SIDE_W: i32 = 236;
 const NAV_X: i32 = 14;
 const NAV_Y: i32 = 136;
@@ -109,6 +109,11 @@ const SAVES_H: i32 = 64;
 const SAVES_BTN: (i32, i32, i32, i32) = (DLBTN_X, SAVES_Y + 11, DLBTN_W, 42);
 const SAVES_PAGE: &str = "https://github.com/CptnMathh/SaveManager-VI/releases/tag/Release-v0.1.0";
 
+// The Recommended mods page: one card per mod, a link to its page.
+const MOD_H: i32 = 208;
+const MOD_STEP: i32 = MOD_H + 16;
+const MOD_BTN_DY: i32 = 33;
+
 // The Installation page.
 const HALF_W: i32 = (PAGE_W - 16) / 2;
 const HOW_H: i32 = 244;
@@ -152,15 +157,48 @@ enum Tone {
     Err,
 }
 
-/// The three pages the sidebar switches between, in its order.
+/// The four pages the sidebar switches between, in its order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Inject = 0,
     Download = 1,
     Install = 2,
+    Mods = 3,
 }
 
-const TABS: [Tab; 3] = [Tab::Inject, Tab::Download, Tab::Install];
+const TABS: [Tab; 4] = [Tab::Inject, Tab::Download, Tab::Install, Tab::Mods];
+
+/// Other authors' mods CptnMath recommends, in the page's order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mod {
+    ScamDuel = 0,
+    Achievements = 1,
+}
+
+const MODS: [Mod; 2] = [Mod::ScamDuel, Mod::Achievements];
+
+impl Mod {
+    fn name(self) -> &'static str {
+        match self {
+            Mod::ScamDuel => "ScamDuel",
+            Mod::Achievements => "SumoNoir Achievements",
+        }
+    }
+
+    fn page(self) -> &'static str {
+        match self {
+            Mod::ScamDuel => "https://github.com/dadsmallbuk1/ScamDuel/releases",
+            Mod::Achievements => "https://github.com/Sumo1433/SumoNoir-Achievements/releases",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Mod::ScamDuel => tr().scamduel_desc,
+            Mod::Achievements => tr().achievements_desc,
+        }
+    }
+}
 
 /// What the cursor floats over — every interactive zone. Buttons and
 /// the language control fade their highlight in and out; the list and
@@ -178,6 +216,7 @@ enum Hover {
     Tab(Tab),
     Pack(Pack),
     SavesBtn,
+    Mod(Mod),
 }
 
 /// The fading zones' indexes in `App::fades`.
@@ -189,6 +228,8 @@ const FADE_UPDATE: usize = 4;
 /// The first pack's; the second's follows.
 const FADE_PACKS: usize = 5;
 const FADE_SAVES: usize = 7;
+/// The first mod's; the second's follows.
+const FADE_MODS: usize = 8;
 
 /// What the update's worker answers.
 enum Updated {
@@ -206,10 +247,10 @@ struct App {
     hover: Hover,
     /// The buttons' highlight fades, 0.0 off to 1.0 fully lit — the
     /// animation timer eases them toward the hover's targets.
-    fades: [f32; 8],
+    fades: [f32; 10],
     /// The update in flight, drained like the injection's.
     update_rx: Option<std::sync::mpsc::Receiver<Updated>>,
-    /// The sidebar light's slide, from 0.0 on the first page to 2.0 on
+    /// The sidebar light's slide, from 0.0 on the first page to 3.0 on
     /// the last — eased like the fades.
     tab_pos: f32,
     /// The dropdown's cascade as it opens, 0.0 shut to 1.0 fully
@@ -311,7 +352,7 @@ pub fn run() {
             tab: Tab::Inject,
             lang_open: false,
             hover: Hover::None,
-            fades: [0.0; 8],
+            fades: [0.0; 10],
             update_rx: None,
             tab_pos: 0.0,
             drop_anim: 0.0,
@@ -676,6 +717,11 @@ fn pack_at(x: i32, y: i32) -> Option<Pack> {
         .find(|&p| inside(x, y, DLBTN_X, TOP + CARD_STEP * p as i32 + DLBTN_DY, DLBTN_W, DLBTN_H))
 }
 
+/// The mod whose button is under a logical point of the mods' page.
+fn mod_at(x: i32, y: i32) -> Option<Mod> {
+    MODS.into_iter().find(|&m| inside(x, y, DLBTN_X, TOP + MOD_STEP * m as i32 + MOD_BTN_DY, DLBTN_W, DLBTN_H))
+}
+
 /// The page whose name is under a logical point of the sidebar.
 fn tab_at(x: i32, y: i32) -> Option<Tab> {
     TABS.into_iter().find(|&t| inside(x, y, NAV_X, NAV_Y + NAV_STEP * t as i32, NAV_W, NAV_H))
@@ -729,6 +775,7 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
                 Hover::None
             }
         }
+        Tab::Mods => mod_at(x, y).map_or(Hover::None, Hover::Mod),
     }
 }
 
@@ -754,6 +801,9 @@ fn animate(app: &mut App) -> bool {
     ease(&mut app.fades[FADE_UNINSTALL], lit(Hover::UninstallBtn));
     ease(&mut app.fades[FADE_UPDATE], lit(Hover::UpdateBtn));
     ease(&mut app.fades[FADE_SAVES], lit(Hover::SavesBtn));
+    for m in MODS {
+        ease(&mut app.fades[FADE_MODS + m as usize], lit(Hover::Mod(m)));
+    }
     for pack in downloads::PACKS {
         ease(&mut app.fades[FADE_PACKS + pack as usize], lit(Hover::Pack(pack)));
         let view = downloads::view(pack);
@@ -943,7 +993,7 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
     if let Some(tab) = tab_at(x, y) {
         app.tab = tab;
         match tab {
-            Tab::Inject => {}
+            Tab::Inject | Tab::Mods => {}
             Tab::Download => app.have = downloads::PACKS.map(downloads::installed),
             Tab::Install => reload_install(app),
         }
@@ -967,6 +1017,11 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
             }
         }
         Tab::Install => click_install(hwnd, app, x, y),
+        Tab::Mods => {
+            if let Some(m) = mod_at(x, y) {
+                browse(m.page());
+            }
+        }
     }
 }
 
@@ -1233,6 +1288,7 @@ unsafe fn draw(hwnd: HWND, app: &mut App) {
         Tab::Inject => draw_inject_page(mem, s, app),
         Tab::Download => draw_download_page(mem, s, app),
         Tab::Install => draw_install_page(mem, s, app),
+        Tab::Mods => draw_mods_page(mem, s, app),
     }
     // The dropdown paints last — over the page, like any popup.
     if app.lang_open {
@@ -1397,6 +1453,7 @@ unsafe fn draw_sidebar(dc: HDC, s: f32, app: &App) {
             Tab::Inject => tr().tab_inject,
             Tab::Download => tr().tab_download,
             Tab::Install => tr().tab_install,
+            Tab::Mods => tr().tab_mods,
         };
         let on = app.tab == tab || app.hover == Hover::Tab(tab);
         let color = if on { WHITE } else { SOFT };
@@ -1425,7 +1482,7 @@ unsafe fn draw_sidebar(dc: HDC, s: f32, app: &App) {
     }
 }
 
-/// A page's sign, drawn: a bolt, a falling arrow, a box.
+/// A page's sign, drawn: a bolt, a falling arrow, a box, a star.
 unsafe fn nav_icon(dc: HDC, s: f32, tab: Tab, cx: i32, cy: i32, color: COLORREF) {
     let c = Canvas::new(dc);
     let at = |x: f32, y: f32| ((cx as f32 + x) * s, (cy as f32 + y) * s);
@@ -1441,7 +1498,18 @@ unsafe fn nav_icon(dc: HDC, s: f32, tab: Tab, cx: i32, cy: i32, color: COLORREF)
             c.stroke(&[at(-9.0, -5.0), at(0.0, 0.0), at(9.0, -5.0)], color, w);
             c.stroke(&[at(0.0, 0.0), at(0.0, 10.0)], color, w);
         }
+        // The special page: its star is always lit.
+        Tab::Mods => c.polygon(&star_shape(cx as f32 * s, cy as f32 * s, 11.5 * s), Fill::Flat(ORANGE)),
     }
+}
+
+/// A five-pointed star's outline, `size` from its middle to a tip.
+fn star_shape(cx: f32, cy: f32, size: f32) -> [(f32, f32); 10] {
+    std::array::from_fn(|i| {
+        let reach = if i % 2 == 0 { size } else { size * 0.45 };
+        let turn = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+        (cx + reach * turn.cos(), cy + reach * turn.sin())
+    })
 }
 
 /// An arrow falling into a tray.
@@ -1460,6 +1528,7 @@ unsafe fn draw_header(dc: HDC, s: f32, app: &App) {
         Tab::Inject => (tr().tab_inject, tr().inject_explainer),
         Tab::Download => (tr().tab_download, tr().download_explainer),
         Tab::Install => (tr().tab_install, tr().tagline),
+        Tab::Mods => (tr().tab_mods, tr().mods_explainer),
     };
     put(dc, s, X0, 52, 390, title, 36, BOLD, 0, Align::Left, WHITE);
     let under = RECT { left: X0, top: 100, right: X0 + 360, bottom: 144 };
@@ -1719,6 +1788,54 @@ unsafe fn pack_picture(dc: HDC, s: f32, pack: Pack, x: i32, y: i32) {
                 let (nx, ny) = at(dx, dy);
                 c.disc(nx, ny, 7.0 * s, Fill::Flat(WHITE));
             }
+        }
+    }
+}
+
+/// The Recommended mods page: what each one is, and its releases on GitHub.
+unsafe fn draw_mods_page(dc: HDC, s: f32, app: &App) {
+    for m in MODS {
+        let y = TOP + MOD_STEP * m as i32;
+        card(dc, s, X0, y, PAGE_W, MOD_H);
+        mod_picture(dc, s, m, X0 + 22, y + 22);
+        let left = X0 + 112;
+        let room = DLBTN_X - 18 - left;
+        put(dc, s, left, y + 30, room, m.name(), 22, BOLD, 0, Align::Left, WHITE);
+        put(dc, s, left, y + 62, room, m.page().trim_start_matches("https://").trim_end_matches("/releases"), 14, 400, 0, Align::Left, MUTED);
+        let place = (DLBTN_X, y + MOD_BTN_DY, DLBTN_W, DLBTN_H);
+        button(dc, s, place, tr().open_page_btn, 15, Look::Main, app.fades[FADE_MODS + m as usize]);
+        fill(dc, &area(s, X0 + 22, y + 114, PAGE_W - 44, 1), PANEL_EDGE);
+        let about = RECT { left: X0 + 22, top: y + 128, right: X1 - 22, bottom: y + MOD_H - 10 };
+        paragraph(dc, s, about, m.about(), 16, 400, SOFT);
+    }
+}
+
+/// A mod's tile: a die, or a cup.
+unsafe fn mod_picture(dc: HDC, s: f32, m: Mod, x: i32, y: i32) {
+    let c = Canvas::new(dc);
+    let tile = area(s, x, y, 72, 72);
+    let at = |dx: f32, dy: f32| ((x as f32 + dx) * s, (y as f32 + dy) * s);
+    match m {
+        Mod::ScamDuel => {
+            let (top, low) = (rgb(20, 168, 132), rgb(18, 92, 128));
+            c.round(&tile, px(s, 18), Fill::Down(top, low));
+            c.round(&area(s, x + 17, y + 17, 38, 38), px(s, 9), Fill::Flat(WHITE));
+            for (dx, dy) in [(27.0, 27.0), (45.0, 27.0), (36.0, 36.0), (27.0, 45.0), (45.0, 45.0)] {
+                let (px, py) = at(dx, dy);
+                c.disc(px, py, 3.6 * s, Fill::Flat(low));
+            }
+        }
+        Mod::Achievements => {
+            c.round(&tile, px(s, 18), Fill::Down(ORANGE, rgb(196, 74, 60)));
+            for (outer, inner) in [(16.0, 24.0), (56.0, 48.0)] {
+                c.stroke(&[at(inner, 23.0), at(outer, 23.0), at(outer, 31.0), at(inner, 38.0)], WHITE, 3.0 * s);
+            }
+            c.polygon(
+                &[at(23.0, 17.0), at(49.0, 17.0), at(48.0, 33.0), at(43.0, 41.0), at(36.0, 44.0), at(29.0, 41.0), at(24.0, 33.0)],
+                Fill::Flat(WHITE),
+            );
+            c.stroke(&[at(36.0, 43.0), at(36.0, 52.0)], WHITE, 4.0 * s);
+            c.stroke(&[at(26.0, 54.0), at(46.0, 54.0)], WHITE, 4.0 * s);
         }
     }
 }
@@ -2300,8 +2417,9 @@ unsafe fn paragraph(dc: HDC, s: f32, place: RECT, value: &str, size: i32, weight
     let mut text = wide(value);
     let len = text.len() as i32 - 1;
     let mut flags = gdi::DT_WORDBREAK | gdi::DT_NOPREFIX | gdi::DT_EDITCONTROL;
-    if is_arabic(value) {
-        flags |= gdi::DT_RTLREADING;
+    let arabic = is_arabic(value);
+    if arabic {
+        flags |= gdi::DT_RTLREADING | gdi::DT_RIGHT;
     }
     SetTextColor(dc, color);
     let mut size = size;
@@ -2313,6 +2431,11 @@ unsafe fn paragraph(dc: HDC, s: f32, place: RECT, value: &str, size: i32, weight
         let fits = need.bottom <= place.bottom && need.right <= place.right;
         if fits || size <= 11 {
             let mut place = place;
+            // The block stays beside its title; its lines start from its
+            // own right edge.
+            if arabic {
+                place.right = place.right.min(place.left + need.right - need.left);
+            }
             gdi::DrawTextW(dc, text.as_mut_ptr(), len, &mut place, flags | gdi::DT_END_ELLIPSIS);
         }
         SelectObject(dc, old);
@@ -2456,5 +2579,18 @@ mod tests {
         assert_eq!(pack_at(x + w / 2, y + h / 2), None);
         // Whole in the window.
         const { assert!(SAVES_Y + SAVES_H < H) };
+    }
+
+    #[test]
+    fn the_mods_buttons_answer_where_they_are_drawn() {
+        for m in MODS {
+            let y = TOP + MOD_STEP * m as i32 + MOD_BTN_DY;
+            assert!(mod_at(DLBTN_X + 5, y + 5) == Some(m) && mod_at(DLBTN_X - 5, y + 5).is_none());
+            assert!(m.page().ends_with("/releases"));
+        }
+        assert!(TABS.last() == Some(&Tab::Mods));
+        const { assert!(TOP + MOD_STEP * MODS.len() as i32 <= H) };
+        // The sidebar's bars stay under the last page's name.
+        const { assert!(NAV_Y + NAV_STEP * TABS.len() as i32 <= MINI_Y) };
     }
 }
