@@ -77,6 +77,32 @@ fn parse(json: &[u8]) -> Result<Release, String> {
     Ok(Release { injector: asset(INJECTOR), dll: asset(DLL), tag })
 }
 
+/// Whether `repo` (`owner/name`) was pushed to within the last `days` days.
+/// `None` when GitHub cannot be reached or does not say. Used for the
+/// favorites page's "updated recently" line.
+pub fn pushed_recently(repo: &str, days: i64) -> Option<bool> {
+    let json = get(&format!("https://api.github.com/repos/{repo}")).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&json).ok()?;
+    let then = epoch(v["pushed_at"].as_str()?)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    Some(now - then <= days * 86_400)
+}
+
+/// Seconds since the epoch of an ISO-8601 UTC time (`2026-12-20T12:00:00Z`).
+fn epoch(iso: &str) -> Option<i64> {
+    let n = |a: usize, z: usize| iso.get(a..z)?.parse::<i64>().ok();
+    let (y, mo, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    let (h, mi, sec) = (n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    // Days since 1970, Howard Hinnant's days_from_civil.
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3_600 + mi * 60 + sec)
+}
+
 pub fn check() -> Result<Found, String> {
     let release = parse(&get(API)?)?;
     Ok(if version(&release.tag) <= version(env!("CARGO_PKG_VERSION")) {
@@ -394,6 +420,14 @@ pub fn cleanup() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn epoch_matches_known_times() {
+        assert_eq!(super::epoch("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(super::epoch("2000-01-01T00:00:00Z"), Some(946_684_800));
+        assert_eq!(super::epoch("2026-12-20T12:00:00Z"), Some(1_797_768_000));
+        assert!(super::epoch("nonsense").is_none());
+    }
+
     use super::*;
 
     #[test]

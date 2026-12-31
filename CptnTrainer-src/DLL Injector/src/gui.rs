@@ -114,8 +114,11 @@ const SAVES_PAGE: &str = "https://github.com/CptnMathh/SaveManager-VI/releases/t
 
 // The page of the mods CptnMath likes: one card per mod, a link to its page.
 const MOD_H: i32 = 162;
-const MOD_STEP: i32 = MOD_H + 11;
+const MOD_STEP: i32 = MOD_H + 12;
 const MOD_BTN_DY: i32 = 25;
+// The cards scroll inside this band; four do not fit at once.
+const MODS_TOP: i32 = TOP;
+const MODS_BOTTOM: i32 = H - 18;
 
 // The Installation page.
 const HALF_W: i32 = (PAGE_W - 16) / 2;
@@ -176,12 +179,13 @@ const TABS: [Tab; 4] = [Tab::Inject, Tab::Download, Tab::Install, Tab::Mods];
 /// Other authors' mods CptnMath likes, in the page's order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mod {
-    ScamDuel = 0,
+    Florida = 0,
     Achievements = 1,
-    Florida = 2,
+    ModStore = 2,
+    ScamDuel = 3,
 }
 
-const MODS: [Mod; 3] = [Mod::ScamDuel, Mod::Achievements, Mod::Florida];
+const MODS: [Mod; 4] = [Mod::Florida, Mod::Achievements, Mod::ModStore, Mod::ScamDuel];
 
 impl Mod {
     fn name(self) -> &'static str {
@@ -189,6 +193,7 @@ impl Mod {
             Mod::ScamDuel => "ScamDuel",
             Mod::Achievements => "SumoNoir Achievements",
             Mod::Florida => "Real Florida Overhaul",
+            Mod::ModStore => "ModStore6",
         }
     }
 
@@ -197,6 +202,7 @@ impl Mod {
             Mod::ScamDuel => "https://github.com/dadsmallbuk1/ScamDuel/releases",
             Mod::Achievements => "https://github.com/Sumo1433/SumoNoir-Achievements/releases",
             Mod::Florida => "https://github.com/ZBGC/Real-Florida-Overhaul/releases",
+            Mod::ModStore => "https://github.com/black-crow-dev/ModStore6/releases",
         }
     }
 
@@ -205,8 +211,23 @@ impl Mod {
             Mod::ScamDuel => tr().scamduel_desc,
             Mod::Achievements => tr().achievements_desc,
             Mod::Florida => tr().florida_desc,
+            Mod::ModStore => tr().modstore_desc,
         }
     }
+
+    /// `owner/name` on GitHub, for the freshness check.
+    fn repo(self) -> &'static str {
+        self.page().trim_start_matches("https://github.com/").trim_end_matches("/releases")
+    }
+}
+
+/// Whether a mod's repository was pushed to recently.
+#[derive(Clone, Copy, PartialEq)]
+enum Fresh {
+    Pending,
+    Recent,
+    Old,
+    Unknown,
 }
 
 /// What the cursor floats over — every interactive zone. Buttons and
@@ -258,7 +279,7 @@ struct App {
     hover: Hover,
     /// The buttons' highlight fades, 0.0 off to 1.0 fully lit — the
     /// animation timer eases them toward the hover's targets.
-    fades: [f32; 12],
+    fades: [f32; 13],
     /// The update in flight, drained like the injection's.
     update_rx: Option<std::sync::mpsc::Receiver<Updated>>,
     /// The sidebar light's slide, from 0.0 on the first page to 3.0 on
@@ -323,6 +344,13 @@ struct App {
     scan_rx: Option<std::sync::mpsc::Receiver<(std::path::PathBuf, bool, Vec<String>)>>,
     /// The files moved while a scan ran: its answer is dropped for a new one.
     scan_again: bool,
+    // The favorites page's state.
+    /// The cards' scroll, in logical pixels.
+    mods_scroll: i32,
+    /// Each mod's freshness, in the page's order.
+    mod_fresh: [Fresh; MODS.len()],
+    /// The freshness checks in flight, read off the window's thread.
+    mod_rx: Option<std::sync::mpsc::Receiver<(usize, Fresh)>>,
 }
 
 /// The programs to list, read off the window's thread.
@@ -381,7 +409,7 @@ pub fn run() {
             tab: Tab::Inject,
             lang_open: false,
             hover: Hover::None,
-            fades: [0.0; 12],
+            fades: [0.0; 13],
             update_rx: None,
             tab_pos: 0.0,
             drop_anim: 0.0,
@@ -415,6 +443,9 @@ pub fn run() {
             install_rx: None,
             scan_rx: None,
             scan_again: false,
+            mods_scroll: 0,
+            mod_fresh: [Fresh::Pending; MODS.len()],
+            mod_rx: None,
         });
         // Ownership moves into the window: WM_DESTROY reclaims the box
         // through GWLP_USERDATA — anything else drops nothing.
@@ -452,6 +483,7 @@ pub fn run() {
         state.hwnd = hwnd;
         refresh(state);
         reload_install(state);
+        start_freshness(state);
         SetTimer(hwnd, 1, 5_000, None);
         // The injection's answer lands fast — polling it on the 5 s
         // refresh timer made a quick inject look like it took seconds.
@@ -755,8 +787,54 @@ fn pack_at(x: i32, y: i32) -> Option<Pack> {
 }
 
 /// The mod whose button is under a logical point of the mods' page.
-fn mod_at(x: i32, y: i32) -> Option<Mod> {
-    MODS.into_iter().find(|&m| inside(x, y, DLBTN_X, TOP + MOD_STEP * m as i32 + MOD_BTN_DY, DLBTN_W, DLBTN_H))
+fn mod_at(app: &App, x: i32, y: i32) -> Option<Mod> {
+    mod_hit(app.mods_scroll, x, y)
+}
+
+/// The mod whose button is under a point, with the page scrolled by `scroll`.
+fn mod_hit(scroll: i32, x: i32, y: i32) -> Option<Mod> {
+    if !(MODS_TOP..MODS_BOTTOM).contains(&y) {
+        return None;
+    }
+    MODS.into_iter()
+        .find(|&m| inside(x, y, DLBTN_X, TOP + MOD_STEP * m as i32 + MOD_BTN_DY - scroll, DLBTN_W, DLBTN_H))
+}
+
+/// How far the cards can scroll: the overflow past the band, 0 when they fit.
+const fn mods_max_scroll() -> i32 {
+    let over = TOP + MOD_STEP * (MODS.len() as i32 - 1) + MOD_H - MODS_BOTTOM;
+    if over > 0 { over } else { 0 }
+}
+
+/// Starts the per-mod freshness checks, one request each, in the background.
+fn start_freshness(app: &mut App) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.mod_rx = Some(rx);
+    std::thread::spawn(move || {
+        for m in MODS {
+            let fresh = match update::pushed_recently(m.repo(), 30) {
+                Some(true) => Fresh::Recent,
+                Some(false) => Fresh::Old,
+                None => Fresh::Unknown,
+            };
+            let _ = tx.send((m as usize, fresh));
+        }
+    });
+}
+
+/// Takes the freshness answers that have arrived. Answers whether a redraw
+/// is due.
+fn drain_fresh(app: &mut App) -> bool {
+    let mut changed = false;
+    if let Some(rx) = &app.mod_rx {
+        while let Ok((i, fresh)) = rx.try_recv() {
+            if let Some(slot) = app.mod_fresh.get_mut(i) {
+                *slot = fresh;
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 /// The page whose name is under a logical point of the sidebar.
@@ -815,7 +893,7 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
                 Hover::None
             }
         }
-        Tab::Mods => mod_at(x, y).map_or(Hover::None, Hover::Mod),
+        Tab::Mods => mod_at(app, x, y).map_or(Hover::None, Hover::Mod),
     }
 }
 
@@ -906,7 +984,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 return 0;
             }
             let app = &mut *ptr;
-            let got = drain_result(app) | drain_list(app) | drain_install(app) | watch_downloads(app);
+            let got = drain_result(app) | drain_list(app) | drain_install(app) | watch_downloads(app) | drain_fresh(app);
             let ask = std::mem::take(&mut app.ask_elevation);
             if got {
                 InvalidateRect(hwnd, null_mut(), 0);
@@ -979,6 +1057,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     app.selected = app.selected.saturating_sub(1);
                 }
                 keep_visible(app);
+            } else if app.tab == Tab::Mods {
+                let delta = ((wp >> 16) as i16) as i32;
+                app.mods_scroll = (app.mods_scroll - delta / 2).clamp(0, mods_max_scroll());
             }
             InvalidateRect(hwnd, null_mut(), 0);
             0
@@ -1073,7 +1154,7 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
         }
         Tab::Install => click_install(hwnd, app, x, y),
         Tab::Mods => {
-            if let Some(m) = mod_at(x, y) {
+            if let Some(m) = mod_at(app, x, y) {
                 browse(m.page());
             }
         }
@@ -1891,19 +1972,41 @@ unsafe fn pack_picture(dc: HDC, s: f32, pack: Pack, x: i32, y: i32) {
 
 /// The page of the mods CptnMath likes: what each one is, and its releases on GitHub.
 unsafe fn draw_mods_page(dc: HDC, s: f32, app: &App) {
+    // The cards are clipped to their band so a scrolled one never paints over
+    // the header or the sidebar.
+    let rgn = gdi::CreateRectRgn(px(s, X0 - 8), px(s, MODS_TOP), px(s, X1 + 10), px(s, MODS_BOTTOM));
+    gdi::SelectClipRgn(dc, rgn);
     for m in MODS {
-        let y = TOP + MOD_STEP * m as i32;
+        let y = TOP + MOD_STEP * m as i32 - app.mods_scroll;
         card(dc, s, X0, y, PAGE_W, MOD_H);
         mod_picture(dc, s, m, X0 + 22, y + 14);
         let left = X0 + 112;
         let room = DLBTN_X - 18 - left;
-        put(dc, s, left, y + 22, room, m.name(), 22, BOLD, 0, Align::Left, WHITE);
-        put(dc, s, left, y + 54, room, m.page().trim_start_matches("https://").trim_end_matches("/releases"), 14, 400, 0, Align::Left, MUTED);
+        put(dc, s, left, y + 20, room, m.name(), 22, BOLD, 0, Align::Left, WHITE);
+        put(dc, s, left, y + 50, room, m.repo(), 14, 400, 0, Align::Left, MUTED);
+        let (ftext, fcolor) = match app.mod_fresh[m as usize] {
+            Fresh::Recent => (tr().fresh_recent, GREEN),
+            Fresh::Old => (tr().fresh_old, MUTED),
+            Fresh::Pending => (tr().fresh_checking, MUTED),
+            Fresh::Unknown => ("", MUTED),
+        };
+        put(dc, s, left, y + 72, room, ftext, 13, SEMI, 0, Align::Left, fcolor);
         let place = (DLBTN_X, y + MOD_BTN_DY, DLBTN_W, DLBTN_H);
         button(dc, s, place, tr().open_page_btn, 15, Look::Main, app.fades[FADE_MODS + m as usize]);
         fill(dc, &area(s, X0 + 22, y + 98, PAGE_W - 44, 1), PANEL_EDGE);
-        let about = RECT { left: X0 + 22, top: y + 107, right: X1 - 22, bottom: y + MOD_H - 8 };
+        let about = RECT { left: X0 + 22, top: y + 108, right: X1 - 22, bottom: y + MOD_H - 8 };
         paragraph(dc, s, about, m.about(), 16, 400, SOFT);
+    }
+    gdi::SelectClipRgn(dc, null_mut());
+    DeleteObject(rgn as HGDIOBJ);
+    // The scroll bar, only when the cards overflow.
+    let max = mods_max_scroll();
+    if max > 0 {
+        let track = MODS_BOTTOM - MODS_TOP;
+        let content = MOD_STEP * (MODS.len() as i32 - 1) + MOD_H;
+        let thumb = (track * track / content).clamp(30, track);
+        let top = MODS_TOP + ((track - thumb) as f32 * app.mods_scroll as f32 / max as f32) as i32;
+        Canvas::new(dc).round(&area(s, X1 - 6, top, 5, thumb), px(s, 2), Fill::Flat(blend(PANEL_EDGE, PINK, 0.45)));
     }
 }
 
@@ -1941,6 +2044,18 @@ unsafe fn mod_picture(dc: HDC, s: f32, m: Mod, x: i32, y: i32) {
             c.disc(px, py, 15.0 * s, Fill::Flat(WHITE));
             c.polygon(&[at(22.6, 36.8), at(49.4, 36.8), at(36.0, 57.0)], Fill::Flat(WHITE));
             c.disc(px, py, 6.0 * s, Fill::Flat(blend(top, low, 0.4)));
+        }
+        Mod::ModStore => {
+            let (top, low) = (rgb(120, 94, 232), rgb(36, 150, 232));
+            c.round(&tile, px(s, 18), Fill::Down(top, low));
+            // A shop awning over an open door.
+            c.round(&area(s, x + 18, y + 20, 36, 10), px(s, 3), Fill::Flat(WHITE));
+            for k in 0..4 {
+                let bx = 18.0 + k as f32 * 9.0;
+                c.polygon(&[at(bx, 30.0), at(bx + 9.0, 30.0), at(bx + 6.0, 37.0), at(bx + 3.0, 37.0)], Fill::Flat(blend(top, low, 0.3)));
+            }
+            c.round(&area(s, x + 20, y + 30, 32, 26), px(s, 2), Fill::Flat(WHITE));
+            c.round(&area(s, x + 31, y + 40, 10, 16), px(s, 1), Fill::Flat(blend(top, low, 0.45)));
         }
     }
 }
@@ -2705,13 +2820,18 @@ mod tests {
     #[test]
     fn the_mods_buttons_answer_where_they_are_drawn() {
         for m in MODS {
-            let y = TOP + MOD_STEP * m as i32 + MOD_BTN_DY;
-            assert!(mod_at(DLBTN_X + 5, y + 5) == Some(m) && mod_at(DLBTN_X - 5, y + 5).is_none());
-            assert!(m.page().ends_with("/releases"));
+            let base = TOP + MOD_STEP * m as i32 + MOD_BTN_DY;
+            // Scroll the card into the band, then hit its button where it lands.
+            let scroll = (base - 300).clamp(0, mods_max_scroll());
+            let y = base - scroll;
+            assert!(mod_hit(scroll, DLBTN_X + 5, y + 5) == Some(m), "{}", m.repo());
+            assert!(mod_hit(scroll, DLBTN_X - 5, y + 5).is_none());
+            assert!(m.page().ends_with("/releases") && m.repo().matches('/').count() == 1);
         }
         assert!(TABS.last() == Some(&Tab::Mods));
-        const { assert!(TOP + MOD_STEP * MODS.len() as i32 <= H) };
-        const { assert!(FADE_MODS + MODS.len() == 12) };
+        // Four cards do not fit: the band scrolls.
+        const { assert!(mods_max_scroll() > 0) };
+        const { assert!(FADE_MODS + MODS.len() == 13) };
         // The sidebar's bars stay under the last page's name.
         const { assert!(NAV_Y + NAV_STEP * TABS.len() as i32 <= MINI_Y) };
     }
