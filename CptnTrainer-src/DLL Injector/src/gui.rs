@@ -74,13 +74,16 @@ const PAGE_W: i32 = X1 - X0;
 const HERO_H: i32 = 154;
 const TOP: i32 = 172;
 
-// The header's two pills: update and language.
+// The header's three pills: Discord, update and language.
 const PILL_Y: i32 = 18;
 const PILL_H: i32 = 36;
 const LANG_W: i32 = 96;
 const LANG_X: i32 = X1 - LANG_W;
 const UPD_W: i32 = 140;
 const UPD_X: i32 = LANG_X - 10 - UPD_W;
+const DISCORD_W: i32 = 120;
+const DISCORD_X: i32 = UPD_X - 10 - DISCORD_W;
+const DISCORD_PAGE: &str = "https://discord.gg/c2T9Mahzcb";
 const DROP_W: i32 = 190;
 const DROP_X: i32 = X1 - DROP_W;
 const DROP_ROW: i32 = 36;
@@ -110,9 +113,9 @@ const SAVES_BTN: (i32, i32, i32, i32) = (DLBTN_X, SAVES_Y + 11, DLBTN_W, 42);
 const SAVES_PAGE: &str = "https://github.com/CptnMathh/SaveManager-VI/releases/tag/Release-v0.1.0";
 
 // The page of the mods CptnMath likes: one card per mod, a link to its page.
-const MOD_H: i32 = 208;
-const MOD_STEP: i32 = MOD_H + 16;
-const MOD_BTN_DY: i32 = 33;
+const MOD_H: i32 = 162;
+const MOD_STEP: i32 = MOD_H + 11;
+const MOD_BTN_DY: i32 = 25;
 
 // The Installation page.
 const HALF_W: i32 = (PAGE_W - 16) / 2;
@@ -141,6 +144,8 @@ const ORANGE: COLORREF = rgb(255, 146, 61);
 const WHITE: COLORREF = rgb(246, 244, 252);
 const SOFT: COLORREF = rgb(190, 176, 216);
 const MUTED: COLORREF = rgb(152, 141, 182);
+const YELLOW: COLORREF = rgb(255, 208, 66);
+const BLURPLE: COLORREF = rgb(88, 101, 242);
 const GREEN: COLORREF = rgb(72, 226, 178);
 const RED: COLORREF = rgb(255, 98, 112);
 
@@ -173,15 +178,17 @@ const TABS: [Tab; 4] = [Tab::Inject, Tab::Download, Tab::Install, Tab::Mods];
 enum Mod {
     ScamDuel = 0,
     Achievements = 1,
+    Florida = 2,
 }
 
-const MODS: [Mod; 2] = [Mod::ScamDuel, Mod::Achievements];
+const MODS: [Mod; 3] = [Mod::ScamDuel, Mod::Achievements, Mod::Florida];
 
 impl Mod {
     fn name(self) -> &'static str {
         match self {
             Mod::ScamDuel => "ScamDuel",
             Mod::Achievements => "SumoNoir Achievements",
+            Mod::Florida => "Real Florida Overhaul",
         }
     }
 
@@ -189,6 +196,7 @@ impl Mod {
         match self {
             Mod::ScamDuel => "https://github.com/dadsmallbuk1/ScamDuel/releases",
             Mod::Achievements => "https://github.com/Sumo1433/SumoNoir-Achievements/releases",
+            Mod::Florida => "https://github.com/ZBGC/Real-Florida-Overhaul/releases",
         }
     }
 
@@ -196,6 +204,7 @@ impl Mod {
         match self {
             Mod::ScamDuel => tr().scamduel_desc,
             Mod::Achievements => tr().achievements_desc,
+            Mod::Florida => tr().florida_desc,
         }
     }
 }
@@ -211,6 +220,7 @@ enum Hover {
     InstallBtn,
     UninstallBtn,
     UpdateBtn,
+    DiscordBtn,
     Row(usize),
     Drop(usize),
     Tab(Tab),
@@ -228,8 +238,9 @@ const FADE_UPDATE: usize = 4;
 /// The first pack's; the second's follows.
 const FADE_PACKS: usize = 5;
 const FADE_SAVES: usize = 7;
-/// The first mod's; the second's follows.
-const FADE_MODS: usize = 8;
+const FADE_DISCORD: usize = 8;
+/// The first mod's; the others' follow.
+const FADE_MODS: usize = 9;
 
 /// What the update's worker answers.
 enum Updated {
@@ -247,7 +258,7 @@ struct App {
     hover: Hover,
     /// The buttons' highlight fades, 0.0 off to 1.0 fully lit — the
     /// animation timer eases them toward the hover's targets.
-    fades: [f32; 10],
+    fades: [f32; 12],
     /// The update in flight, drained like the injection's.
     update_rx: Option<std::sync::mpsc::Receiver<Updated>>,
     /// The sidebar light's slide, from 0.0 on the first page to 3.0 on
@@ -370,7 +381,7 @@ pub fn run() {
             tab: Tab::Inject,
             lang_open: false,
             hover: Hover::None,
-            fades: [0.0; 10],
+            fades: [0.0; 12],
             update_rx: None,
             tab_pos: 0.0,
             drop_anim: 0.0,
@@ -782,6 +793,9 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
     if inside(x, y, UPD_X, PILL_Y, UPD_W, PILL_H) {
         return Hover::UpdateBtn;
     }
+    if inside(x, y, DISCORD_X, PILL_Y, DISCORD_W, PILL_H) {
+        return Hover::DiscordBtn;
+    }
     match app.tab {
         Tab::Inject => {
             if inside(x, y, X0, INJBTN_Y, PAGE_W, INJBTN_H) {
@@ -830,6 +844,7 @@ fn animate(app: &mut App) -> bool {
     ease(&mut app.fades[FADE_INSTALL], lit(Hover::InstallBtn));
     ease(&mut app.fades[FADE_UNINSTALL], lit(Hover::UninstallBtn));
     ease(&mut app.fades[FADE_UPDATE], lit(Hover::UpdateBtn));
+    ease(&mut app.fades[FADE_DISCORD], lit(Hover::DiscordBtn));
     ease(&mut app.fades[FADE_SAVES], lit(Hover::SavesBtn));
     for m in MODS {
         ease(&mut app.fades[FADE_MODS + m as usize], lit(Hover::Mod(m)));
@@ -1012,6 +1027,10 @@ fn click(hwnd: HWND, app: &mut App, x: i32, y: i32) {
     // The language button.
     if inside(x, y, LANG_X, PILL_Y, LANG_W, PILL_H) {
         app.lang_open = true;
+        return;
+    }
+    if inside(x, y, DISCORD_X, PILL_Y, DISCORD_W, PILL_H) {
+        browse(DISCORD_PAGE);
         return;
     }
     if inside(x, y, UPD_X, PILL_Y, UPD_W, PILL_H) {
@@ -1413,7 +1432,7 @@ unsafe fn paint_backdrop(dc: HDC, w: i32, h: i32, s: f32, logo: Option<&Image>) 
     put(mem, s, 90, 26, 130, "CPTN", 24, BOLD, 2, Align::Left, WHITE);
     put(mem, s, 90, 54, 130, "TRAINER", 24, BOLD, 2, Align::Left, PINK);
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
-    put(mem, s, 24, H - 34, 180, version, 13, 400, 0, Align::Left, MUTED);
+    put(mem, s, 24, H - 48, SIDE_W - 48, version, 22, BOLD, 0, Align::Left, SOFT);
     SelectObject(mem, old);
     gdi::DeleteDC(mem);
     bmp
@@ -1527,7 +1546,13 @@ unsafe fn draw_sidebar(dc: HDC, s: f32, app: &App) {
         };
         let on = app.tab == tab || app.hover == Hover::Tab(tab);
         let color = if on { WHITE } else { SOFT };
-        nav_icon(dc, s, tab, NAV_X + 34, y + NAV_H / 2, if app.tab == tab { ORANGE } else { color });
+        let sign = match tab {
+            // The favorites' star shines under the cursor too.
+            Tab::Mods if on => YELLOW,
+            _ if app.tab == tab => ORANGE,
+            _ => color,
+        };
+        nav_icon(dc, s, tab, NAV_X + 34, y + NAV_H / 2, sign);
         put(dc, s, NAV_X + 62, y + 16, NAV_W - 72, label, 17, SEMI, 0, Align::Left, color);
         // A newer pack shows from the other pages too.
         if tab == Tab::Download && app.newer {
@@ -1568,8 +1593,7 @@ unsafe fn nav_icon(dc: HDC, s: f32, tab: Tab, cx: i32, cy: i32, color: COLORREF)
             c.stroke(&[at(-9.0, -5.0), at(0.0, 0.0), at(9.0, -5.0)], color, w);
             c.stroke(&[at(0.0, 0.0), at(0.0, 10.0)], color, w);
         }
-        // The special page: its star is always lit.
-        Tab::Mods => c.polygon(&star_shape(cx as f32 * s, cy as f32 * s, 11.5 * s), Fill::Flat(ORANGE)),
+        Tab::Mods => c.polygon(&star_shape(cx as f32 * s, cy as f32 * s, 11.5 * s), Fill::Flat(color)),
     }
 }
 
@@ -1607,10 +1631,13 @@ unsafe fn draw_header(dc: HDC, s: f32, app: &App) {
     // Not while a pack comes in: the update restarts the launcher.
     let ready = app.update_rx.is_none() && !downloads::any_running();
     let label = if app.update_rx.is_some() { "UPDATE…" } else { "UPDATE" };
-    pill(dc, s, UPD_X, UPD_W, app.fades[FADE_UPDATE] * f32::from(ready));
+    pill(dc, s, DISCORD_X, DISCORD_W, BLURPLE, app.fades[FADE_DISCORD]);
+    put(dc, s, DISCORD_X + DISCORD_W / 2, PILL_Y + 9, DISCORD_W - 20, "DISCORD", 13, BOLD, 1, Align::Center, WHITE);
+
+    pill(dc, s, UPD_X, UPD_W, BTN_IDLE, app.fades[FADE_UPDATE] * f32::from(ready));
     put(dc, s, UPD_X + UPD_W / 2, PILL_Y + 9, UPD_W - 20, label, 13, BOLD, 1, Align::Center, if ready { WHITE } else { MUTED });
 
-    pill(dc, s, LANG_X, LANG_W, app.fades[FADE_LANG]);
+    pill(dc, s, LANG_X, LANG_W, BTN_IDLE, app.fades[FADE_LANG]);
     draw_flag(dc, s, LANG_X + 16, PILL_Y + 12, lang::current());
     let word = match lang::current() {
         Lang::En => "EN",
@@ -1630,10 +1657,10 @@ unsafe fn draw_header(dc: HDC, s: f32, app: &App) {
     c.stroke(&[at(73, 16), at(77, 20), at(81, 16)], SOFT, 1.8 * s);
 }
 
-unsafe fn pill(dc: HDC, s: f32, x: i32, w: i32, fade: f32) {
+unsafe fn pill(dc: HDC, s: f32, x: i32, w: i32, color: COLORREF, fade: f32) {
     let rect = area(s, x, PILL_Y, w, PILL_H);
     let c = Canvas::new(dc);
-    c.round(&rect, px(s, PILL_H / 2), Fill::Flat(blend(BTN_IDLE, WHITE, 0.12 * fade)));
+    c.round(&rect, px(s, PILL_H / 2), Fill::Flat(blend(color, WHITE, 0.12 * fade)));
     c.outline(&rect, px(s, PILL_H / 2), blend(PANEL_EDGE, PINK, 0.3 + 0.5 * fade), s);
 }
 
@@ -1867,20 +1894,20 @@ unsafe fn draw_mods_page(dc: HDC, s: f32, app: &App) {
     for m in MODS {
         let y = TOP + MOD_STEP * m as i32;
         card(dc, s, X0, y, PAGE_W, MOD_H);
-        mod_picture(dc, s, m, X0 + 22, y + 22);
+        mod_picture(dc, s, m, X0 + 22, y + 14);
         let left = X0 + 112;
         let room = DLBTN_X - 18 - left;
-        put(dc, s, left, y + 30, room, m.name(), 22, BOLD, 0, Align::Left, WHITE);
-        put(dc, s, left, y + 62, room, m.page().trim_start_matches("https://").trim_end_matches("/releases"), 14, 400, 0, Align::Left, MUTED);
+        put(dc, s, left, y + 22, room, m.name(), 22, BOLD, 0, Align::Left, WHITE);
+        put(dc, s, left, y + 54, room, m.page().trim_start_matches("https://").trim_end_matches("/releases"), 14, 400, 0, Align::Left, MUTED);
         let place = (DLBTN_X, y + MOD_BTN_DY, DLBTN_W, DLBTN_H);
         button(dc, s, place, tr().open_page_btn, 15, Look::Main, app.fades[FADE_MODS + m as usize]);
-        fill(dc, &area(s, X0 + 22, y + 114, PAGE_W - 44, 1), PANEL_EDGE);
-        let about = RECT { left: X0 + 22, top: y + 128, right: X1 - 22, bottom: y + MOD_H - 10 };
+        fill(dc, &area(s, X0 + 22, y + 98, PAGE_W - 44, 1), PANEL_EDGE);
+        let about = RECT { left: X0 + 22, top: y + 107, right: X1 - 22, bottom: y + MOD_H - 8 };
         paragraph(dc, s, about, m.about(), 16, 400, SOFT);
     }
 }
 
-/// A mod's tile: a die, or a cup.
+/// A mod's tile: a die, a cup, or a map's pin.
 unsafe fn mod_picture(dc: HDC, s: f32, m: Mod, x: i32, y: i32) {
     let c = Canvas::new(dc);
     let tile = area(s, x, y, 72, 72);
@@ -1906,6 +1933,14 @@ unsafe fn mod_picture(dc: HDC, s: f32, m: Mod, x: i32, y: i32) {
             );
             c.stroke(&[at(36.0, 43.0), at(36.0, 52.0)], WHITE, 4.0 * s);
             c.stroke(&[at(26.0, 54.0), at(46.0, 54.0)], WHITE, 4.0 * s);
+        }
+        Mod::Florida => {
+            let (top, low) = (rgb(38, 150, 232), rgb(232, 72, 150));
+            c.round(&tile, px(s, 18), Fill::Down(top, low));
+            let (px, py) = at(36.0, 30.0);
+            c.disc(px, py, 15.0 * s, Fill::Flat(WHITE));
+            c.polygon(&[at(22.6, 36.8), at(49.4, 36.8), at(36.0, 57.0)], Fill::Flat(WHITE));
+            c.disc(px, py, 6.0 * s, Fill::Flat(blend(top, low, 0.4)));
         }
     }
 }
@@ -2676,6 +2711,7 @@ mod tests {
         }
         assert!(TABS.last() == Some(&Tab::Mods));
         const { assert!(TOP + MOD_STEP * MODS.len() as i32 <= H) };
+        const { assert!(FADE_MODS + MODS.len() == 12) };
         // The sidebar's bars stay under the last page's name.
         const { assert!(NAV_Y + NAV_STEP * TABS.len() as i32 <= MINI_Y) };
     }
