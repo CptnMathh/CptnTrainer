@@ -221,13 +221,33 @@ impl Mod {
     }
 }
 
-/// Whether a mod's repository was pushed to recently.
+/// How long ago a mod published its latest GitHub release.
 #[derive(Clone, Copy, PartialEq)]
 enum Fresh {
+    /// The check is still running.
     Pending,
-    Recent,
-    Old,
-    Unknown,
+    /// No release to show (none published, or GitHub unreachable): hide.
+    Hidden,
+    /// Days since the latest release.
+    Age(i64),
+}
+
+/// A localized "two days ago" for `days` since the latest release.
+fn ago_text(days: i64) -> String {
+    let t = tr();
+    if days <= 0 {
+        t.ago_today.to_owned()
+    } else if days == 1 {
+        t.ago_yesterday.to_owned()
+    } else if days < 7 {
+        t.ago_days.replace("{}", &days.to_string())
+    } else if days < 30 {
+        t.ago_weeks.replace("{}", &(days / 7).to_string())
+    } else if days < 365 {
+        t.ago_months.replace("{}", &(days / 30).to_string())
+    } else {
+        t.ago_years.replace("{}", &(days / 365).to_string())
+    }
 }
 
 /// What the cursor floats over — every interactive zone. Buttons and
@@ -812,10 +832,9 @@ fn start_freshness(app: &mut App) {
     app.mod_rx = Some(rx);
     std::thread::spawn(move || {
         for m in MODS {
-            let fresh = match update::pushed_recently(m.repo(), 30) {
-                Some(true) => Fresh::Recent,
-                Some(false) => Fresh::Old,
-                None => Fresh::Unknown,
+            let fresh = match update::release_age_days(m.repo()) {
+                Some(days) => Fresh::Age(days),
+                None => Fresh::Hidden,
             };
             let _ = tx.send((m as usize, fresh));
         }
@@ -1984,13 +2003,14 @@ unsafe fn draw_mods_page(dc: HDC, s: f32, app: &App) {
         let room = DLBTN_X - 18 - left;
         put(dc, s, left, y + 20, room, m.name(), 22, BOLD, 0, Align::Left, WHITE);
         put(dc, s, left, y + 50, room, m.repo(), 14, 400, 0, Align::Left, MUTED);
-        let (ftext, fcolor) = match app.mod_fresh[m as usize] {
-            Fresh::Recent => (tr().fresh_recent, GREEN),
-            Fresh::Old => (tr().fresh_old, MUTED),
-            Fresh::Pending => (tr().fresh_checking, MUTED),
-            Fresh::Unknown => ("", MUTED),
+        let line = match app.mod_fresh[m as usize] {
+            Fresh::Age(days) => Some((ago_text(days), if days <= 30 { GREEN } else { MUTED })),
+            Fresh::Pending => Some((tr().fresh_checking.to_owned(), MUTED)),
+            Fresh::Hidden => None,
         };
-        put(dc, s, left, y + 72, room, ftext, 13, SEMI, 0, Align::Left, fcolor);
+        if let Some((ftext, fcolor)) = line {
+            put(dc, s, left, y + 72, room, &ftext, 13, SEMI, 0, Align::Left, fcolor);
+        }
         let place = (DLBTN_X, y + MOD_BTN_DY, DLBTN_W, DLBTN_H);
         button(dc, s, place, tr().open_page_btn, 15, Look::Main, app.fades[FADE_MODS + m as usize]);
         fill(dc, &area(s, X0 + 22, y + 98, PAGE_W - 44, 1), PANEL_EDGE);

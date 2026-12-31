@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 Discord
+    url: https://discord.gg/c2T9Mahzcb
+    about: Chat, quick questions and help with CptnTrainer.
+  - name: 🗨️ Discussions
+    url: https://github.com/CptnMathh/CptnTrainer/discussions
+    about: Ask questions, share setups and suggest ideas before opening an issue.

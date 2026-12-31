@@ -77,15 +77,15 @@ fn parse(json: &[u8]) -> Result<Release, String> {
     Ok(Release { injector: asset(INJECTOR), dll: asset(DLL), tag })
 }
 
-/// Whether `repo` (`owner/name`) was pushed to within the last `days` days.
-/// `None` when GitHub cannot be reached or does not say. Used for the
-/// favorites page's "updated recently" line.
-pub fn pushed_recently(repo: &str, days: i64) -> Option<bool> {
-    let json = get(&format!("https://api.github.com/repos/{repo}")).ok()?;
+/// Days since `repo` (`owner/name`) published its latest GitHub release.
+/// `None` when the repo has no release or GitHub cannot be reached, so the
+/// favorites page hides the line rather than showing a guess.
+pub fn release_age_days(repo: &str) -> Option<i64> {
+    let json = get(&format!("https://api.github.com/repos/{repo}/releases/latest")).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&json).ok()?;
-    let then = epoch(v["pushed_at"].as_str()?)?;
+    let then = epoch(v["published_at"].as_str()?)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
-    Some(now - then <= days * 86_400)
+    Some(((now - then).max(0)) / 86_400)
 }
 
 /// Seconds since the epoch of an ISO-8601 UTC time (`2026-12-20T12:00:00Z`).
