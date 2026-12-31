@@ -1542,7 +1542,8 @@ static PINS_DUE: AtomicBool = AtomicBool::new(true);
 /// The frame the player's ped was first seen — the settle grace counts
 /// from there; 0 while the world is not there yet.
 static PINS_PED_AT: AtomicU64 = AtomicU64::new(0);
-/// Whether the game is calm enough for the boot restore, and since when.
+/// Whether the game is calm enough for the boot restore, and since when. Up
+/// for the session once the rows are back.
 static PINS_CALM: Mutex<super::presence::Calm> = Mutex::new(super::presence::Calm::new());
 static PINS_GO: AtomicBool = AtomicBool::new(false);
 
@@ -8998,13 +8999,20 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         let _ =
             unsafe { self.native(0xC753_288C_9B02_4633, &[me[0], me[1], ped[0], ped[1], 1, 0]) };
         e(0x5002_B783_FE5F_3AED, &[0xE0D2_835F]);
-        // SAFETY: as above; the player's group index.
-        let group = unsafe { self.native(0x4B18_598A_0E9D_1ECC, &[me[0], me[1]]) }
-            .map_or([0, 0], |r| [r[0], r[1]]);
-        // SAFETY: as above.
-        let _ = unsafe { self.native(0x4E6F_915D_5756_A313, &[group[0], group[1], 1]) };
-        e(0x4C0D_B9B8_D1D0_BDBF, &[group[0], group[1], 1]);
-        e(0xBF11_3FA5_B6CE_F325, &[1]);
+        // The player's group, joined from a script thread: a group the title
+        // does not find is looked up in the asking script's own, and with no
+        // script behind the call that is a null pointer read.
+        scriptthread::post(Want::Script, move |ctx| {
+            if ctx.native(DOES_ENTITY_EXIST, &ped).is_none_or(|r| r[0] == 0) {
+                return;
+            }
+            let group = ctx
+                .native(0x4B18_598A_0E9D_1ECC, &me)
+                .map_or([0, 0], |r| [r[0], r[1]]);
+            ctx.native(0x4E6F_915D_5756_A313, &[group[0], group[1], 1]);
+            ctx.native(0x4C0D_B9B8_D1D0_BDBF, &[ped[0], ped[1], group[0], group[1], 1]);
+            ctx.native(0xBF11_3FA5_B6CE_F325, &[ped[0], ped[1], 1]);
+        });
         // CptnMath's relationships: the player's allies hate the
         // player's enemies, both ways.
         for enemy in ["rel_player_enemy", "hates_player"] {
@@ -17479,7 +17487,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // First person kept from last time: its native is a one-shot, given
         // once, a breath after the player is there.
         let due = FIRST_PERSON_AT.load(Ordering::Relaxed);
-        if due != 0 && frame.is_multiple_of(30) {
+        if due != 0 && frame.is_multiple_of(30) && PINS_GO.load(Ordering::Relaxed) {
             if due == 1 {
                 // SAFETY: as above; no arguments.
                 if unsafe { self.native(PLAYER_PED_ID, &[]) }.is_ok_and(|me| me[0] != 0) {
@@ -17568,7 +17576,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         // once a second, a balance that dropped below its pin is paid
         // back up — through the title's own reward and transaction
         // paths, one top-up at a time. Never while a grant is in
-        // flight: it would double-pay.
+        // flight: it would double-pay. Nor before the game is calm: a balance
+        // read while the save still loads is not the player's, and would be
+        // paid up for good.
         if frame.is_multiple_of(5)
             && (LOCK_CASH_DUE.load(Ordering::Relaxed) || LOCK_BANK_DUE.load(Ordering::Relaxed))
             && let Ok(wallet) = Wallet::checked(self.base, self.size as u32)
@@ -17591,7 +17601,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         timed!(REGION_KEEPERS, if frame.is_multiple_of(60) {
             let lock_cash = LOCK_CASH.load(Ordering::Relaxed);
             let lock_bank = LOCK_BANK.load(Ordering::Relaxed);
-            if lock_cash > 0 || lock_bank >= 0 {
+            if (lock_cash > 0 || lock_bank >= 0) && PINS_GO.load(Ordering::Relaxed) {
                 if lock_cash > 0
                     && CASH.lock().unwrap_or_else(|e| e.into_inner()).is_none()
                     && Wallet::checked(self.base, self.size as u32)
