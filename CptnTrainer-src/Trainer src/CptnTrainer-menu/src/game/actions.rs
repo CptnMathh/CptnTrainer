@@ -1060,6 +1060,45 @@ const FAIL_FADED: u64 = 1 << 63;
 /// CptnMath's riot: the toggle and the peds already turned (at most
 /// 200, the oldest forgotten) so they calm down when it goes off.
 static RIOT_ON: AtomicBool = AtomicBool::new(false);
+
+/// A body made for the player, in the world but not taken yet.
+struct BodyTaking {
+    ped: [u64; 2],
+    model: u64,
+    restore: bool,
+    landed: Instant,
+    /// Since when the game shows it.
+    shown: Option<Instant>,
+}
+static BODY_TAKING: Mutex<Option<BodyTaking>> = Mutex::new(None);
+
+/// A body just taken, looked at a few times to be sure it shows.
+struct BodyWatch {
+    ped: [u64; 2],
+    model: u64,
+    taken: Instant,
+    looks: usize,
+    /// How many times the game hid it again.
+    hidden: u32,
+}
+static BODY_WATCH: Mutex<Option<BodyWatch>> = Mutex::new(None);
+/// When it is looked at, in seconds after the switch.
+const BODY_LOOKS: [u64; 3] = [1, 3, 6];
+
+/// A new body is taken after this long whatever it looks like.
+const BODY_LATEST: Duration = Duration::from_secs(3);
+
+/// Whether a new body may be taken: `waited` since it landed, `shown` since
+/// the game shows it (it makes them hidden), and its clothes `loaded`
+/// (`None`: not told, as for an animal).
+fn body_ready(waited: Duration, shown: Option<Duration>, loaded: Option<bool>) -> bool {
+    let enough = match loaded {
+        Some(true) => Duration::from_millis(300),
+        Some(false) => BODY_LATEST,
+        None => Duration::from_millis(800),
+    };
+    waited >= BODY_LATEST || shown.is_some_and(|shown| shown >= enough)
+}
 static RIOTERS: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
 
 /// CptnMath's scriptspawn: a ped creation submitted to the title's
@@ -1547,6 +1586,14 @@ static PINS_PED_AT: AtomicU64 = AtomicU64::new(0);
 static PINS_CALM: Mutex<super::presence::Calm> = Mutex::new(super::presence::Calm::new());
 static PINS_GO: AtomicBool = AtomicBool::new(false);
 
+/// Whether the player has entered the game: until then the hook only looks
+/// for that, and every other work of ours waits. The hook goes in while the
+/// loading ends, and the work on top of it made the game stand still.
+static ENTERED: AtomicBool = AtomicBool::new(false);
+static ENTRY: Mutex<super::presence::Entry> = Mutex::new(super::presence::Entry::new());
+/// Updates between two looks.
+const ENTRY_EVERY: u64 = 5;
+
 /// What the script threads last read of the cutscenes ([`cutscene_note`]; 0:
 /// nothing yet), when they last asked, and the clock both are counted on.
 static CUTSCENE_SEEN: AtomicU64 = AtomicU64::new(0);
@@ -1964,6 +2011,12 @@ fn save_body(model: Option<u64>) {
             });
         });
     }
+}
+
+/// The body `ped` was just taken: looked at for a few seconds.
+fn watch_body(ped: [u64; 2], model: u64) {
+    *BODY_WATCH.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(BodyWatch { ped, model, taken: Instant::now(), looks: 0, hidden: 0 });
 }
 
 /// A failed startup body restore is retried a few times, then stops so
@@ -2962,6 +3015,18 @@ pub(super) fn shutdown_vipose() {}
 /// status besides this.
 pub(super) fn game_on() -> bool {
     GAME.get().is_some()
+}
+
+/// Whether the player has entered the game (see [`ENTERED`]).
+pub(super) fn entered() -> bool {
+    ENTERED.load(Ordering::Relaxed)
+}
+
+/// Lets the work begin.
+pub(super) fn enter(why: &str) {
+    if !ENTERED.swap(true, Ordering::Relaxed) {
+        log(&format!("update {}: {why} — the trainer's work begins", FRAMES.load(Ordering::Relaxed)));
+    }
 }
 
 /// Whether the player ped was ever seen — the world reached (see
@@ -5561,6 +5626,7 @@ impl Game {
                 // SAFETY: as above.
                 if unsafe { self.become_ped([me[0], me[1]], p) } {
                     if let Some(model) = model {
+                        watch_body(p, model);
                         save_body(Some(model));
                     } else {
                         log(
@@ -6116,6 +6182,7 @@ impl Game {
                     .entity_pos(ped)
                     .ok_or("the current character has no position")?;
                 Self::post_ped_spawn(model, 0, at, 4, false);
+                crate::knobs::show_wait(crate::lang::tr("Play as: loading the character…"));
                 Ok(format!(
                     "{} is loading; you take it when ready.",
                     entry.name
@@ -8428,54 +8495,15 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                                     unsafe { self.setup_enemy(ped) };
                                 }
                                 4 => {
-                                    // The saved body: the player goes in, the
-                                    // protagonist kept for Back to yourself.
-                                    // SAFETY: as above.
-                                    let me = unsafe { self.native(PLAYER_PED_ID, &[]) }
-                                        .ok()
-                                        .filter(|m| m[0] != 0);
-                                    // SAFETY: as above.
-                                    let guard = unsafe { self.swap_guard() };
-                                    if let Some(me) = me
-                                        && guard.is_ok()
-                                        && unsafe { self.become_ped([me[0], me[1]], ped) }
-                                    {
-                                        let mut orig =
-                                            SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner());
-                                        if orig.is_none() {
-                                            *orig = Some([me[0], me[1]]);
-                                        }
-                                        save_body(Some(model));
-                                        log("scriptspawn: the saved body is taken");
-                                    } else {
-                                        // This ped was created only for the failed
-                                        // character switch; retire it before retrying.
-                                        let _ = unsafe {
-                                            self.native(
-                                                SET_ENTITY_AS_MISSION_ENTITY,
-                                                &[ped[0], ped[1], 1, 1],
-                                            )
-                                        };
-                                        let mut failed = Out(ped);
-                                        let _ = unsafe {
-                                            self.native(
-                                                DELETE_PED,
-                                                &[std::ptr::from_mut(&mut failed).cast::<u8>()
-                                                    as usize
-                                                    as u64],
-                                            )
-                                        };
-                                        log(
-                                            "scriptspawn: the saved body landed, the switch did not happen",
-                                        );
-                                        if restore {
-                                            retry_saved_body(frame);
-                                        } else {
-                                            let why = guard
-                                                .err()
-                                                .unwrap_or_else(|| "the game did not switch".into());
-                                            crate::knobs::show_error(format!("{}: {}", crate::lang::tr("Play as"), crate::lang::reason(&why)));
-                                        }
+                                    // Taken a moment later, once it is
+                                    // dressed: see `body_take_tick`.
+                                    let late = BODY_TAKING
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .replace(BodyTaking { ped, model, restore, landed: Instant::now(), shown: None });
+                                    if let Some(late) = late {
+                                        // SAFETY: as above.
+                                        unsafe { self.retire_ped(late.ped) };
                                     }
                                 }
                                 5 => {
@@ -8542,6 +8570,162 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
         }
         *jobs = keep;
+    }
+
+    /// How many pieces a body wears; `None` when it cannot be told.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn pieces_worn(&self, ped: [u64; 2]) -> Option<usize> {
+        let mp = MetaPed::checked(self.base, self.size as u32).ok()?;
+        // SAFETY: forwarded from this function's contract.
+        let meta = unsafe { mp.meta(mp.resolve(ped).ok()?) }.ok()?;
+        MetaPed::worn(meta).ok().map(|worn| worn.len())
+    }
+
+    /// Whether every piece a body wears is loaded; `None` when it cannot be
+    /// told.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn clothes_loaded(&self, ped: [u64; 2]) -> Option<bool> {
+        let mp = MetaPed::checked(self.base, self.size as u32).ok()?;
+        mp.can_restore().ok()?;
+        // SAFETY: forwarded from this function's contract.
+        let worn = MetaPed::worn(unsafe { mp.meta(mp.resolve(ped).ok()?) }.ok()?).ok()?;
+        let mut keyed = worn.iter().filter(|piece| piece.restorable()).peekable();
+        keyed.peek()?;
+        // SAFETY: as above; the title only looks the piece up.
+        Some(keyed.all(|piece| unsafe { mp.resident(piece) }))
+    }
+
+    /// Shows a body the game keeps hidden, as it does those it just made,
+    /// unless the player hides it on purpose (the Invisible switch, the free
+    /// camera). True when there was nothing to do.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn show_body(&self, ped: [u64; 2]) -> bool {
+        if FREECAM_ENGAGED.load(Ordering::Relaxed)
+            || FLAGS_ON.lock().unwrap_or_else(|e| e.into_inner()).contains("player.invisible")
+            // SAFETY: forwarded from this function's contract, as below.
+            || unsafe { self.native(IS_ENTITY_VISIBLE, &ped) }.is_ok_and(|r| r[0] & 0xff != 0)
+        {
+            return true;
+        }
+        let _ = unsafe { self.native(SET_ENTITY_VISIBLE, &[ped[0], ped[1], 1]) };
+        false
+    }
+
+    /// Takes a ped made for nothing out of the world.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn retire_ped(&self, ped: [u64; 2]) {
+        let mut gone = Out(ped);
+        // SAFETY: forwarded from this function's contract.
+        unsafe {
+            let _ = self.native(SET_ENTITY_AS_MISSION_ENTITY, &[ped[0], ped[1], 1, 1]);
+            let _ = self.native(DELETE_PED, &[std::ptr::from_mut(&mut gone).cast::<u8>() as usize as u64]);
+        }
+    }
+
+    /// The player goes into the body made for them, once it is dressed; the
+    /// protagonist is kept for Back to yourself.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn body_take_tick(&self, frame: u64) {
+        let due = BODY_TAKING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|t| (t.ped, t.landed.elapsed(), t.shown.map(|at| at.elapsed())));
+        let Some((ped, waited, shown)) = due else { return };
+        // SAFETY: forwarded from this function's contract, as all below.
+        if unsafe { self.show_body(ped) } && shown.is_none() {
+            if let Some(t) = BODY_TAKING.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.shown = Some(Instant::now());
+            }
+            return;
+        }
+        // A look at every piece it wears: not at every frame.
+        if waited < BODY_LATEST && !frame.is_multiple_of(6) {
+            return;
+        }
+        let loaded = unsafe { self.clothes_loaded(ped) };
+        if !body_ready(waited, shown, loaded) {
+            return;
+        }
+        let Some(BodyTaking { model, restore, .. }) = BODY_TAKING.lock().unwrap_or_else(|e| e.into_inner()).take()
+        else {
+            return;
+        };
+        let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.ok().filter(|m| m[0] != 0);
+        let guard = unsafe { self.swap_guard() };
+        if let Some(me) = me
+            && guard.is_ok()
+            && unsafe { self.become_ped([me[0], me[1]], ped) }
+        {
+            SWAP_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert([me[0], me[1]]);
+            save_body(Some(model));
+            // The switch may hide it again: never a frame without it.
+            let kept = unsafe { self.show_body(ped) };
+            watch_body(ped, model);
+            log(&format!(
+                "play as: the body is taken, {} ms after it landed, shown for {:?} ms, clothes loaded {loaded:?}, still shown {kept}",
+                waited.as_millis(),
+                shown.map(|s| s.as_millis())
+            ));
+            return;
+        }
+        // Made only for the switch that failed.
+        unsafe { self.retire_ped(ped) };
+        log("play as: the body landed, the switch did not happen");
+        if restore {
+            retry_saved_body(frame);
+        } else {
+            let why = guard.err().unwrap_or_else(|| "the game did not switch".into());
+            crate::knobs::show_error(format!("{}: {}", crate::lang::tr("Play as"), crate::lang::reason(&why)));
+        }
+    }
+
+    /// Looks at the body just taken: shown again when the game hides it, and
+    /// dressed when it wears nothing at all.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn body_watch_tick(&self) {
+        let mut watch = BODY_WATCH.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(w) = watch.as_mut() else { return };
+        let Some(&at) = BODY_LOOKS.get(w.looks) else {
+            *watch = None;
+            return;
+        };
+        // SAFETY: forwarded from this function's contract, as all below.
+        if !unsafe { self.native(PLAYER_PED_ID, &[]) }.is_ok_and(|r| [r[0], r[1]] == w.ped) {
+            *watch = None;
+            return;
+        }
+        // At every frame: hidden for a second is what the player sees.
+        w.hidden += u32::from(!unsafe { self.show_body(w.ped) });
+        if w.taken.elapsed() < Duration::from_secs(at) {
+            return;
+        }
+        w.looks += 1;
+        let (ped, model, first, hidden) = (w.ped, w.model, w.looks == 1, w.hidden);
+        drop(watch);
+        let yes = |hash: u64| unsafe { self.native(hash, &ped) }.is_ok_and(|r| r[0] & 0xff != 0);
+        let shown = yes(IS_ENTITY_VISIBLE);
+        let worn = unsafe { self.pieces_worn(ped) };
+        log(&format!(
+            "play as: {at} s after, model {model:x}: visible {shown}, {worn:?} pieces worn, shown again {hidden} times"
+        ));
+        if first && worn == Some(0) && yes(IS_PED_HUMAN) {
+            match unsafe { self.dress_default_start(ped, model) } {
+                Ok(line) | Err(line) => log(&format!("play as: the body wears nothing: {line}")),
+            }
+        }
     }
 
     /// CptnMath's dress_default (their outfit.rs): the model's first
@@ -15948,6 +16132,35 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         Ok("drift tyres off: the vehicle's own tyres are being put back".into())
     }
 
+    /// Keeps the electric and hybrid vehicles' own boost reserve full: it
+    /// is not the nitro, and the nitro's level does not touch it. A vehicle
+    /// without the reserve is left alone.
+    ///
+    /// # Safety
+    /// On the title's thread, with the vehicle's reference.
+    unsafe fn electric_boost_tick(&self, frame: u64, vehicle: [u64; 2]) {
+        static WAY: std::sync::OnceLock<Option<super::boost::Boost>> = std::sync::OnceLock::new();
+        static TOLD: Mutex<Option<[u64; 2]>> = Mutex::new(None);
+        let way = WAY.get_or_init(|| {
+            let way = self.natives.find(SET_NITROUS_LEVEL).and_then(|rva| {
+                super::boost::Boost::find(self.base, self.size, self.base + rva as usize)
+            });
+            if way.is_none() {
+                log("electric boost: the reserve's place was not found in this executable");
+            }
+            way
+        });
+        let Some(way) = way else { return };
+        // SAFETY: forwarded from this function's contract.
+        if let Some(capacity) = unsafe { way.fill(vehicle) } {
+            let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+            if *told != Some(vehicle) {
+                *told = Some(vehicle);
+                log(&format!("update {frame}: electric boost reserve kept full ({capacity})"));
+            }
+        }
+    }
+
     /// Verifies an asynchronous drift-tyre install and tells the player when
     /// the vehicle ultimately accepted or refused it.
     ///
@@ -16985,6 +17198,9 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     unsafe fn script_side(&self, frame: u64) {
         // SAFETY: forwarded from this function's contract.
         unsafe { self.watch_cutscene() };
+        if !entered() {
+            return;
+        }
         // The script thread times its jobs: not timed again here.
         // SAFETY: forwarded from this function's contract.
         unsafe { self.sandbox_tick(frame) };
@@ -17430,6 +17646,19 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
             return;
         }
+        if !entered() {
+            // SAFETY: forwarded from this function's contract.
+            if frame.is_multiple_of(ENTRY_EVERY)
+                && ENTRY.lock().unwrap_or_else(|e| e.into_inner()).look(
+                    Instant::now(),
+                    unsafe { self.world_busy() },
+                    self.cutscene(),
+                )
+            {
+                enter("the player is in the game");
+            }
+            return;
+        }
         let asked: Vec<(Request, bool)> = QUEUE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -17686,6 +17915,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // SAFETY: as above; the spawn tasks' completion poll.
             timed!(REGION_WORLD, unsafe { self.spawn_poll(frame) });
         }
+        // SAFETY: as above; nothing to do but for a body just made or taken.
+        timed!(REGION_WORLD, unsafe { self.body_take_tick(frame) });
+        // SAFETY: as above.
+        timed!(REGION_WORLD, unsafe { self.body_watch_tick() });
         if ORPHANS.try_lock().is_ok_and(|o| !o.is_empty()) {
             timed!(REGION_WORLD, self.orphan_poll(frame));
         }
@@ -18252,6 +18485,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             }
             // SAFETY: as above; the nitro level on the same reference.
             let _ = unsafe { self.native(SET_NITROUS_LEVEL, &[veh[0], veh[1], F1]) };
+            // SAFETY: as above.
+            unsafe { self.electric_boost_tick(frame, pair) };
         }
         // Drift tyres, same keeper shape as the nitro: the picked tier is
         // fitted on the vehicle the player uses, again whenever the pair
@@ -23001,6 +23236,18 @@ fn coords3(text: &str) -> Option<[f32; 3]> {
 #[cfg(test)]
 mod kept_switch_tests {
     use super::*;
+
+    #[test]
+    fn a_new_body_is_taken_once_it_shows_and_is_dressed() {
+        let ms = Duration::from_millis;
+        assert!(!body_ready(ms(2900), None, Some(true)), "never while hidden");
+        assert!(!body_ready(ms(900), Some(ms(200)), Some(true)));
+        assert!(body_ready(ms(900), Some(ms(300)), Some(true)));
+        assert!(!body_ready(ms(2900), Some(ms(2800)), Some(false)));
+        assert!(!body_ready(ms(900), Some(ms(700)), None) && body_ready(ms(900), Some(ms(800)), None));
+        // A model that never loads does not keep the player waiting.
+        assert!(body_ready(ms(3000), None, Some(false)));
+    }
 
     #[test]
     fn a_read_of_the_cutscenes_is_believed_for_a_while() {

@@ -37,6 +37,7 @@
 
 mod actions;
 pub(crate) mod bodyshape;
+mod boost;
 mod crashtrap;
 mod mem;
 mod metaped;
@@ -83,11 +84,16 @@ pub(crate) fn boot_failed() -> bool {
     BOOT.load(std::sync::atomic::Ordering::Relaxed) == BOOT_FAILED
 }
 
+/// Whether the game side is up but holds its work until the loading is over.
+fn entering() -> bool {
+    BOOT.load(std::sync::atomic::Ordering::Relaxed) == BOOT_READY && !actions::entered()
+}
+
 /// Whether the menu stays shut: the game side is still waiting for the
 /// title or for the player. A boot that failed for good opens it, so the
 /// player is not left with a trainer that never answers.
 pub(crate) fn menu_locked() -> bool {
-    BOOT.load(std::sync::atomic::Ordering::Relaxed) == 0
+    BOOT.load(std::sync::atomic::Ordering::Relaxed) == 0 || entering()
 }
 
 /// The title module's base in this process, once the driver found it
@@ -560,6 +566,9 @@ pub fn start() {
                         );
                         // The money scan is not started here: it runs only on
                         // demand, when the menu first asks about the money.
+                        if actions::game_on() {
+                            wait_for_entry();
+                        }
                         return;
                     }
                     let pause = if started.elapsed() < FAST_SEARCH {
@@ -592,6 +601,39 @@ pub fn start() {
     let _ = ();
 }
 
+/// The hook is given this long to run once.
+#[cfg(windows)]
+const HOOK_SILENT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The entry is not waited for longer than this after the hook: a check that
+/// never answers must not keep the menu shut.
+#[cfg(windows)]
+const ENTRY_LATEST: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Once hooked, until the player is in the game (the hook looks for it) or
+/// asks for the cheats.
+#[cfg(windows)]
+fn wait_for_entry() {
+    let hooked = std::time::Instant::now();
+    let mut was_down = true;
+    let mut told = false;
+    while !actions::entered() && !actions::quit_requested() {
+        let down = activation_key();
+        let pressed = down && !was_down;
+        was_down = down;
+        if ACTIVATE.swap(false, std::sync::atomic::Ordering::Relaxed) || pressed {
+            actions::enter("activation asked");
+        } else if hooked.elapsed() >= ENTRY_LATEST {
+            actions::enter("the game never looked calm");
+        }
+        if !told && hooked.elapsed() >= HOOK_SILENT && actions::frames() == 0 {
+            told = true;
+            log("boot: the hook is in but the title's update has not come through it yet");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
 static ACTIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -599,7 +641,7 @@ static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// their own. A stability proof on the clock, not a frame count: any
 /// change of ped, or its absence, starts it over.
 #[cfg(windows)]
-const SETTLE: std::time::Duration = std::time::Duration::from_secs(8);
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(12);
 /// The same for a ped whose place in the world cannot be read: it may still
 /// be loading.
 #[cfg(windows)]
@@ -623,7 +665,7 @@ pub(crate) fn request_activation() {
 
 /// Whether the game side is asleep, waiting for the player.
 pub(crate) fn waiting_activation() -> bool {
-    WAITING.load(std::sync::atomic::Ordering::Relaxed)
+    WAITING.load(std::sync::atomic::Ordering::Relaxed) || entering()
 }
 
 /// F8 down, with the game in front.
@@ -709,6 +751,9 @@ unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> Option<sites::Si
             } else {
                 "boot: activation asked — hooking now"
             });
+            if !settled {
+                actions::enter("activation asked");
+            }
             return Some(sites);
         }
         std::thread::sleep(std::time::Duration::from_millis(30));
