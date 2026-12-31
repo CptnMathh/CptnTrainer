@@ -1542,6 +1542,28 @@ static PINS_DUE: AtomicBool = AtomicBool::new(true);
 /// The frame the player's ped was first seen — the settle grace counts
 /// from there; 0 while the world is not there yet.
 static PINS_PED_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether the game is calm enough for the boot restore, and since when.
+static PINS_CALM: Mutex<super::presence::Calm> = Mutex::new(super::presence::Calm::new());
+static PINS_GO: AtomicBool = AtomicBool::new(false);
+
+/// What the script threads last read of the cutscenes ([`cutscene_note`]; 0:
+/// nothing yet), when they last asked, and the clock both are counted on.
+static CUTSCENE_SEEN: AtomicU64 = AtomicU64::new(0);
+static CUTSCENE_READ: AtomicU64 = AtomicU64::new(0);
+static CUTSCENE_CLOCK: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+/// Milliseconds between two reads, and how long one is believed.
+const CUTSCENE_EVERY: u64 = 100;
+const CUTSCENE_KEPT: u64 = 2000;
+
+/// A read of the cutscenes at `now` (milliseconds), in one number.
+fn cutscene_note(now: u64, playing: bool) -> u64 {
+    (now + 1) << 1 | u64::from(playing)
+}
+
+/// What `note` still says at `now`; `None` when there is none or it is old.
+fn cutscene_told(note: u64, now: u64) -> Option<bool> {
+    (note != 0 && now <= (note >> 1) - 1 + CUTSCENE_KEPT).then_some(note & 1 == 1)
+}
 /// The pin rows left to apply — staged on the first in-game frame.
 static PINS_ROWS: Mutex<Option<PinsPending>> = Mutex::new(None);
 /// Frames between the ped's first sight and the first pin applied —
@@ -4378,8 +4400,10 @@ pub(super) unsafe fn call_native(entry: usize, args: &[u64]) -> [u64; 4] {
     // the native invoker: natives are already the marshalled boundary.
     // SAFETY: the caller's contract: a handler, which takes one call context.
     let handler: unsafe extern "win64" fn(*mut CallContext) = unsafe { std::mem::transmute(entry) };
+    let before = super::crashtrap::native_begins(entry);
     // SAFETY: as above; the context and its slots live through the call.
     unsafe { handler(&mut context) };
+    super::crashtrap::native_ends(before);
     [ret.0[0], ret.0[1], ret.0[2], ret.0[3]]
 }
 
@@ -9146,6 +9170,55 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         }
     }
 
+    /// Reads whether a cutscene plays, for [`Game::cutscene`]. The title's
+    /// function takes the script that asks for granted: with none it reads a
+    /// null pointer and closes the game (+0x1d7b3b0, the crash a few seconds
+    /// after the wake), so it is asked here and nowhere else.
+    ///
+    /// # Safety
+    /// From a job posted to a script thread.
+    unsafe fn watch_cutscene(&self) {
+        let now = CUTSCENE_CLOCK.elapsed().as_millis() as u64;
+        if now < CUTSCENE_READ.load(Ordering::Relaxed) + CUTSCENE_EVERY {
+            return;
+        }
+        CUTSCENE_READ.store(now, Ordering::Relaxed);
+        // SAFETY: forwarded from this function's contract; it takes nothing.
+        if let Ok(r) = unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) } {
+            CUTSCENE_SEEN.store(cutscene_note(now, r[0] & 0xff != 0), Ordering::Relaxed);
+        }
+    }
+
+    /// Whether a cutscene plays, as the script threads last read it; `None`
+    /// when they have not lately. Callable from any thread.
+    fn cutscene(&self) -> Option<bool> {
+        if self.natives.find(IS_CUTSCENE_PLAYING).is_none() {
+            return Some(false);
+        }
+        let now = CUTSCENE_CLOCK.elapsed().as_millis() as u64;
+        cutscene_told(CUTSCENE_SEEN.load(Ordering::Relaxed), now)
+    }
+
+    /// Whether the game is between two states the pinned rows must not be
+    /// written in: no player in the world yet, a black screen, a change of
+    /// character.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn world_busy(&self) -> bool {
+        let yes = |hash: u64| {
+            // SAFETY: zero-argument predicates of the title.
+            unsafe { self.native(hash, &[]) }.is_ok_and(|r| r[0] & 0xff != 0)
+        };
+        !self
+            .ped()
+            .and_then(|ped| self.entity_pos(ped))
+            .is_some_and(|[x, y, z]| x * x + y * y + z * z > 1.0)
+            || yes(IS_SCREEN_FADED_OUT)
+            || yes(IS_PLAYER_SWITCH_IN_PROGRESS)
+            || yes(CHARACTER_IS_SWITCHING)
+    }
+
     /// CptnMath's body-switch guards: no switch while one goes on, in
     /// a cutscene, on a mission's GPS route or in a car.
     ///
@@ -9159,7 +9232,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if yes(IS_PLAYER_SWITCH_IN_PROGRESS, &[]) || yes(CHARACTER_IS_SWITCHING, &[]) {
             return Err("a switch is already going on".into());
         }
-        if yes(IS_CUTSCENE_PLAYING, &[]) || yes(IS_SCREEN_FADED_OUT, &[]) {
+        if self.cutscene() != Some(false) || yes(IS_SCREEN_FADED_OUT, &[]) {
             return Err("not during a cutscene".into());
         }
         // CptnMath's mission slots: a route in one is a mission going on.
@@ -9199,7 +9272,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
         if yes(IS_PLAYER_SWITCH_IN_PROGRESS, &[]) || yes(CHARACTER_IS_SWITCHING, &[]) {
             return Some("a switch is already going on");
         }
-        if yes(IS_CUTSCENE_PLAYING, &[]) || yes(IS_SCREEN_FADED_OUT, &[]) {
+        if self.cutscene() != Some(false) || yes(IS_SCREEN_FADED_OUT, &[]) {
             return Some("not during a cutscene");
         }
         // SAFETY: as above; a nonzero first slot is a live vehicle.
@@ -14321,8 +14394,11 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             && blip[0] != 0
         {
             log(&format!("spawn strip: blip {:#x} — removing", blip[0]));
-            // SAFETY: as above; REMOVE_BLIP takes the blip's handle.
-            let _ = unsafe { self.native(REMOVE_BLIP, &[blip[0]]) };
+            // Like the cutscene's, this function needs a script behind it.
+            let blip = blip[0];
+            scriptthread::post(Want::Script, move |ctx| {
+                ctx.native(REMOVE_BLIP, &[blip]);
+            });
         }
         // SAFETY: as above; _REMOVE_COP_BLIP_FROM_PED takes the ped.
         let _ = unsafe { self.native(REMOVE_COP_BLIP_FROM_PED, &[ped[0], ped[1]]) };
@@ -16763,6 +16839,26 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             return;
         }
         if restore_due {
+            // Looked at a few times a second, before the first row and
+            // between the others.
+            if frame.is_multiple_of(15) {
+                // SAFETY: forwarded from this function's contract.
+                let busy = unsafe { self.world_busy() };
+                let calm = PINS_CALM
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .look(Instant::now(), busy, self.cutscene());
+                if PINS_GO.swap(calm, Ordering::Relaxed) != calm {
+                    log(if calm {
+                        "pins: the game is calm — the pinned rows come back"
+                    } else {
+                        "pins: held — black screen, cutscene or change of character"
+                    });
+                }
+            }
+            if !PINS_GO.load(Ordering::Relaxed) {
+                return;
+            }
             // SAFETY: forwarded from this function's contract.
             unsafe { self.pins_restore_step(frame) };
         }
@@ -16879,6 +16975,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// # Safety
     /// From a job posted to a script thread.
     unsafe fn script_side(&self, frame: u64) {
+        // SAFETY: forwarded from this function's contract.
+        unsafe { self.watch_cutscene() };
         // The script thread times its jobs: not timed again here.
         // SAFETY: forwarded from this function's contract.
         unsafe { self.sandbox_tick(frame) };
@@ -17705,7 +17803,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     .filter(|&p| mem::plausible_ptr(p as usize))
                     .and_then(|p| self.entity_pos(p as usize))
                     .is_some_and(|[x, y, z]| x * x + y * y + z * z > 1.0)
-                    && !yes(IS_CUTSCENE_PLAYING)
+                    && self.cutscene() == Some(false)
                     && !yes(IS_SCREEN_FADED_OUT)
                     && !in_car_or_switching;
                 if !ready {
@@ -17874,9 +17972,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                     // the title's wanted lookup, on a ped that has stood
                     // its grace (a fresh one's entity id may still lie).
                     snap.wanted = unsafe { self.wanted_level(ped) }.unwrap_or(0);
-                    // SAFETY: as above; the cutscene predicate takes nothing.
-                    snap.cutscene = unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) }
-                        .is_ok_and(|r| r[0] & 0xff != 0);
+                    snap.cutscene = self.cutscene() == Some(true);
                     // SAFETY: as above; the vehicle chain takes the ped's
                     // own id slots.
                     if let Some(me) = me {
@@ -17974,8 +18070,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             // CptnMath's skip: hold the skip input while a cutscene plays,
             // 120 frames on and 30 off, never behind a black screen, and
             // give up on one that will not go after 600 frames.
-            let playing =
-                unsafe { self.native(IS_CUTSCENE_PLAYING, &[]) }.is_ok_and(|r| r[0] & 0xff != 0);
+            let playing = self.cutscene() == Some(true);
             if !playing {
                 SCENE_FIRST.store(0, Ordering::Relaxed);
                 SCENE_GAVE_UP.store(false, Ordering::Relaxed);
@@ -19840,7 +19935,7 @@ unsafe extern "win64" fn deferred(_ticket: *mut u32) {
     // Timed for the details panel's Trainer row: this and the script
     // jobs are the whole of what the trainer costs the title's threads.
     let start = std::time::Instant::now();
-    run_work(game, frame);
+    scriptthread::outside_scripts(|| run_work(game, frame));
     cost_add(start.elapsed().as_nanos() as u64);
     if !BROKEN.load(Ordering::Relaxed)
         && crate::trainer_enabled()
@@ -22896,6 +22991,17 @@ fn coords3(text: &str) -> Option<[f32; 3]> {
 #[cfg(test)]
 mod kept_switch_tests {
     use super::*;
+
+    #[test]
+    fn a_read_of_the_cutscenes_is_believed_for_a_while() {
+        use super::{CUTSCENE_KEPT, cutscene_note, cutscene_told};
+        assert_eq!(cutscene_told(0, 0), None);
+        for playing in [false, true] {
+            assert_eq!(cutscene_told(cutscene_note(0, playing), 0), Some(playing));
+            assert_eq!(cutscene_told(cutscene_note(50, playing), 50 + CUTSCENE_KEPT), Some(playing));
+            assert_eq!(cutscene_told(cutscene_note(50, playing), 51 + CUTSCENE_KEPT), None);
+        }
+    }
 
     #[test]
     fn the_kept_switches_come_back_awake_and_are_saved_as_they_are() {

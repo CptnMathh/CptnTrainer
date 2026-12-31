@@ -43,6 +43,7 @@ mod metaped;
 mod natives;
 mod pattern;
 mod pe;
+mod presence;
 mod scriptthread;
 pub(crate) mod vehguard;
 pub(crate) mod vehmods;
@@ -599,6 +600,20 @@ static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// change of ped, or its absence, starts it over.
 #[cfg(windows)]
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(8);
+/// The same for a ped whose place in the world cannot be read: it may still
+/// be loading.
+#[cfg(windows)]
+const UNPLACED: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether the ped has a place in the world yet (a memory read).
+#[cfg(windows)]
+fn placed(ped: u64) -> bool {
+    mem::read_vec(ped as usize + sites::ENTITY_POSITION_AT, 12).is_some_and(|b| {
+        let at = |i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let (x, y, z) = (at(0), at(4), at(8));
+        [x, y, z].iter().all(|v| v.is_finite() && v.abs() < 100_000.0) && (x, y) != (0.0, 0.0)
+    })
+}
 
 /// The player's "now" (the menu row; F8 does the same), ahead of the
 /// automatic wake.
@@ -631,7 +646,8 @@ fn activation_key() -> bool {
     }
 }
 
-/// Sleeps until the player ped has stood unchanged for [`SETTLE`], or the
+/// Sleeps until the player ped has stood unchanged in the world for
+/// [`SETTLE`] ([`UNPLACED`] where its place cannot be read), or the
 /// player asks for the cheats with a ped there (memory reads only).
 /// Answers the places found in the image; `None` when the trainer is
 /// quitting.
@@ -652,6 +668,8 @@ unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> Option<sites::Si
     WAITING.store(true, Relaxed);
     let mut was_down = true;
     let mut seen: Option<(u64, std::time::Instant)> = None;
+    // Since when that same ped has had a place in the world.
+    let mut stands: Option<std::time::Instant> = None;
     loop {
         if actions::quit_requested() {
             return None;
@@ -668,12 +686,19 @@ unsafe fn wait_for_activation(base: usize, info: &pe::Image) -> Option<sites::Si
         let ped = place
             .and_then(|at| mem::read_u64(base + at))
             .filter(|&p| mem::plausible_ptr(p as usize));
+        if ped != seen.map(|(before, _)| before) {
+            stands = None;
+        }
+        stands = ped
+            .filter(|&p| placed(p))
+            .map(|_| stands.unwrap_or_else(std::time::Instant::now));
         seen = match (ped, seen) {
             (Some(now), Some((before, since))) if now == before => Some((before, since)),
             (Some(now), _) => Some((now, std::time::Instant::now())),
             (None, _) => None,
         };
-        let settled = seen.is_some_and(|(_, since)| since.elapsed() >= SETTLE);
+        let settled = stands.is_some_and(|since| since.elapsed() >= SETTLE)
+            || seen.is_some_and(|(_, since)| since.elapsed() >= UNPLACED);
         let asked = ACTIVATE.swap(false, Relaxed) || pressed;
         // Without a player-ped place there is nothing to watch: only the
         // player's own request can wake the cheats.

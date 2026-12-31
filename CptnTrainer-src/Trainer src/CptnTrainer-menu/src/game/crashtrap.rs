@@ -46,6 +46,22 @@ pub fn note_title(base: usize, size: usize) {
     TITLE_SIZE.store(size, Ordering::SeqCst);
 }
 
+thread_local! {
+    /// The handler of the native this thread is in through the trainer (0:
+    /// none): the report names it, which the stack alone rarely does.
+    static NATIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The trainer calls the native handler at `entry`; what to give back to
+/// [`native_ends`] after it.
+pub(super) fn native_begins(entry: usize) -> usize {
+    NATIVE.try_with(|n| n.replace(entry)).unwrap_or(0)
+}
+
+pub(super) fn native_ends(before: usize) {
+    let _ = NATIVE.try_with(|n| n.set(before));
+}
+
 /// Writes bytes to the report — append mode, one file per process.
 fn report(text: &str) {
     let dir = std::env::temp_dir().join("CptnTrainer-actions");
@@ -136,6 +152,11 @@ unsafe extern "system" fn trap(info: *mut EXCEPTION_POINTERS) -> i32 {
             resolve(rip),
             fault_addr
         ));
+        let native = NATIVE.try_with(std::cell::Cell::get).unwrap_or(0);
+        text.push_str(&match native {
+            0 => "native called by the trainer on this thread: none\n".to_owned(),
+            at => format!("native called by the trainer on this thread: {}\n", resolve(at as u64)),
+        });
         text.push_str(&format!(
             "rip {:#x} rsp {:#x} rax {:#x} rbx {:#x} rcx {:#x} rdx {:#x}\n",
             rip, ctx.Rsp, ctx.Rax, ctx.Rbx, ctx.Rcx, ctx.Rdx

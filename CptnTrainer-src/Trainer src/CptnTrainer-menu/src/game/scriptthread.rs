@@ -176,11 +176,37 @@ pub(crate) fn open() -> bool {
     OPEN.load(Ordering::SeqCst)
 }
 
+thread_local! {
+    /// This thread is in the trainer's own work, outside every script.
+    static NO_SCRIPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work`, the trainer's own on the title's main thread: no job is
+/// taken by this thread meanwhile.
+pub(crate) fn outside_scripts<R>(work: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            NO_SCRIPT.set(self.0);
+        }
+    }
+    let _back = Back(NO_SCRIPT.replace(true));
+    work()
+}
+
 /// The hook's tick, inside a script thread of the title: runs the jobs
 /// this thread matches. Re-entry (a job calling PLAYER_PED_ID itself)
 /// is turned away by BUSY, cheaply; with no jobs the cost is two
 /// atomics and a lock check.
+///
+/// The trainer's own calls of PLAYER_PED_ID, from its work on the title's
+/// main thread, come through here too: no script stands behind those, and a
+/// job run there would call its natives with none — the title reads a null
+/// pointer. The next script to tick takes the jobs instead.
 extern "win64" fn on_tick() {
+    if NO_SCRIPT.try_with(std::cell::Cell::get).unwrap_or(true) {
+        return;
+    }
     IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
     // A panic anywhere in here — a job's, the matching's — must never
     // unwind into the title's script frames: it would take the whole
@@ -577,4 +603,19 @@ pub(crate) unsafe fn uninstall() {}
 #[cfg(not(windows))]
 pub(crate) unsafe fn install(_base: usize, _natives: Natives) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    /// The trainer's own work never takes a job, and lets go even when it
+    /// panics.
+    #[test]
+    fn the_trainers_work_is_outside_scripts() {
+        let inside = || super::NO_SCRIPT.get();
+        assert!(!inside());
+        assert!(super::outside_scripts(inside));
+        assert!(!inside());
+        let _ = std::panic::catch_unwind(|| super::outside_scripts(|| panic!("on purpose")));
+        assert!(!inside());
+    }
 }
