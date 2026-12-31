@@ -269,9 +269,16 @@ struct App {
     logo: Option<Image>,
     /// The listed programs' icons by pid, with the exe they came from.
     icons: HashMap<u32, (String, HICON)>,
+    /// The last animation frame's time.
+    frame: std::time::Instant,
     /// Whether TrackMouseEvent's leave watch is armed.
     tracking: bool,
     // The Injection page's state.
+    /// Whether the list was read once: empty means something only then.
+    listed: bool,
+    /// The list being read, a thread's work: every program's modules are
+    /// looked at.
+    list_rx: Option<std::sync::mpsc::Receiver<Listing>>,
     shown: Vec<Proc>,
     ports: HashSet<u32>,
     selected: usize,
@@ -299,10 +306,21 @@ struct App {
     /// The running install/uninstall's outcome, drained like the
     /// injection's — the copies and the exe scan never block the UI.
     install_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    /// The carrier scan's answer (its folder, the exes found): the
-    /// runner exes are hundreds of megabytes streamed chunk by chunk —
-    /// a thread's work, never the window's.
-    scan_rx: Option<std::sync::mpsc::Receiver<(std::path::PathBuf, Vec<String>)>>,
+    /// The install scan's answer (its folder, whether the trainer there is
+    /// outdated, the exes that would load it): hundreds of megabytes read
+    /// and hashed — a thread's work, never the window's.
+    scan_rx: Option<std::sync::mpsc::Receiver<(std::path::PathBuf, bool, Vec<String>)>>,
+    /// The files moved while a scan ran: its answer is dropped for a new one.
+    scan_again: bool,
+}
+
+/// The programs to list, read off the window's thread.
+struct Listing {
+    shown: Vec<Proc>,
+    ports: HashSet<u32>,
+    /// The icons of the programs that had none yet. `HICON`s as numbers:
+    /// they are the process's, a thread may hand them to another.
+    icons: Vec<(u32, String, isize)>,
 }
 
 pub fn run() {
@@ -363,12 +381,15 @@ pub fn run() {
             backdrop: null_mut(),
             logo: gfx::start().then(|| Image::read(include_bytes!("Icon.png"))).flatten(),
             icons: HashMap::new(),
+            frame: std::time::Instant::now(),
             tracking: false,
+            listed: false,
+            list_rx: None,
             shown: Vec::new(),
             ports: HashSet::new(),
             selected: 0,
             scroll: 0,
-            status: tr().no_process_status.into(),
+            status: String::new(),
             tone: Tone::Neutral,
             busy: false,
             injected: None,
@@ -382,6 +403,7 @@ pub fn run() {
             install_tone: Tone::Neutral,
             install_rx: None,
             scan_rx: None,
+            scan_again: false,
         });
         // Ownership moves into the window: WM_DESTROY reclaims the box
         // through GWLP_USERDATA — anything else drops nothing.
@@ -606,36 +628,36 @@ unsafe fn drain_update(hwnd: HWND) {
 /// which exes there would load it, and the shape of the status panel.
 fn reload_install(app: &mut App) {
     app.dir = installed_dir();
-    app.outdated = app
-        .dir
-        .as_deref()
-        .is_some_and(|dir| installed_in(dir) && install_outdated(dir));
-    // The scan streams big exes chunk by chunk: a worker's job, picked
-    // up by the fast timer. One scan at a time — a folder unchanged
-    // keeps its answer rather than scanning again.
+    // The scan reads the dlls and the big exes whole: a worker's job, picked
+    // up by the fast timer, one at a time. The page shows the last answer
+    // until then.
     if let Some(dir) = app.dir.as_ref().filter(|dir| installed_in(dir)) {
         if app.scan_rx.is_none() {
             let dir = dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             app.scan_rx = Some(rx);
             std::thread::spawn(move || {
+                let outdated = install_outdated(&dir);
                 let found = mods_carrying_exes(&dir);
-                let _ = tx.send((dir, found));
+                let _ = tx.send((dir, outdated, found));
             });
         }
     } else {
+        app.outdated = false;
         app.carriers = Vec::new();
         app.scan_rx = None;
+        app.scan_again = false;
     }
 }
 
 /// Picks up the install/uninstall and carrier-scan answers, if any are
 /// waiting. Answers whether a redraw is due.
 fn drain_install(app: &mut App) -> bool {
-    let mut changed = false;
+    let (mut changed, mut installed) = (false, false);
     if let Some(rx) = &app.install_rx {
         if let Ok(result) = rx.try_recv() {
             app.install_rx = None;
+            installed = true;
             match result {
                 Ok(msg) => {
                     app.install_status = msg;
@@ -650,17 +672,21 @@ fn drain_install(app: &mut App) -> bool {
         }
     }
     if let Some(rx) = &app.scan_rx {
-        if let Ok((dir, found)) = rx.try_recv() {
+        if let Ok((dir, outdated, found)) = rx.try_recv() {
             app.scan_rx = None;
-            if app.dir.as_ref() == Some(&dir) {
+            if std::mem::take(&mut app.scan_again) {
+                reload_install(app);
+            } else if app.dir.as_ref() == Some(&dir) {
+                app.outdated = outdated;
                 app.carriers = found;
                 changed = true;
             }
         }
     }
-    if changed {
-        // The install view of the world may have moved under the work —
-        // a fresh install needs its carriers scanned too.
+    if installed {
+        // The files moved: scanned again, and only then. A scan's own answer
+        // asking for the next one would never end.
+        app.scan_again = app.scan_rx.is_some();
         reload_install(app);
     }
     changed
@@ -782,16 +808,20 @@ fn zone_at(app: &App, x: i32, y: i32) -> Hover {
 /// One animation frame: eases every moving value toward its target —
 /// the buttons' fades chase the hover, the light slides to its page,
 /// the bars grow, the dropdown cascades open. Answers whether anything still
-/// moves (and so whether a repaint is due). The step of a quarter of
-/// the remaining distance per 16 ms frame reads as a smooth ease-out.
+/// moves (and so whether a repaint is due). The step follows the time
+/// passed, not the frames: a slow screen is not a slow window.
 fn animate(app: &mut App) -> bool {
+    let now = std::time::Instant::now();
+    let passed = now.duration_since(std::mem::replace(&mut app.frame, now)).as_secs_f32();
+    let step = ease_step(passed);
     let mut moving = false;
     let mut ease = |value: &mut f32, target: f32| {
-        if (*value - target).abs() > 0.002 {
-            *value += (target - *value) * 0.25;
+        if *value != target {
+            *value += (target - *value) * step;
+            if (*value - target).abs() < 0.005 {
+                *value = target;
+            }
             moving = true;
-        } else if *value != target {
-            *value = target;
         }
     };
     let lit = |zone: Hover| if app.hover == zone { 1.0 } else { 0.0 };
@@ -818,6 +848,12 @@ fn animate(app: &mut App) -> bool {
     ease(&mut app.tab_pos, app.tab as i32 as f32);
     ease(&mut app.drop_anim, if app.lang_open { 1.0 } else { 0.0 });
     moving
+}
+
+/// The share of the way left that a moving value does in `passed` seconds:
+/// nearly there after a tenth of a second.
+fn ease_step(passed: f32) -> f32 {
+    1.0 - (-passed.min(0.1) / 0.035).exp()
 }
 
 /// A color lerped toward another — the fades' lightening pass.
@@ -855,7 +891,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 return 0;
             }
             let app = &mut *ptr;
-            let got = drain_result(app) | drain_install(app) | watch_downloads(app);
+            let got = drain_result(app) | drain_list(app) | drain_install(app) | watch_downloads(app);
             let ask = std::mem::take(&mut app.ask_elevation);
             if got {
                 InvalidateRect(hwnd, null_mut(), 0);
@@ -868,13 +904,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_TIMER if wp == 4 => {
             if animate(app) {
                 InvalidateRect(hwnd, null_mut(), 0);
+                // Painted at once: a paint waits behind everything else.
+                UpdateWindow(hwnd);
             }
             0
         }
         WM_TIMER => {
-            drain_result(app);
             refresh(app);
-            InvalidateRect(hwnd, null_mut(), 0);
             0
         }
         WM_LBUTTONDOWN => {
@@ -1082,10 +1118,24 @@ fn click_install(hwnd: HWND, app: &mut App, x: i32, y: i32) {
     reload_install(app);
 }
 
+/// Asks for a fresh list; `drain_list` shows it once read.
 fn refresh(app: &mut App) {
-    let selected_pid = app.shown.get(app.selected).map(|p| p.pid);
-    let old_scroll = app.scroll;
-    let all = processes();
+    if app.list_rx.is_some() {
+        return;
+    }
+    let known: HashMap<u32, String> = app.icons.iter().map(|(pid, (exe, _))| (*pid, exe.clone())).collect();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.list_rx = Some(rx);
+    std::thread::spawn(move || {
+        let _ = tx.send(list_programs(&known));
+    });
+}
+
+/// The programs worth listing: the favorites, what looks like a port, then
+/// the others with a window. `known` are those whose icon was read.
+fn list_programs(known: &HashMap<u32, String>) -> Listing {
+    let own = std::process::id();
+    let all: Vec<Proc> = processes().into_iter().filter(|p| p.pid != own).collect();
     let apps = app_pids();
     let mut ids = Vec::new();
     for fav in FAVORITES {
@@ -1096,13 +1146,13 @@ fn refresh(app: &mut App) {
             ids.push(p.pid);
         }
     }
-    app.ports.clear();
+    let mut ports = HashSet::new();
     for p in &all {
         if excluded(&p.exe) {
             continue;
         }
         if has_title_image(p.pid) || is_game_exe(&p.exe) {
-            app.ports.insert(p.pid);
+            ports.insert(p.pid);
             if !ids.contains(&p.pid) {
                 ids.push(p.pid);
             }
@@ -1113,7 +1163,7 @@ fn refresh(app: &mut App) {
             ids.push(p.pid);
         }
     }
-    app.shown = ids
+    let shown: Vec<Proc> = ids
         .iter()
         .filter_map(|id| all.iter().find(|p| p.pid == *id))
         .map(|p| Proc {
@@ -1121,7 +1171,28 @@ fn refresh(app: &mut App) {
             exe: p.exe.clone(),
         })
         .collect();
-    refresh_icons(app);
+    let icons = shown
+        .iter()
+        .filter(|p| known.get(&p.pid) != Some(&p.exe))
+        .map(|p| (p.pid, p.exe.clone(), unsafe { exe_icon(p.pid) } as isize))
+        .collect();
+    Listing { shown, ports, icons }
+}
+
+/// Shows the list that was asked for, if it is there. Answers whether
+/// anything on the page changed.
+fn drain_list(app: &mut App) -> bool {
+    let Some(Ok(list)) = app.list_rx.as_ref().map(|rx| rx.try_recv()) else { return false };
+    app.list_rx = None;
+    let ids = |shown: &[Proc]| shown.iter().map(|p| (p.pid, p.exe.clone())).collect::<Vec<_>>();
+    let changed = !app.listed || ids(&app.shown) != ids(&list.shown) || app.ports != list.ports;
+    let old_status = app.status.clone();
+    let selected_pid = app.shown.get(app.selected).map(|p| p.pid);
+    let old_scroll = app.scroll;
+    app.listed = true;
+    app.shown = list.shown;
+    app.ports = list.ports;
+    refresh_icons(app, list.icons);
     app.selected = selected_pid
         .and_then(|pid| app.shown.iter().position(|p| p.pid == pid))
         .unwrap_or_else(|| app.selected.min(app.shown.len().saturating_sub(1)));
@@ -1144,10 +1215,11 @@ fn refresh(app: &mut App) {
                 .replace("{c}", &app.shown.len().to_string())
         };
     }
+    changed || app.status != old_status
 }
 
-/// Reads the icons of the programs new to the list, frees those gone.
-fn refresh_icons(app: &mut App) {
+/// Takes the icons of the programs new to the list, frees those gone.
+fn refresh_icons(app: &mut App, new: Vec<(u32, String, isize)>) {
     app.icons.retain(|pid, (exe, icon)| {
         let kept = app.shown.iter().any(|p| p.pid == *pid && p.exe == *exe);
         if !kept && !icon.is_null() {
@@ -1156,9 +1228,7 @@ fn refresh_icons(app: &mut App) {
         }
         kept
     });
-    for p in &app.shown {
-        app.icons.entry(p.pid).or_insert_with(|| (p.exe.clone(), unsafe { exe_icon(p.pid) }));
-    }
+    app.icons.extend(new.into_iter().map(|(pid, exe, icon)| (pid, (exe, icon as HICON))));
 }
 
 fn keep_visible(app: &mut App) {
@@ -1624,7 +1694,7 @@ unsafe fn draw_inject_page(dc: HDC, s: f32, app: &App) {
         }
         put(dc, s, X1 - 32, y + 15, 80, &p.pid.to_string(), 13, 400, 0, Align::Right, MUTED);
     }
-    if app.shown.is_empty() {
+    if app.listed && app.shown.is_empty() {
         let middle = (LIST_TOP + LIST_BOTTOM) / 2 - 12;
         put(dc, s, (X0 + X1) / 2, middle, PAGE_W - 60, tr().no_processes, 18, 400, 0, Align::Center, MUTED);
     }
@@ -2298,7 +2368,13 @@ enum Align {
     Right,
 }
 
-/// `size` is the letters' own height, not the line's.
+/// `size` is the letters' own height, not the line's. Every font is made
+/// once and kept: a page asks for the same few dozens of times.
+unsafe fn font(size: i32, weight: i32) -> HGDIOBJ {
+    thread_local!(static MADE: std::cell::RefCell<HashMap<(i32, i32), HGDIOBJ>> = Default::default());
+    MADE.with_borrow_mut(|made| *made.entry((size, weight)).or_insert_with(|| unsafe { make_font(size, weight) }))
+}
+
 unsafe fn make_font(size: i32, weight: i32) -> HGDIOBJ {
     gdi::CreateFontW(
         -size,
@@ -2330,7 +2406,7 @@ fn tracking(value: &str, track: i32) -> i32 {
 
 /// Width in device pixels of a string at a size, weight and tracking.
 unsafe fn measure(dc: HDC, value: &str, size: i32, weight: i32, track: i32) -> i32 {
-    let font = make_font(size, weight);
+    let font = font(size, weight);
     let old = SelectObject(dc, font);
     gdi::SetTextCharacterExtra(dc, tracking(value, track));
     let w = wide(value);
@@ -2338,7 +2414,6 @@ unsafe fn measure(dc: HDC, value: &str, size: i32, weight: i32, track: i32) -> i
     gdi::GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32 - 1, &mut extent);
     gdi::SetTextCharacterExtra(dc, 0);
     SelectObject(dc, old);
-    DeleteObject(font);
     extent.cx
 }
 
@@ -2390,7 +2465,7 @@ unsafe fn put(
         Align::Center => px(s, x) - w / 2,
         Align::Right => px(s, x) - w,
     };
-    let font = make_font(size, weight);
+    let font = font(size, weight);
     let old = SelectObject(dc, font);
     gdi::SetTextCharacterExtra(dc, track);
     SetTextColor(dc, color);
@@ -2405,7 +2480,6 @@ unsafe fn put(
     }
     gdi::SetTextCharacterExtra(dc, 0);
     SelectObject(dc, old);
-    DeleteObject(font);
 }
 
 /// A text wrapped in a logical rectangle, written smaller until it fits.
@@ -2424,7 +2498,7 @@ unsafe fn paragraph(dc: HDC, s: f32, place: RECT, value: &str, size: i32, weight
     SetTextColor(dc, color);
     let mut size = size;
     loop {
-        let font = make_font(px(s, size), weight);
+        let font = font(px(s, size), weight);
         let old = SelectObject(dc, font);
         let mut need = RECT { bottom: place.top, ..place };
         gdi::DrawTextW(dc, text.as_mut_ptr(), len, &mut need, flags | gdi::DT_CALCRECT);
@@ -2439,7 +2513,6 @@ unsafe fn paragraph(dc: HDC, s: f32, place: RECT, value: &str, size: i32, weight
             gdi::DrawTextW(dc, text.as_mut_ptr(), len, &mut place, flags | gdi::DT_END_ELLIPSIS);
         }
         SelectObject(dc, old);
-        DeleteObject(font);
         if fits || size <= 11 {
             return;
         }
@@ -2559,6 +2632,19 @@ mod tests {
             assert!(px(s, W) <= w && px(s, H) <= height, "{dpi} {w}x{h}: {s}");
             assert!(s > 0.75, "{dpi} {w}x{h}: {s}");
         }
+    }
+
+    #[test]
+    fn the_animations_last_the_same_at_any_frame_rate() {
+        let left = |frames: i32, each: f32| (0..frames).fold(1.0, |left, _| left * (1.0 - ease_step(each)));
+        assert!((left(10, 0.016) - left(5, 0.032)).abs() < 0.001);
+        assert!(left(10, 0.016) < 0.02);
+    }
+
+    #[test]
+    fn the_injector_is_not_in_its_own_list() {
+        let list = list_programs(&HashMap::new());
+        assert!(list.shown.iter().all(|p| p.pid != std::process::id()));
     }
 
     #[test]

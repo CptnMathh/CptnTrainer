@@ -632,8 +632,9 @@ const EXCLUDED: &[&str] = &[
 /// Whether `exe` is on the picker's exclusion list.
 fn excluded(exe: &str) -> bool {
     let exe = exe.to_lowercase();
-    // A launcher is never the game — no list needed, the name says it.
-    exe.contains("launcher") || EXCLUDED.contains(&exe.as_str())
+    // A launcher is never the game — no list needed, the name says it. Nor is
+    // this injector, whatever its copy is called.
+    exe.contains("launcher") || exe.starts_with("cptntrainer") || EXCLUDED.contains(&exe.as_str())
 }
 
 /// Whether `exe` is one of the picker's favorites.
@@ -1996,6 +1997,7 @@ mod vise_tests {
         assert!(!favorite("tequila-launcher.exe"));
         assert!(!is_game_exe("tequila-launcher.exe"));
         assert!(excluded("tequila-launcher.exe"));
+        assert!(excluded("CptnTrainer-Injector.exe") && excluded("CptnTrainer-Injector (1).exe"));
         assert!(excluded("Tequila-Launcher.exe"));
     }
 
