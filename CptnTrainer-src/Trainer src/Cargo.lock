@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "CptnTrainer-menu"
-version = "3.5.0"
+version = "3.5.2"
 dependencies = [
  "cc",
  "toml",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "CptnTrainer-trainer"
-version = "3.5.0"
+version = "3.5.2"
 dependencies = [
  "CptnTrainer-menu",
  "jpeg-encoder",
