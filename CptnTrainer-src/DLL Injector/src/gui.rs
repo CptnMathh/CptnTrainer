@@ -109,7 +109,7 @@ const SAVES_H: i32 = 64;
 const SAVES_BTN: (i32, i32, i32, i32) = (DLBTN_X, SAVES_Y + 11, DLBTN_W, 42);
 const SAVES_PAGE: &str = "https://github.com/CptnMathh/SaveManager-VI/releases/tag/Release-v0.1.0";
 
-// The Recommended mods page: one card per mod, a link to its page.
+// The page of the mods CptnMath likes: one card per mod, a link to its page.
 const MOD_H: i32 = 208;
 const MOD_STEP: i32 = MOD_H + 16;
 const MOD_BTN_DY: i32 = 33;
@@ -168,7 +168,7 @@ enum Tab {
 
 const TABS: [Tab; 4] = [Tab::Inject, Tab::Download, Tab::Install, Tab::Mods];
 
-/// Other authors' mods CptnMath recommends, in the page's order.
+/// Other authors' mods CptnMath likes, in the page's order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mod {
     ScamDuel = 0,
@@ -1792,7 +1792,7 @@ unsafe fn pack_picture(dc: HDC, s: f32, pack: Pack, x: i32, y: i32) {
     }
 }
 
-/// The Recommended mods page: what each one is, and its releases on GitHub.
+/// The page of the mods CptnMath likes: what each one is, and its releases on GitHub.
 unsafe fn draw_mods_page(dc: HDC, s: f32, app: &App) {
     for m in MODS {
         let y = TOP + MOD_STEP * m as i32;
