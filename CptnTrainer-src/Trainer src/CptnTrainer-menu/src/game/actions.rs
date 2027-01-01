@@ -877,8 +877,14 @@ static SPEEDO_FP: AtomicBool = AtomicBool::new(false);
 static SPEEDO_STYLE: AtomicUsize = AtomicUsize::new(1);
 static SPEEDO_COLOUR: AtomicUsize = AtomicUsize::new(0);
 static SPEEDO_TEXT_COLOUR: AtomicUsize = AtomicUsize::new(5);
+/// The rest of what the illustrated dashboards show ([`crate::gauges`]), read
+/// while one of them is the chosen style.
+static SPEEDO_DASH: Mutex<Option<crate::gauges::Reading>> = Mutex::new(None);
 /// Display unit: 0 kilometres per hour, 1 miles per hour.
 static SPEEDO_UNITS: AtomicUsize = AtomicUsize::new(0);
+/// The speedometer's size, in percent of its drawn one.
+static SPEEDO_SIZE: AtomicUsize = AtomicUsize::new(SPEEDO_SIZE_DEFAULT);
+pub(crate) const SPEEDO_SIZE_DEFAULT: usize = 75;
 /// HUD repaint cadence choice: 0..4 maps to 10, 20, 30, 45 and 60 Hz.
 /// Index 2 (30 Hz) is the default.
 static SPEEDO_REFRESH: AtomicUsize = AtomicUsize::new(2);
@@ -935,7 +941,8 @@ pub(crate) struct Speedo {
     /// The powertrain's engaged gear: 0 reverse, -1 neutral, 1..N forward,
     /// or [`SPEEDO_GEAR_DRIVE`] for a single-ratio drive selector.
     pub gear: Option<i32>,
-    /// 0 digital only, 1 old-school analogue cluster, 2 sport curved bar.
+    /// 0 digital only, 1 old-school analogue cluster, 2 sport curved bar,
+    /// then the illustrated dashboards ([`crate::gauges`]).
     pub style: usize,
     /// Palette index chosen for the gauge, bars and interface accents.
     pub colour: usize,
@@ -2081,6 +2088,29 @@ pub(crate) fn noclip_on() -> bool {
     NOCLIP.load(Ordering::Relaxed)
 }
 
+/// The highest style: the three first ones, then the dashboards.
+const SPEEDO_LAST_STYLE: usize = crate::gauges::FIRST + crate::gauges::COUNT - 1;
+
+/// The illustrated dashboard chosen as the speedometer, if one is.
+fn speedo_card() -> Option<usize> {
+    speedo_style().checked_sub(crate::gauges::FIRST)
+}
+
+/// Whether the speedometer shows more than the speed: in Base and Full, and with the
+/// dashboards that have no reduced form.
+fn speedo_full() -> bool {
+    match SPEEDO_MODE.load(Ordering::Relaxed) {
+        0 => false,
+        2 | 3 => true,
+        _ => speedo_card().is_some_and(crate::gauges::always_full),
+    }
+}
+
+/// What the illustrated dashboards show besides the speed, RPM and gear.
+pub(crate) fn speedo_dash() -> crate::gauges::Reading {
+    SPEEDO_DASH.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
+}
+
 /// CptnMath's gauge: the speedometer snapshot while its mode is on, the
 /// speed is real and the camera is not first person (the dashboard shows
 /// it there).
@@ -2093,23 +2123,28 @@ pub(crate) fn speedo() -> Option<Speedo> {
     let rpm = f32::from_bits(SPEEDO_RPM.load(Ordering::Relaxed));
     let rpm_top = f32::from_bits(SPEEDO_RPM_TOP.load(Ordering::Relaxed));
     let gear = SPEEDO_GEAR.load(Ordering::Relaxed);
-    let has_rpm = mode == 2 && rpm.is_finite() && rpm >= 0.0;
+    let full = speedo_full();
+    let has_rpm = full && rpm.is_finite() && rpm >= 0.0;
     Some(Speedo {
         mode,
         kmh: s * 3.6,
         top_kmh: SPEEDO_FIXED_TOP_KMH,
         rpm: has_rpm.then_some(rpm),
         rpm_top: (has_rpm && rpm_top.is_finite() && rpm_top > 0.0).then_some(rpm_top),
-        gear: (mode == 2 && gear != i32::MIN).then_some(gear),
-        style: SPEEDO_STYLE.load(Ordering::Relaxed).min(2),
+        gear: (full && gear != i32::MIN).then_some(gear),
+        style: speedo_style(),
         colour: SPEEDO_COLOUR.load(Ordering::Relaxed).min(7),
         text_colour: SPEEDO_TEXT_COLOUR.load(Ordering::Relaxed).min(7),
         units: SPEEDO_UNITS.load(Ordering::Relaxed).min(1),
     })
 }
 
-/// The speedometer's mode, for the settings file: 0 none, 1 basic,
-/// 2 complex.
+/// The speedometer's modes in the order of the menu: none, speed, base and
+/// full. Base came last, so the files saved before it keep their meaning.
+const SPEEDO_MODE_ROWS: [usize; 4] = [0, 1, 3, 2];
+
+/// The speedometer's mode, for the settings file: 0 none, 1 the speed
+/// alone, 2 full, 3 base (full without the warning lights).
 pub(crate) fn speedo_mode() -> usize {
     SPEEDO_MODE.load(Ordering::Relaxed)
 }
@@ -2117,7 +2152,7 @@ pub(crate) fn speedo_mode() -> usize {
 /// The speedometer as the settings file or menu left it, before the
 /// work loop picks it up at its next update.
 pub(crate) fn set_speedo_mode(mode: usize) {
-    let mode = mode.min(2);
+    let mode = mode.min(3);
     SPEEDO_MODE.store(mode, Ordering::Relaxed);
     if mode == 0 {
         SPEEDO_SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed);
@@ -2127,14 +2162,15 @@ pub(crate) fn set_speedo_mode(mode: usize) {
     }
 }
 
-/// The speedometer display style (0 digital only, 1 old school, 2 sport).
+/// The speedometer display style (0 digital only, 1 old school, 2 sport, then
+/// the illustrated dashboards).
 pub(crate) fn speedo_style() -> usize {
-    SPEEDO_STYLE.load(Ordering::Relaxed).min(2)
+    SPEEDO_STYLE.load(Ordering::Relaxed).min(SPEEDO_LAST_STYLE)
 }
 
 /// Set the speedometer display style.
 pub(crate) fn set_speedo_style(style: usize) {
-    SPEEDO_STYLE.store(style.min(2), Ordering::Relaxed);
+    SPEEDO_STYLE.store(style.min(SPEEDO_LAST_STYLE), Ordering::Relaxed);
 }
 
 /// The speedometer interface colour palette index.
@@ -2163,6 +2199,16 @@ pub(crate) fn speedo_units() -> usize {
 
 pub(crate) fn set_speedo_units(units: usize) {
     SPEEDO_UNITS.store(units.min(1), Ordering::Relaxed);
+}
+
+/// The speedometer's size, in percent.
+pub(crate) fn speedo_size() -> usize {
+    SPEEDO_SIZE.load(Ordering::Relaxed)
+}
+
+/// Set the speedometer's size, in percent.
+pub(crate) fn set_speedo_size(percent: usize) {
+    SPEEDO_SIZE.store(percent.clamp(50, 200), Ordering::Relaxed);
 }
 
 /// The speedometer HUD repaint cadence choice (0 10 Hz through 4 60 Hz).
@@ -3558,6 +3604,19 @@ const PHOTO_MODE_THIS_FRAME: u64 = 0x21A3_A404_2A77_F3DC;
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 /// GET_ENTITY_SPEED's reference: the entity's speed in m/s.
 const GET_ENTITY_SPEED: u64 = 0x5ACC_207E_0494_5AEF;
+/// What the illustrated dashboards read, all on a vehicle's reference, from
+/// ragetools/vi-natives: the lamps' states, the engine's health (1000 when
+/// whole), the tanks' capacity and level added up into two floats, and
+/// whether a nitro kit is fitted. The headlight state is the setter's own
+/// 0 to 3: 2 is what scripts pass to have them on.
+const IS_VEHICLE_HANDBRAKE_ON: u64 = 0x2BDA_CD95_9D42_23F0;
+const GET_IS_VEHICLE_ENGINE_RUNNING: u64 = 0xD336_13CF_E552_CF8A;
+const GET_HEADLIGHT_STATE: u64 = 0x869C_1F48_18C6_90F1;
+const IS_VEHICLE_SIREN_ON: u64 = 0x2BD8_340A_7E06_12F6;
+const GET_VEHICLE_DOOR_LOCK_STATUS: u64 = 0xB0DB_962C_3798_02EB;
+const GET_VEHICLE_ENGINE_HEALTH: u64 = 0xBC4D_DF7E_6F24_0053;
+const GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL: u64 = 0x9D38_25FF_88C2_ACF0;
+const HAS_NITROUS: u64 = 0xCAC4_3A3D_F623_52DD;
 /// GET_VEHICLE_ESTIMATED_MAX_SPEED's reference: the model's top speed,
 /// IS_FIRST_PERSON_CAMERA_ACTIVE's reference: the dashboard already
 /// shows the speed there, so the gauge hides (CptnMath's check).
@@ -3883,6 +3942,9 @@ const POWERTRAIN_GEAR_COUNT: usize = 0xE4;
 /// rad/s, converted to RPM by 9.549296.
 const ENGINE_COMP_RVA: usize = 0x0505_72A0;
 const ENGINE_COMP_CODE: [u8; 12] = POWERTRAIN_COMP_CODE;
+/// The same component's nitro: what is left, then what it holds.
+const ENGINE_NITRO_LEVEL: usize = 0xA4;
+const ENGINE_NITRO_CAPACITY: usize = 0xA8;
 const ENGINE_COUNT: usize = 0xEC;
 const ENGINE_ENTRIES: usize = 0xF0;
 const ENGINE_ENTRY_STRIDE: usize = 0x120;
@@ -15510,25 +15572,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
     /// On the title's thread; `vehicle` is the two-slot script reference
     /// returned by the vehicle natives in the same frame.
     unsafe fn vehicle_rpm(&self, vehicle: [u64; 2]) -> Option<(f32, f32)> {
-        static RPM_OK: OnceLock<bool> = OnceLock::new();
-        let ok = *RPM_OK.get_or_init(|| {
-            let mut comp_code = [0u8; 12];
-            mem::read(self.base + ENGINE_COMP_RVA, &mut comp_code)
-                && comp_code == ENGINE_COMP_CODE
-        });
-        if !ok {
-            return None;
-        }
-        // SAFETY: as above; same-frame vehicle reference.
-        let (_, entity_id) = unsafe { self.vehicle_entity(vehicle) }?;
-        // SAFETY: byte-verified above, on this build, with the entity id
-        // it expects — behind the vehguard.
-        let comp = unsafe {
-            super::vehguard::guarded4(self.base + ENGINE_COMP_RVA, u64::from(entity_id), 0, 0, 0)
-        } as usize;
-        if comp < 0x1_0000 {
-            return None;
-        }
+        // SAFETY: forwarded from this function's contract.
+        let comp = unsafe { self.vehicle_engine(vehicle) }?;
         let count = mem::read_u32(comp + ENGINE_COUNT)? as usize;
         let entries = mem::read_u64(comp + ENGINE_ENTRIES)? as usize;
         if entries < 0x1_0000 || count == 0 {
@@ -15564,6 +15609,131 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             && rpm_top >= 500.0
             && rpm_top < 30_000.0)
             .then_some((rpm, rpm_top))
+    }
+
+    /// The vehicle's engine component (its power sources, its nitro),
+    /// resolved through the title's own byte-verified resolver.
+    ///
+    /// # Safety
+    /// On the title's thread; `vehicle` is the two-slot script reference
+    /// returned by the vehicle natives in the same frame.
+    unsafe fn vehicle_engine(&self, vehicle: [u64; 2]) -> Option<usize> {
+        static RPM_OK: OnceLock<bool> = OnceLock::new();
+        let ok = *RPM_OK.get_or_init(|| {
+            let mut comp_code = [0u8; 12];
+            mem::read(self.base + ENGINE_COMP_RVA, &mut comp_code)
+                && comp_code == ENGINE_COMP_CODE
+        });
+        if !ok {
+            return None;
+        }
+        // SAFETY: as above; same-frame vehicle reference.
+        let (_, entity_id) = unsafe { self.vehicle_entity(vehicle) }?;
+        // SAFETY: byte-verified above, on this build, with the entity id
+        // it expects — behind the vehguard.
+        let comp = unsafe {
+            super::vehguard::guarded4(self.base + ENGINE_COMP_RVA, u64::from(entity_id), 0, 0, 0)
+        } as usize;
+        (comp >= 0x1_0000).then_some(comp)
+    }
+
+    /// Reads what the illustrated dashboard `card` shows besides the speed,
+    /// RPM and gear. What this build or this vehicle does not answer stays
+    /// `None`, and the dashboard leaves it out. The levels and lamps are
+    /// read ten times a second, an aircraft's attitude every frame.
+    ///
+    /// # Safety
+    /// On the title's thread; `vehicle` is the two-slot script reference
+    /// returned by the vehicle natives in the same frame.
+    unsafe fn dashboard(&self, vehicle: [u64; 2], card: usize, full: bool, frame: u64) {
+        let flies = crate::gauges::flies(card);
+        let slow = frame.is_multiple_of(6);
+        if !slow && !flies {
+            return;
+        }
+        let mut dash = speedo_dash();
+        let [low, high] = vehicle;
+        // SAFETY: forwarded from this function's contract; each of these
+        // natives takes the vehicle's reference alone.
+        let ask = |hash: u64| unsafe { self.native(hash, &[low, high]) }.ok().map(|r| r[0]);
+        let on = |hash: u64| ask(hash).map(|v| v & 0xff != 0);
+        if slow {
+            dash.night = self
+                .clock()
+                .is_some_and(|(hour, minute, _)| crate::gauges::is_night(hour, minute));
+        }
+        if slow && full {
+            let lights = ask(GET_HEADLIGHT_STATE).map(|v| v as u32 & 7);
+            static LIGHTS_SEEN: AtomicU32 = AtomicU32::new(u32::MAX);
+            if let Some(state) = lights
+                && LIGHTS_SEEN.swap(state, Ordering::Relaxed) != state
+            {
+                log(&format!("update {frame}: headlight state {state}"));
+            }
+            dash.lamps = [
+                on(IS_VEHICLE_HANDBRAKE_ON),
+                on(GET_IS_VEHICLE_ENGINE_RUNNING),
+                lights.map(|state| state >= 2),
+                on(IS_VEHICLE_SIREN_ON),
+                // 0 and 1 are unlocked, the rest are kinds of locked.
+                ask(GET_VEHICLE_DOOR_LOCK_STATUS).map(|v| v as u32 as i32 > 1),
+            ];
+            dash.engine = ask(GET_VEHICLE_ENGINE_HEALTH)
+                .map(|v| f32::from_bits(v as u32))
+                .filter(|v| v.is_finite())
+                .map(|v| (v / 1000.0).clamp(0.0, 1.0));
+            let (mut capacity, mut level) = ([0.0_f32; 4], [0.0_f32; 4]);
+            // SAFETY: as above; the two outputs are ours, larger than the
+            // floats written there, and outlive the call.
+            let read = unsafe {
+                self.native(
+                    GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL,
+                    &[low, high, capacity.as_mut_ptr() as u64, level.as_mut_ptr() as u64],
+                )
+            };
+            let (capacity, level) = (capacity[0], level[0]);
+            dash.fuel = (read.is_ok()
+                && capacity.is_finite()
+                && level.is_finite()
+                && (0.01..100_000.0).contains(&capacity)
+                && level >= 0.0)
+                .then_some((level.min(capacity), capacity));
+            dash.nitro = if on(HAS_NITROUS) == Some(true) {
+                // SAFETY: as above.
+                unsafe { self.vehicle_engine(vehicle) }.and_then(|comp| {
+                    let at = |offset: usize| mem::read_u32(comp + offset).map(f32::from_bits);
+                    let (level, capacity) = (at(ENGINE_NITRO_LEVEL)?, at(ENGINE_NITRO_CAPACITY)?);
+                    (level.is_finite() && capacity.is_finite() && capacity > 0.0)
+                        .then(|| (level / capacity).clamp(0.0, 1.0))
+                })
+            } else {
+                None
+            };
+            // The title's boost pressure has not been found: no turbo gauge
+            // rather than a made-up one.
+            dash.boost = None;
+        }
+        if flies {
+            // The aircraft's own axes, ten metres out, seen from the world:
+            // no angle convention to get wrong.
+            let point = |x: f32, y: f32, z: f32| {
+                let xy = u64::from(x.to_bits()) | u64::from(y.to_bits()) << 32;
+                let args = [low, high, xy, u64::from(z.to_bits())];
+                // SAFETY: as above; an entity's reference and a packed place.
+                let r = unsafe { self.native(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &args) }.ok()?;
+                let p = [r[0] as u32, (r[0] >> 32) as u32, r[1] as u32].map(f32::from_bits);
+                p.iter().all(|v| v.is_finite()).then_some(p)
+            };
+            dash.flight = (|| {
+                let at = point(0.0, 0.0, 0.0)?;
+                let (ahead, right, up) = (point(0.0, 10.0, 0.0)?, point(10.0, 0.0, 0.0)?, point(0.0, 0.0, 10.0)?);
+                let pitch = ((ahead[2] - at[2]) / 10.0).clamp(-1.0, 1.0).asin().to_degrees();
+                let bank = (at[2] - right[2]).atan2(up[2] - at[2]).to_degrees();
+                let heading = (ahead[0] - at[0]).atan2(ahead[1] - at[1]).to_degrees().rem_euclid(360.0);
+                Some([at[2], pitch, bank, heading])
+            })();
+        }
+        *SPEEDO_DASH.lock().unwrap_or_else(|e| e.into_inner()) = Some(dash);
     }
 
     /// The entity's script GUID (Low, High) — the reference the natives
@@ -18274,7 +18444,8 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 .and_then(|veh| unsafe { self.native(GET_ENTITY_SPEED, &[veh[0], veh[1]]) }.ok())
                 .map(|r| f32::from_bits(r[0] as u32));
             SPEEDO_SPEED.store(speed.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
-            let rpm = if speedo_mode == 2 {
+            let full = speedo_full();
+            let rpm = if full {
                 // SAFETY: as above; the reference came from the vehicle
                 // native on this same title-thread update.
                 veh.and_then(|veh| unsafe { self.vehicle_rpm([veh[0], veh[1]]) })
@@ -18283,7 +18454,7 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
             };
             SPEEDO_RPM.store(rpm.map_or(f32::NAN, |(rpm, _)| rpm).to_bits(), Ordering::Relaxed);
             SPEEDO_RPM_TOP.store(rpm.map_or(f32::NAN, |(_, top)| top).to_bits(), Ordering::Relaxed);
-            if speedo_mode == 2 && veh.is_some() {
+            if full && veh.is_some() {
                 if frame.is_multiple_of(3) {
                     // SAFETY: as above; the reference came from the vehicle
                     // native on this same title-thread update.
@@ -18292,6 +18463,10 @@ fn freecam_job(ctx: &scriptthread::Ctx) {
                 }
             } else {
                 SPEEDO_GEAR.store(i32::MIN, Ordering::Relaxed);
+            }
+            if let (Some(veh), Some(card)) = (veh, speedo_card()) {
+                // SAFETY: as above; the vehicle reference is this update's.
+                unsafe { self.dashboard([veh[0], veh[1]], card, full, frame) };
             }
             if frame.is_multiple_of(60) {
                 if let Ok(r) = unsafe { self.native(IS_FIRST_PERSON_CAMERA_ACTIVE, &[1, 0, 0]) } {
@@ -20680,7 +20855,7 @@ fn available(id: &str) -> Option<Result<(), String>> {
         .ok_or_else(|| {
             "Not in this executable: the title's vehicle-mod validation natives were not found.".to_owned()
         }),
-        "vehicle.speedo" | "vehicle.speedo_style" | "vehicle.speedo_colour" | "vehicle.speedo_text_colour" | "vehicle.speedo_units" | "vehicle.speedo_refresh" => game.ready(&[], true).and_then(|()| {
+        "vehicle.speedo" | "vehicle.speedo_style" | "vehicle.speedo_size" | "vehicle.speedo_colour" | "vehicle.speedo_text_colour" | "vehicle.speedo_units" | "vehicle.speedo_refresh" => game.ready(&[], true).and_then(|()| {
             [PLAYER_PED_ID, GET_VEHICLE_PED_IS_USING, GET_ENTITY_SPEED]
                 .iter()
                 .all(|&hash| game.natives.find(hash).is_some())
@@ -21321,11 +21496,14 @@ fn value(id: &str) -> Option<Value> {
         ))),
         "player.super_jump" => Value::Bool(SUPERJUMP_ON.load(Ordering::Relaxed)),
         "player.fast_run" => Value::Bool(FAST_RUN.load(Ordering::Relaxed)),
-        "vehicle.speedo" => Value::Index(SPEEDO_MODE.load(Ordering::Relaxed)),
-        "vehicle.speedo_style" => Value::Index(SPEEDO_STYLE.load(Ordering::Relaxed).min(2)),
+        "vehicle.speedo" => Value::Index(
+            SPEEDO_MODE_ROWS.iter().position(|&mode| mode == speedo_mode()).unwrap_or(0),
+        ),
+        "vehicle.speedo_style" => Value::Index(speedo_style()),
         "vehicle.speedo_colour" => Value::Index(SPEEDO_COLOUR.load(Ordering::Relaxed).min(7)),
         "vehicle.speedo_text_colour" => Value::Index(SPEEDO_TEXT_COLOUR.load(Ordering::Relaxed).min(7)),
         "vehicle.speedo_units" => Value::Index(SPEEDO_UNITS.load(Ordering::Relaxed).min(1)),
+        "vehicle.speedo_size" => Value::Number(speedo_size() as f64),
         "vehicle.speedo_refresh" => Value::Index(speedo_refresh()),
         "vehicle.drift" => Value::Bool(DRIFT_ON.load(Ordering::Relaxed)),
         "vehicle.drift_tier" => Value::Index(DRIFT_TIER.load(Ordering::Relaxed).min(4)),
@@ -21705,17 +21883,23 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             }))
         }
         ("vehicle.speedo", Value::Index(i)) => {
-            let mode = i.min(2);
+            let mode = SPEEDO_MODE_ROWS[i.min(3)];
             set_speedo_mode(mode);
             crate::settings::save_current();
             Ok(Some(match mode {
-                1 => "Speedometer basic: the vehicle's real speed shows at the bottom of the screen.".into(),
-                2 => "Speedometer complex: speed, engine RPM and gear show at the bottom of the screen.".into(),
+                1 => "Speedometer: the speed alone.".into(),
+                2 => "Speedometer: everything.".into(),
+                3 => "Speedometer: everything but the warning lights.".into(),
                 _ => "Speedometer off.".into(),
             }))
         }
         ("vehicle.speedo_style", Value::Index(i)) => {
             set_speedo_style(i);
+            crate::settings::save_current();
+            Ok(None)
+        }
+        ("vehicle.speedo_size", Value::Number(v)) => {
+            set_speedo_size(v.round().clamp(50.0, 200.0) as usize);
             crate::settings::save_current();
             Ok(None)
         }

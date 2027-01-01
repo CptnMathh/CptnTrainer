@@ -45,6 +45,8 @@ pub mod dones;
 pub mod font;
 #[cfg(windows)]
 pub(crate) mod game;
+mod gaugekit;
+pub(crate) mod gauges;
 #[cfg(windows)]
 pub mod gdi;
 pub mod input;

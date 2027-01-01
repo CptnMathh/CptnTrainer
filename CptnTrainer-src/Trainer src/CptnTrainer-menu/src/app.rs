@@ -350,6 +350,7 @@ pub fn start() {
             crate::game::set_speedo_colour(num("speedo.colour", 0));
             crate::game::set_speedo_text_colour(num("speedo.text_colour", 5));
             crate::game::set_speedo_units(num("speedo.units", 0));
+            crate::game::set_speedo_size(num("speedo.size", crate::game::speedo_size()));
             crate::game::set_speedo_refresh(num("speedo.refresh", 2));
         }
         #[cfg(windows)]
@@ -632,6 +633,8 @@ fn hud() {
     let mut shown_gear: Option<i32> = None;
     let mut gear_shift: Option<(i32, i32, Instant)> = None;
     let mut retained_speedo: Option<crate::game::Speedo> = None;
+    let mut dashboard = crate::gauges::Board::default();
+    let mut last_dash = crate::gauges::Reading::default();
     let mut speedo_alpha = 0.0_f32;
     let mut details_cmds: Vec<Cmd> = Vec::new();
     let mut details_built: Option<Instant> = None;
@@ -646,7 +649,9 @@ fn hud() {
         }
         // Keep the dashboard animation at its configured cadence while it
         // is visible; the game sample itself is refreshed by the game loop.
-        let speedo = crate::game::speedo();
+        let driven = crate::game::speedo();
+        let demo = driven.is_none();
+        let speedo = driven.or_else(speedo_demo);
         let esp = crate::game::esp_marks();
         let speedo_frame = Duration::from_millis(match crate::game::speedo_refresh() {
             0 => 100,
@@ -939,15 +944,48 @@ fn hud() {
             }
             let rpm_fill = rpm_needle_fill.clamp(0.0, 1.0);
             let t = animation_start.elapsed().as_secs_f32();
+            let size = crate::game::speedo_size() as f32 / 100.0;
 
             match speedo.style {
+                style if style >= crate::gauges::FIRST => {
+                    let card = style - crate::gauges::FIRST;
+                    if demo && SIZING.load(Ordering::Relaxed) {
+                        last_dash = speedo_sample(card);
+                    } else if !demo {
+                        last_dash = crate::game::speedo_dash();
+                    }
+                    let reading = crate::gauges::Reading {
+                        kmh: smooth_kmh,
+                        mph: speedo.units == 1,
+                        rpm: smooth_rpm,
+                        rpm_top: speedo.rpm_top,
+                        gear: speedo.gear,
+                        lamps: if speedo.mode == 2 { last_dash.lamps } else { [None; 5] },
+                        ..last_dash
+                    };
+                    let (w, h) = output_size().unwrap_or((1920, 1080));
+                    let scale = height().max(1) as f32 / 1080.0;
+                    let middle = 540.0 * (w as f32 / h.max(1) as f32);
+                    if let Some(p) = dashboard.paint(card, speedo.mode != 1, &reading, scale * size) {
+                        cmds.push(Cmd::Sprite {
+                            x: middle + p.left * size,
+                            y: pivot_y + p.top * size,
+                            w: p.size.0 as f32 / scale,
+                            h: p.size.1 as f32 / scale,
+                            src_w: p.size.0,
+                            src_h: p.size.1,
+                            alpha: 255,
+                            pixels: crate::overlay::SpriteData(p.pixels),
+                        });
+                    }
+                }
                 0 => digital_speedo_cmds(
                     &mut cmds,
                     &speed_text,
                     &units,
                     smooth_rpm,
                     speedo.gear,
-                    speedo.mode == 2,
+                    speedo.mode != 1,
                     accent,
                     text_colour,
                 ),
@@ -963,7 +1001,7 @@ fn hud() {
                     speedo.gear,
                     accent,
                     text_colour,
-                    speedo.mode == 2,
+                    speedo.mode != 1,
                     t,
                     gear_animation.as_ref().map(|(from, to, p, direction)| {
                         (from.as_str(), to.as_str(), *p, *direction)
@@ -1074,6 +1112,7 @@ fn hud() {
                     }
                 }
             }
+            resize_speedo_commands(&mut cmds[speedo_cmd_start..], size);
             fade_speedo_commands(&mut cmds[speedo_cmd_start..], speedo_alpha);
         }        publish(&cmds);
         process_cost = process_start.elapsed();
@@ -1092,7 +1131,10 @@ fn fade_speedo_commands(commands: &mut [crate::overlay::Cmd], opacity: f32) {
             | crate::overlay::Cmd::Circle { colour, .. }
             | crate::overlay::Cmd::RoundRect { colour, .. }
             | crate::overlay::Cmd::SemiCircle { colour, .. } => colour,
-            crate::overlay::Cmd::Sprite { .. } => continue,
+            crate::overlay::Cmd::Sprite { alpha, .. } => {
+                *alpha = (f32::from(*alpha) * opacity) as u8;
+                continue;
+            }
             crate::overlay::Cmd::Icon { colour, .. } => colour,
             crate::overlay::Cmd::Label { colour, .. } => colour,
         };
@@ -1266,6 +1308,211 @@ fn speedo_heat_colour(base: [u8; 4], amount: f32) -> [u8; 4] {
         (f32::from(base[2]) + (hot[2] - f32::from(base[2])) * t) as u8,
         255,
     ]
+}
+
+/// A drive's sample values, for the speedometer shown in the menu.
+#[cfg(windows)]
+fn speedo_sample(card: usize) -> crate::gauges::Reading {
+    crate::gauges::Reading {
+        kmh: 134.0,
+        mph: crate::game::speedo_units() == 1,
+        rpm: Some(5200.0),
+        rpm_top: Some(8000.0),
+        gear: Some(4),
+        fuel: Some((45.0, 60.0)),
+        nitro: Some(0.45),
+        boost: None,
+        engine: Some(0.97),
+        lamps: [Some(false), Some(true), Some(false), Some(false), Some(false)],
+        flight: crate::gauges::flies(card).then_some([412.0, 6.0, 14.0, 212.0]),
+        night: crate::game::speedo_dash().night,
+    }
+}
+
+/// Whether the cursor is on the row that sets the speedometer's size.
+#[cfg(windows)]
+static SIZING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The speedometer shown in its place while its size is being set and no
+/// vehicle is driven.
+#[cfg(windows)]
+fn speedo_demo() -> Option<crate::game::Speedo> {
+    if !SIZING.load(Ordering::Relaxed) || !is_open() {
+        return None;
+    }
+    let (mode, style) = (crate::game::speedo_mode(), crate::game::speedo_style());
+    let full = mode != 1 || style.checked_sub(crate::gauges::FIRST).is_some_and(crate::gauges::always_full);
+    let sample = speedo_sample(0);
+    Some(crate::game::Speedo {
+        mode: if mode == 0 { 2 } else { mode },
+        kmh: sample.kmh,
+        top_kmh: 300.0,
+        rpm: sample.rpm.filter(|_| full),
+        rpm_top: sample.rpm_top.filter(|_| full),
+        gear: sample.gear.filter(|_| full),
+        style,
+        colour: crate::game::speedo_colour(),
+        text_colour: crate::game::speedo_text_colour(),
+        units: crate::game::speedo_units(),
+    })
+}
+
+/// `commands` `by` times as large, the middle of the bottom edge staying in
+/// its place. The illustrated dashboards are painted at their size instead.
+#[cfg(windows)]
+fn resize_speedo_commands(commands: &mut [crate::overlay::Cmd], by: f32) {
+    use crate::overlay::Cmd;
+    let (ax, ay) = (960.0_f32, 1068.0_f32);
+    let at = |x: &mut f32, y: &mut f32| {
+        *x = ax + (*x - ax) * by;
+        *y = ay + (*y - ay) * by;
+    };
+    for command in commands {
+        match command {
+            Cmd::Text { x, y, size, .. } | Cmd::Icon { x, y, size, .. } => {
+                at(x, y);
+                *size *= by;
+            }
+            Cmd::Label { x, y, w, size, .. } => {
+                at(x, y);
+                *w *= by;
+                *size *= by;
+            }
+            Cmd::Rect { x, y, w, h, .. } => {
+                at(x, y);
+                *w *= by;
+                *h *= by;
+            }
+            Cmd::RoundRect { x, y, w, h, radius, .. } => {
+                at(x, y);
+                *w *= by;
+                *h *= by;
+                *radius *= by;
+            }
+            Cmd::Line { x1, y1, x2, y2, width, .. } => {
+                at(x1, y1);
+                at(x2, y2);
+                *width *= by;
+            }
+            Cmd::Circle { x, y, radius, width, .. } => {
+                at(x, y);
+                *radius *= by;
+                *width *= by;
+            }
+            Cmd::SemiCircle { x, y, radius, .. } => {
+                at(x, y);
+                *radius *= by;
+            }
+            Cmd::Sprite { .. } => {}
+        }
+    }
+}
+
+/// What the speedometer's picture in the menu depends on.
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SpeedoLook {
+    style: usize,
+    full: bool,
+    lamps: bool,
+    units: usize,
+    colour: usize,
+    text_colour: usize,
+    night: bool,
+    /// Lines of the presented picture.
+    lines: u32,
+}
+
+/// The speedometer as it is set up now. Switched off, it is shown complete.
+#[cfg(windows)]
+pub(crate) fn speedo_look() -> SpeedoLook {
+    SpeedoLook {
+        style: crate::game::speedo_style(),
+        full: crate::game::speedo_mode() != 1,
+        lamps: matches!(crate::game::speedo_mode(), 0 | 2),
+        units: crate::game::speedo_units(),
+        colour: crate::game::speedo_colour(),
+        text_colour: crate::game::speedo_text_colour(),
+        night: crate::game::speedo_dash().night,
+        lines: height().max(1),
+    }
+}
+
+/// `look` painted for the menu, on a clear ground twice as wide as high: the
+/// frame keeps its size from one type to the next.
+#[cfg(windows)]
+pub(crate) fn speedo_picture(look: &SpeedoLook) -> Option<crate::previews::Picture> {
+    const KMH: f32 = 134.0;
+    const RPM: f32 = 5200.0;
+    const RPM_TOP: f32 = 8000.0;
+    const TOP_KMH: f32 = 300.0;
+    const GEAR: i32 = 4;
+    let scale = (look.lines as f32 / 1080.0).clamp(0.75, 2.0);
+    let (w, h, pixels) = if let Some(card) = look.style.checked_sub(crate::gauges::FIRST) {
+        let mut reading = crate::gauges::Reading { night: look.night, ..speedo_sample(card) };
+        if !look.lamps {
+            reading.lamps = [None; 5];
+        }
+        let p = crate::gauges::Board::default().paint(card, look.full, &reading, scale)?;
+        (p.size.0 as usize, p.size.1 as usize, p.pixels)
+    } else {
+        let mut cmds = Vec::new();
+        let (accent, text) = (speedo_accent(look.colour), speedo_accent(look.text_colour));
+        let per = if look.units == 1 { 1.609_344 } else { 1.0 };
+        let (speed, units) = (format!("{:.0}", KMH / per), if look.units == 1 { "MPH" } else { "KM/H" });
+        let (fill, revs) = (KMH / TOP_KMH, RPM / RPM_TOP);
+        let (rpm, gear) = (look.full.then_some(RPM), look.full.then_some(GEAR));
+        match look.style {
+            0 => digital_speedo_cmds(&mut cmds, &speed, units, rpm, gear, look.full, accent, text),
+            2 => ultra_speedo_cmds(
+                &mut cmds, &speed, units, fill, rpm, if look.full { revs } else { fill }, Some(RPM_TOP), TOP_KMH, gear,
+                accent, text, look.full, 0.0, None,
+            ),
+            _ => {
+                let (x, radius) = if look.full { (830.0, 82.0) } else { (960.0, 84.0) };
+                gauge_cmds(
+                    &mut cmds, x, 1068.0, radius, fill, 15, 5, TOP_KMH / per, speed, units.to_owned(), 0.0, accent, text,
+                );
+                if look.full {
+                    gauge_cmds(
+                        &mut cmds, 1090.0, 1068.0, radius, revs, 8, 3, RPM_TOP / 1000.0, format!("{:.1}", RPM / 1000.0),
+                        "x1000 rpm".into(), 0.0, accent, text,
+                    );
+                    gear_badge_cmds(&mut cmds, 960.0, 1004.0, GEAR, accent, text, None);
+                }
+            }
+        }
+        let p = crate::overlay::Painter::new(system_fonts()).paint(&cmds, scale)?.layers;
+        // The painter's pixels are premultiplied, a picture's are straight.
+        let mut px = p.normal.to_vec();
+        for c in px.chunks_exact_mut(4) {
+            let a = u32::from(c[3]);
+            if a != 0 {
+                for v in &mut c[..3] {
+                    *v = (u32::from(*v) * 255 / a).min(255) as u8;
+                }
+            }
+        }
+        (p.width as usize, p.height as usize, Arc::new(px))
+    };
+    // Only what is painted counts: a dashboard keeps room for instruments
+    // the vehicle may not have.
+    let seen = |x: usize, y: usize| pixels[(y * w + x) * 4 + 3] > 8;
+    let rows = (0..h).filter(|&y| (0..w).any(|x| seen(x, y)));
+    let cols = (0..w).filter(|&x| (0..h).any(|y| seen(x, y)));
+    let (top, bottom) = (rows.clone().next()?, rows.last()? + 1);
+    let (left, right) = (cols.clone().next()?, cols.last()? + 1);
+    let (from, h) = (w, bottom - top);
+    let w = right - left;
+    let wide = w.max(2 * h);
+    let high = wide.div_ceil(2);
+    let (dx, dy) = ((wide - w) / 2, (high - h) / 2);
+    let mut rgba = vec![0u8; wide * high * 4];
+    for y in 0..h {
+        let (at, src) = (((y + dy) * wide + dx) * 4, ((y + top) * from + left) * 4);
+        rgba[at..at + w * 4].copy_from_slice(&pixels[src..src + w * 4]);
+    }
+    Some(crate::previews::Picture { w: wide, h: high, rgba: Arc::new(rgba) })
 }
 
 /// The digital-only speedometer: a compact panel with the same complete-mode
@@ -2307,6 +2554,11 @@ impl App {
     pub fn repaint(&mut self, scale: f32) -> Option<Layers> {
         self.fit_layout();
         let view = self.menu.view(&self.backend);
+        #[cfg(windows)]
+        SIZING.store(
+            view.rows.get(view.highlight).is_some_and(|r| r.id == "vehicle.speedo_size"),
+            Ordering::Relaxed,
+        );
         // The New PC picture still moving paints again though nothing changed.
         if !(knobs::pc_layout() && crate::paint::pc_animating())
             && !(knobs::band_layout() && crate::horizon::animating())
@@ -3131,6 +3383,37 @@ fn run(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn a_resized_speedometer_keeps_its_place() {
+        let mut cmds = Vec::new();
+        let white = [255; 4];
+        ultra_speedo_cmds(&mut cmds, "134", "KM/H", 0.4, Some(5200.0), 0.6, Some(8000.0), 300.0, Some(4), white, white, true, 0.0, None);
+        let mut painter = crate::overlay::Painter::new(Box::new(crate::font::Dots));
+        let whole = painter.paint(&cmds, 1.0).unwrap();
+        resize_speedo_commands(&mut cmds, 0.75);
+        let less = painter.paint(&cmds, 1.0).unwrap();
+        let edges = |p: &crate::overlay::Painted| (p.origin.0 + p.layers.width as i32 / 2, p.origin.1 + p.layers.height as i32);
+        assert!((less.layers.width as i32 * 4 - whole.layers.width as i32 * 3).abs() <= 16);
+        assert!((less.layers.height as i32 * 4 - whole.layers.height as i32 * 3).abs() <= 16);
+        let (a, b) = (edges(&whole), edges(&less));
+        assert!((a.0 - b.0).abs() <= 3 && (a.1 - b.1).abs() <= 3, "{a:?} {b:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_speedometer_has_its_picture_in_the_menu() {
+        for style in 0..crate::gauges::STYLES.len() {
+            for (full, units) in [(true, 0), (false, 1)] {
+                let look = SpeedoLook { style, full, lamps: full, units, colour: 0, text_colour: 5, night: full, lines: 1080 };
+                let p = speedo_picture(&look).expect("a picture");
+                assert!(p.w.abs_diff(2 * p.h) <= 1, "{}: {}x{}", crate::gauges::STYLES[style], p.w, p.h);
+                assert_eq!(p.rgba.len(), p.w * p.h * 4);
+                assert!(p.rgba.chunks_exact(4).filter(|c| c[3] > 0).count() > 1000);
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

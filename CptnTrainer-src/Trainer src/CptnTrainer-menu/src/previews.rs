@@ -99,8 +99,37 @@ fn find(id: &str) -> Option<&'static Entry> {
     None
 }
 
+/// The row that picks the speedometer's look: its picture is the
+/// speedometer itself, drawn on the spot ([`speedometer`]).
+pub const SPEEDOMETER: Id = "vehicle.speedo_style";
+
+/// The speedometer picked, as it is set up, with a drive's sample values.
+/// The last one is kept until a setting changes.
+fn speedometer() -> Option<Arc<Picture>> {
+    #[cfg(windows)]
+    {
+        type Kept = Option<(crate::app::SpeedoLook, Option<Arc<Picture>>)>;
+        static LAST: Mutex<Kept> = Mutex::new(None);
+        let look = crate::app::speedo_look();
+        let mut last = LAST.lock().unwrap_or_else(|x| x.into_inner());
+        if let Some((kept, picture)) = last.as_ref()
+            && *kept == look
+        {
+            return picture.clone();
+        }
+        let picture = crate::app::speedo_picture(&look).map(Arc::new);
+        *last = Some((look, picture.clone()));
+        picture
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Whether row `id` has a picture.
 pub fn has(id: &str) -> bool {
+    if id == SPEEDOMETER {
+        return true;
+    }
     find(id).is_some()
 }
 
@@ -109,6 +138,9 @@ const KEPT: usize = 48;
 
 /// Row `id`'s picture, inflated on first ask (the last few are kept).
 pub fn get(id: Id) -> Option<Arc<Picture>> {
+    if id == SPEEDOMETER {
+        return speedometer();
+    }
     static LAST: Mutex<Vec<(&'static str, Arc<Picture>)>> = Mutex::new(Vec::new());
     let e = find(id)?;
     let mut last = LAST.lock().unwrap_or_else(|x| x.into_inner());

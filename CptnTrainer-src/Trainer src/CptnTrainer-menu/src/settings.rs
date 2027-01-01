@@ -694,6 +694,7 @@ pub fn save_current() {
             integer(crate::game::speedo_text_colour() as i64),
         );
         s.set("speedo.units", integer(crate::game::speedo_units() as i64));
+        s.set("speedo.size", integer(crate::game::speedo_size() as i64));
         s.set("speedo.refresh", integer(crate::game::speedo_refresh() as i64));
         let (_esp_mode, esp_range) = crate::game::esp_state();
         // Session-only, by the owner's rule (2026-12-15): esp.mode is

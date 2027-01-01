@@ -23,6 +23,9 @@ must keep both builds compiling.
 | `Logs Reader/` | Scripts that show the trainer's log. |
 | `docs/images/` | Pictures used by the READMEs (`README*.md`). |
 
+`gauges.rs` draws the illustrated speedometers and `gaugekit.rs` is their drawing
+kit; `app.rs` shows them, `game/actions.rs` (`dashboard`) reads what they show.
+
 In the menu library, `nova.rs` draws the Nova layout (one draw list, painted
 by `overlay.rs`), `spooner/` is Editor Mode's screen and library, `thumbs.rs`
 keeps the object thumbnails and `game/actions/editor_tools.rs` takes them.

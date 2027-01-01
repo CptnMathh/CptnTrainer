@@ -1210,14 +1210,26 @@ pub fn pages() -> Vec<Page> {
             Item::new(
                 "vehicle.speedo",
                 "Mode",
-                "None hides it. Basic shows the vehicle's real speed. Complete adds engine RPM and the engaged gear read from the powertrain.",
+                "None hides it. Speed shows the speed alone; the types that cannot show it as in Base. Base shows everything but the warning lights. Full shows everything.",
                 Kind::Choice(&SPEEDO_MODES),
             ),
             Item::new(
                 "vehicle.speedo_style",
                 "Display type",
-                "Luxury sports-car digital layout with a continuous performance rail and discreet gear and RPM readouts.",
-                Kind::Choice(&SPEEDO_STYLES),
+                "The speedometer's look. What the vehicle does not have is not shown, and the dials light up at night, from 19:30 to 7:30. The colours below are for the first three types.",
+                Kind::Choice(&crate::gauges::STYLES),
+            ),
+            Item::new(
+                "vehicle.speedo_size",
+                "Speedometer size",
+                "The size of the speedometer on the screen. While this row is selected, it is shown there even on foot.",
+                Kind::Number {
+                    min: 50.0,
+                    max: 200.0,
+                    step: 5.0,
+                    decimals: 0,
+                    suffix: "%",
+                },
             ),
             Item::new(
                 "vehicle.speedo_colour",
@@ -3443,9 +3455,7 @@ const NO_PANEL: &str =
     "Not in this build: the details panel is part of diagnostics builds (--features diagnostics).";
 static REC_FPSES: [&str; 4] = ["24", "30", "60", "120"];
 /// The speedometer's modes.
-static SPEEDO_MODES: [&str; 3] = ["None", "Basic", "Full"];
-/// The speedometer's display styles.
-static SPEEDO_STYLES: [&str; 3] = ["Only Value", "Old School Gauge", "Luxury Sport Digital"];
+static SPEEDO_MODES: [&str; 4] = ["None", "Speed", "Base", "Full"];
 /// The speedometer's interface accent colours.
 static SPEEDO_COLOURS: [&str; 8] = [
     "Cyan",

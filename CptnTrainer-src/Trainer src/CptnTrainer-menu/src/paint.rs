@@ -1016,9 +1016,17 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
             0
         };
 
+    // The speedometer picked, in a card beside its row.
+    let speedo = view
+        .preview
+        .filter(|id| *id == crate::previews::SPEEDOMETER)
+        .and_then(crate::previews::get)
+        .map(|pic| (pic, speedo_card(width, s)));
+    let total = width + speedo.as_ref().map_or(0, |(_, card)| px(PC_CARD_GAP) + card);
+
     let mut layers: [Canvas; 2] = [
-        Canvas::new(width as u32, height as u32),
-        Canvas::new(width as u32, height as u32),
+        Canvas::new(total as u32, height as u32),
+        Canvas::new(total as u32, height as u32),
     ];
     for (selected, c) in layers.iter_mut().enumerate() {
         let selected = selected == 1;
@@ -1026,6 +1034,22 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
         // over the light chrome alike.
         c.shadow = px(1.0).max(1);
         c.fade = fade;
+        if let Some((pic, card)) = &speedo {
+            let inset = px(8.0);
+            let (x0, pw) = (width + px(PC_CARD_GAP), card - 2 * inset);
+            let ph = (pw as usize * pic.h / pic.w.max(1)) as i32;
+            let middle = rows_top + view.highlight.min(view.rows.len()) as i32 * row + row / 2;
+            let y0 = (middle - ph / 2 - inset).clamp(0, (height - ph - 2 * inset).max(0));
+            c.rr(
+                x0 as f32,
+                y0 as f32,
+                total as f32,
+                (y0 + ph + 2 * inset) as f32,
+                px(5.0) as f32,
+                if discord { p_bg } else if dark { OLD_BG } else { MENU_BG },
+            );
+            c.picture(&pic.rgba, pic.w, pic.h, x0 + inset, y0 + inset, x0 + inset + pw, y0 + inset + ph);
+        }
         // The chrome: near-black Discord, light grey minimalist or the
         // classic dark — the header band and its foot line follow.
         c.fill(
@@ -1433,7 +1457,7 @@ pub fn paint(view: &View, fonts: &Fonts) -> Layers {
     let [normal, chosen] = layers;
     Layers {
         parts: Vec::new(),
-        width: width as u32,
+        width: total as u32,
         height: height as u32,
         normal: Arc::new(normal.px),
         selected: Arc::new(chosen.px),
@@ -1492,6 +1516,8 @@ const PC_SEARCH_H: f32 = 30.0;
 /// The picture card beside the rows: the gap, its width.
 const PC_CARD_GAP: f32 = 10.0;
 const PC_CARD_W: f32 = 170.0;
+/// The same card with the speedometer in it.
+const SPEEDO_CARD_W: f32 = 400.0;
 const PC_TRACK: f32 = 150.0;
 const PC_VALUE: f32 = 66.0;
 const PC_PAD: f32 = 14.0;
@@ -1897,6 +1923,15 @@ fn faded(colour: Colour, t: f32) -> Colour {
     ]
 }
 
+/// The width of the card with the speedometer's picture, in pixels: wider
+/// than a vehicle's, and no more than the room right of a panel `width` wide.
+fn speedo_card(width: i32, s: f32) -> i32 {
+    let screen = crate::app::output_size().map_or(1920, |(w, _)| w as i32);
+    let room = screen - (origin().0 * s).ceil() as i32 - width - ((PC_CARD_GAP + 8.0) * s) as i32;
+    let wanted = (SPEEDO_CARD_W * crate::knobs::preview_size() * s) as i32;
+    wanted.min(room).max((PC_CARD_W * s) as i32)
+}
+
 /// The New PC layout: categories left, the page right, everything
 /// clickable; a fixed size so the panel never jumps between pages.
 fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
@@ -1913,7 +1948,11 @@ fn paint_pc(view: &View, fonts: &Fonts) -> Layers {
     // bigger card — the picture is never cropped small again.
     let pic_scale = crate::knobs::preview_size();
     let card_inset = px(8.0);
-    let pic_w = ((px(PC_CARD_W) - 2 * card_inset).max(1) as f32 * pic_scale) as i32;
+    let pic_w = if view.preview == Some(crate::previews::SPEEDOMETER) {
+        speedo_card(width, s) - 2 * card_inset
+    } else {
+        ((px(PC_CARD_W) - 2 * card_inset).max(1) as f32 * pic_scale) as i32
+    };
     let card_w = pic_w + 2 * card_inset;
     let total = width + px(PC_CARD_GAP) + card_w;
     let head = px(PC_HEAD);
